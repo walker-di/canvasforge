@@ -1,0 +1,16 @@
+{
+  "name": "@canvasforge/core",
+  "version": "0.0.0",
+  "description": "CanvasForge canonical document schema, timeline and animation maths. No DOM, no renderer.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "repository": { "type": "git", "url": "git+https://github.com/walker-di/canvasforge.git", "directory": "packages/core" },
+  "dependencies": {
+    "zod": "^4.6.0"
+  }
+}

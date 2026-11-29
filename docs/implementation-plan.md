@@ -1,0 +1,621 @@
+# CanvasForge — implementation plan (open-source library + Storyboard upgrade)
+
+Status: accepted, 2026-11-29. Audience: the engineering team that will build it.
+Sources: the Gemini draft (prototype `CanvasForge Studio v1`, 5,048 lines; PRD v1.3; ADR-001 v1.3; implementation plan), the first host application, and current docs for every external dependency (checked 2026-11-29).
+
+---
+
+## 0. Context and decisions
+
+### 0.1 What we are building
+
+1. **CanvasForge**, an open-source design + video editor engine: canonical JSON document, PixiJS v8 renderer, Fabric-style editing, timeline, 3D nodes, SVG/PDF/MP4/HyperFrames export, server rendering. New public repo `github.com/walker-di/canvasforge`.
+2. **Storyboard upgrade in place**: `ai-maker-lab.com/storyboard` gains a Design mode, animated playback, video export and cloud render, all running on CanvasForge. The library's example app links to `/storyboard`, so the open-source project also markets AI Maker Lab.
+
+### 0.2 Owner decisions (2026-11-29)
+
+| Decision | Value |
+|---|---|
+| Home of the library | New public repo under `walker-di`, open source |
+| Scope | Full PRD: RF-01…RF-15, RNF-01…RNF-05 |
+| Server rendering | In v1 |
+| Product surface | Upgrade `/storyboard` in place (no new route) |
+| Name | CanvasForge |
+| Release stage | Beta at launch |
+
+### 0.3 Engineering decisions made in this plan
+
+| # | Topic | Decision | Reason |
+|---|---|---|---|
+| D1 | Licence | MIT | Simplest for adoption. Third-party notices: mediabunny is MPL-2.0, HyperFrames is Apache-2.0 |
+| D2 | Tooling | Bun workspaces, TypeScript strict, ESM only, `tsc -b` project references, Vitest, Playwright, Changesets | Same toolchain as the first host application; the draft's pnpm + Turborepo adds nothing here |
+| D3 | npm scope | `@canvasforge/*` (scope appears free; unscoped `canvasforge` collides with `canvas-forge`) | Verified against the registry |
+| D4 | UI bindings | Framework-free `@canvasforge/editor` controller; thin `@canvasforge/svelte` (full Studio UI) and `@canvasforge/react` (stage + hooks) | the host app is Svelte 5; PRD promises React |
+| D5 | Units | Time is integer **milliseconds** in the document; frame time is `t = floor(frame) * 1000 / fps` | Matches `StoryboardPanel.durationMs`; removes float drift |
+| D6 | Transition timing | A transition belongs to the incoming scene (`transitionIn`) and plays over the **tail of the outgoing scene**; total duration is the plain sum of scene durations | Same rule as `animatic.ts` today, so storyboard timing does not change |
+| D7 | Text | One shared layout module in `core` produces positioned lines and runs; Pixi, SVG and PDF all draw from that layout | The only way to get line-break parity across targets |
+| D8 | Text editing | Visible `contenteditable` overlay mapped to style runs; the GPU node is hidden while editing | IME, selection, clipboard come from the browser |
+| D9 | Client video export | `mediabunny` `Output` + `VideoSampleSource` + `AudioBufferSource`; decode with `VideoSampleSink` | Already in the host app (pinned 1.61.4); frame-exact seek without `<video>.currentTime` |
+| D10 | Server render engine | The exported HyperFrames project rendered by `@hyperframes/producer` (headless Chrome `beginFrame` + FFmpeg) | Same Pixi code runs on client and server, so parity is structural |
+| D11 | HyperFrames GPU mode | `window.__hyperframes.registerFrameSource(...)`, **not** a custom `FrameAdapter` | `FrameAdapter` is "experimental v0" with no registration API; frame sources are the documented hook |
+| D12 | Render hosting | Separate Cloudflare Worker `canvasforge-render` (Durable Object + `ctx.container`, `scheduling_policy: "durable_object"`), deployed with `wrangler deploy` from the canvasforge repo | Keeps the container and its Durable Object out of the host application, whose staged deploys cannot carry a new Durable Object class |
+| D13 | Worker-to-worker auth | HTTPS + HMAC-SHA256 header, not a service binding | A service binding would make the host app deploys fail whenever the render Worker is absent |
+| D14 | SSRF | Render bundles are self-contained (`.cfz` zip: `document.json` + `assets/`); the server rejects any document that references a URL outside the bundle; the container runs with `enableInternet: false` | Removes the attack surface instead of filtering it |
+| D15 | Storyboard data | `StoryboardProject` stays the persisted source of truth. `schemaVersion` becomes `1 \| 2`; v2 adds optional `panel.design`. The CanvasForge document is derived by a bridge | One store, one undo stack, existing packs and WebMCP tools keep working, non-beta users are unaffected |
+| D16 | Beta gate | New feature id `storyboard-canvasforge` (stage `beta`, parent `storyboard`). `storyboard` stays `stable` | Existing users keep today's tool |
+| D17 | Bundle weight | Pixi, Three and the editor load by dynamic `import()` only when Design mode or the new player opens | `/storyboard` first load must not grow |
+| D18 | 3D composition | Phase 1: separate Three renderer on an `OffscreenCanvas`, copied to a Pixi `ImageSource` per frame. Upgrade to a shared GL context + `ExternalSource` only if spike S2 passes | Known-good path first |
+
+### 0.4 Corrections to the Gemini draft
+
+The repo docs must be written with these fixes, not copied from Google Docs as is.
+
+| Draft says | Reality | Plan |
+|---|---|---|
+| Implement HyperFrames `FrameAdapter` (`init/seekFrame/destroy`) for Pixi | No way to register a custom adapter in a page | Use `registerFrameSource({ element, ready, render(sourceTime), dispose })` on a host with `data-no-timeline` |
+| `data-track-index`, `class="clip"` are part of the contract | Display-only / recommended; paint order is CSS `z-index` | Emit `class="clip"`, drive order with `z-index` |
+| PixiJS 8.16, Three r128 (prototype CDN) | Current: `pixi.js` 8.23.0, `three` 0.187.0 | Pixi `^8.23.0`; Three peer `>=0.185.0 <0.190.0` (the host app is on `^0.185.1`) |
+| `GraphicsContext.svg()` gives editable vectors for imported SVG | Parser has no `transform`, dash, `<style>`, text, clip, mask, `gradientTransform` | Vector mode only when a preflight says the SVG uses the supported subset; otherwise texture mode. Original XML always kept |
+| WebCodecs + `mp4-muxer` / `webm-muxer` | the host app already ships `mediabunny` | D9 |
+| MediaRecorder WebM export (prototype) | Drops frames, not deterministic | Removed; deterministic export only |
+| Playwright pool + `fluent-ffmpeg` + BullMQ render server | HyperFrames producer already does capture + encode; Cloudflare has no BullMQ | D10, D12 |
+| `skia-canvas` + Pixi `CanvasRenderer` for server thumbnails | Canvas renderer is experimental and has no real filters | Dropped. Server stills go through the same Chrome path; only SVG has a no-browser fast path |
+| Pool of offscreen `THREE.WebGLRenderer`s per 3D node | 16-context limit | One shared 3D renderer for all `model3d` nodes (D18) |
+| `@cloudflare/containers` `Container` class | Deprecated | `DurableObject` + `this.ctx.container` |
+| pnpm + Turborepo, zod + `fast-json-patch` | — | Bun; zod 4 (`z.toJSONSchema` gives the published JSON Schema); immer 11 `produceWithPatches` |
+| Prototype scene has a flat `nodes[]` | PRD requires `Scene > Layer > Group > Node` | Canonical schema is hierarchical; a prototype importer is not needed |
+
+### 0.5 Out of scope (unchanged from PRD §7)
+
+Real-time multiplayer; 3D modelling or node compositing; a hosted asset library (hosts supply bytes or bundle-local assets).
+
+### 0.6 Needs the owner at the time (stop and ask; never assume)
+
+Creating the public repo · claiming the `@canvasforge` npm org and the first publish · creating the Cloudflare Container app + R2 bucket (new recurring cost) · setting production secrets · production releases of the host application.
+
+---
+
+## 1. Spikes (week 1, before committing to dependent work)
+
+Each spike is a throwaway branch with a written pass/fail note in `docs/spikes/`. A failed spike triggers the listed fallback; it does not block unrelated work.
+
+- `S1` — Pixi canvas in a HyperFrames frame source: render a 5 s Pixi scene (filters + text) with `hyperframes@0.9.107 render --docker`. Pass: 150 frames, out-of-order seek frames identical (hash). Fallback: capture frames ourselves with `@hyperframes/engine` `captureFrameToBuffer`, or Playwright + FFmpeg.
+- `S2` — Three → Pixi zero-copy: shared GL context (`pixi.init({ context: three.getContext(), clearBeforeRender: false })`, `resetState()` on each switch) with Three rendering to a `WebGLRenderTarget` wrapped by Pixi `ExternalSource`. Pass: correct z-order between 2D and 3D, Pixi filters apply to the 3D sprite, no state leaks over 1,000 frames. Fallback: D18 phase 1 stays.
+- `S3` — Video decode inside `chrome-headless-shell`: `mediabunny` `VideoSampleSink.getSample(t)` on H.264/AAC MP4 and VP9/Opus WebM. Pass: both decode. Expected: H.264 fails (no proprietary codecs). Fallback (already in the plan): the render container transcodes every video asset to VP9 WebM with FFmpeg before rendering.
+- `S4` — Cloudflare Container end to end: new-style config, `ctx.container.start({ instance: "standard-4", enableInternet: false })`, render a 10 s 1080p30 project, write MP4 to R2. Pass: completes, wall time and cost recorded. Fallback: `@hyperframes/gcp-cloud-run` behind the same job API.
+- `S5` — Text parity: lay out 20 paragraphs (Latin, Japanese, mixed runs) with the `core` layout module; draw via Pixi `Text` + `tagStyles` with wrapping disabled and via SVG `<tspan>`. Pass: line breaks identical, glyph box drift ≤ 1 px at 1080p. Fallback: Pixi draws text from the SVG rasterisation of the same layout.
+- `S6` — Performance floor: 500 mixed nodes + two 1080p videos at 60 FPS on an M1 Air and a mid-range Windows laptop (RNF-01). Fallback: render-group caching per static layer, culling.
+
+---
+
+## 2. Part A — repository `walker-di/canvasforge`
+
+### 2.1 Layout
+
+```
+canvasforge/
+  package.json            # bun workspaces: packages/*, apps/*
+  tsconfig.base.json      # strict, moduleResolution bundler, composite
+  .changeset/  .github/workflows/{ci,release,pages}.yml
+  LICENSE (MIT)  THIRD_PARTY_NOTICES.md  README.md  CONTRIBUTING.md  CODE_OF_CONDUCT.md  SECURITY.md
+  docs/
+    prd.md  adr/0001-rendering-architecture.md  implementation-plan.md
+    schema/canvasforge-document-1.0.json      # generated by z.toJSONSchema
+    spikes/  prototype/canvasforge-studio-v1.html   # Gemini prototype, reference only
+  packages/
+    core/  renderer-pixi/  renderer-3d/  interaction/  video/  editor/
+    exporter-svg/  exporter-pdf/  exporter-hyperframes/  storyboard/
+    render-server/  svelte/  react/
+  apps/
+    studio/          # example editor (SvelteKit static), GitHub Pages
+    render-worker/   # Cloudflare Worker + Container
+  fixtures/          # golden documents + assets + fonts (OFL)
+  tests/parity/      # client vs server SSIM suite
+```
+
+Every package: `"type": "module"`, `exports` with `types` + `default` pointing at `dist/`, `sideEffects: false`, `files: ["dist"]`. `@canvasforge/svelte` is built with `@sveltejs/package` and adds the `svelte` export condition (same shape as `bits-ui`).
+
+Dependency rules (enforced by an ESLint `no-restricted-imports` config and a CI graph check):
+
+```
+core            → zod, immer                         (no DOM, no Pixi, no Three)
+renderer-pixi   → core, pixi.js(peer), pixi-filters
+renderer-3d     → core, renderer-pixi, three(peer)
+interaction     → core, renderer-pixi
+video           → core, renderer-pixi, mediabunny(peer)
+exporter-svg    → core, opentype.js
+exporter-pdf    → core, exporter-svg, jspdf, svg2pdf.js
+exporter-hyperframes → core
+storyboard      → core
+editor          → core, renderer-pixi, interaction, video, (renderer-3d optional, lazy)
+svelte / react  → editor, storyboard
+render-server   → core, exporter-svg, exporter-hyperframes, @hyperframes/producer   (Node only)
+```
+
+Pinned versions at start: `pixi.js ^8.23.0`, `pixi-filters ^6.1.5`, `three >=0.185.0 <0.190.0` (peer), `mediabunny ^1.61.0` (peer), `zod ^4.6`, `immer ^11.2`, `jspdf ^4.2`, `svg2pdf.js ^2.9`, `opentype.js ^1.3`, `hyperframes`/`@hyperframes/*` exactly `0.9.107` (it ships almost daily; bump on purpose only).
+
+### 2.2 `@canvasforge/core` — the canonical document
+
+All types are zod schemas first (`z.discriminatedUnion("type", …)`, recursion via getters); TypeScript types are inferred. `docs/schema/*.json` is generated in CI and must be up to date.
+
+```ts
+type Id = string;                 // nanoid-style, unique within the document
+type Ms = number;                 // integer >= 0
+type Color = string;              // #rrggbb or #rrggbbaa
+
+interface CFDocument {
+  schemaVersion: '1.0';
+  id: Id;
+  title: string;
+  width: number; height: number;          // default canvas, px
+  fps: 24 | 25 | 30 | 50 | 60;
+  background: Color;
+  fonts: FontRef[];                       // manifest; export fails if a used family is missing
+  assets: Record<Id, AssetRef>;           // images, video, audio, svg, model3d
+  variables: Record<string, VariableDef>; // RF-10 templates: {{name}}
+  scenes: Scene[];
+  audioTracks: AudioTrack[];              // document-level audio (BGM, VO) across scenes
+  meta?: Record<string, unknown>;         // host data, never interpreted
+}
+
+interface FontRef { family: string; weight: number; style: 'normal' | 'italic'; assetId: Id }
+interface AssetRef {
+  id: Id; kind: 'image' | 'video' | 'audio' | 'svg' | 'model3d' | 'font';
+  src: string;                 // "asset:<path>" (bundle-local) | https URL | blob/data URL (client only)
+  mime: string; bytes?: number; sha256?: string;
+  width?: number; height?: number; durationMs?: Ms; hasAudio?: boolean;
+}
+interface VariableDef { type: 'text' | 'image' | 'color'; default: string }
+
+interface Scene {
+  id: Id; name: string;
+  width?: number; height?: number;        // override; else document size
+  background?: Color;
+  durationMs: Ms;                         // 200 … 600_000
+  transitionIn?: Transition;              // D6
+  camera?: { rect: Animatable<NormRect> };// virtual camera crop, 0..1
+  layers: Layer[];
+  storyboard?: StoryboardMeta;            // RF-15
+}
+type Transition =
+  | { kind: 'cut' }
+  | { kind: 'crossfade' | 'zoom' | 'iris' | 'glitch' | 'cube3d' | 'flip3d' | 'door3d'; durationMs: Ms; easing?: Easing }
+  | { kind: 'fade_color'; color: Color; durationMs: Ms }
+  | { kind: 'slide' | 'wipe'; direction: 'left' | 'right' | 'up' | 'down' | 'diagonal'; durationMs: Ms; easing?: Easing };
+
+interface StoryboardMeta {                // superset of today's StoryboardPanel fields
+  cutNumber: string; shotSize?: ShotSize; cameraAngle?: CameraAngle; cameraMove?: CameraMoveType;
+  action: string; dialogue: string; sound: string; telop: string; reuse?: boolean;
+  ux?: { stage?: string; emotion?: string; touchpoint?: string };
+}
+
+interface Layer { id: Id; name: string; visible: boolean; locked: boolean; opacity: number;
+                  role?: 'content' | 'guide';   // guide layers never export (storyboard arrows, camera rects)
+                  children: Node[] }
+
+interface NodeBase {
+  id: Id; name?: string; visible: boolean; locked: boolean;
+  transform: {                      // every field animatable
+    x: Animatable<number>; y: Animatable<number>;         // px, anchor position
+    scaleX: Animatable<number>; scaleY: Animatable<number>;
+    rotation: Animatable<number>;                          // degrees
+    skewX: Animatable<number>; skewY: Animatable<number>;
+    anchorX: number; anchorY: number;                      // 0..1
+  };
+  opacity: Animatable<number>;
+  blendMode?: 'normal' | 'multiply' | 'screen' | 'add' | 'overlay';
+  filters?: Filter[];
+  mask?: { nodeId: Id; inverse?: boolean };                // RF-09: any shape/path node of the same scene
+  clip?: { startMs: Ms; durationMs: Ms };                  // visibility window inside the scene (tracks view)
+  effects?: EffectRef[];                                   // preset animations, see below
+}
+type Node = GroupNode | ShapeNode | PathNode | TextNode | ImageNode | SvgNode
+          | VideoNode | AudioNode | Model3dNode | ProceduralNode;
+
+interface GroupNode  extends NodeBase { type: 'group'; children: Node[] }
+interface ShapeNode  extends NodeBase { type: 'shape'; shape: 'rect' | 'ellipse' | 'polygon' | 'star';
+  width: number; height: number; cornerRadius?: number; points?: number; innerRatio?: number;
+  fill?: Paint; stroke?: Stroke }
+interface PathNode   extends NodeBase { type: 'path'; d: string; fill?: Paint; stroke?: Stroke }
+interface TextNode   extends NodeBase { type: 'text'; width: number; autoHeight: boolean; height?: number;
+  text: string; runs: TextRun[]; paragraph: ParagraphStyle; base: TextStyle }
+interface ImageNode  extends NodeBase { type: 'image'; assetId: Id | Var; width: number; height: number;
+  crop?: NormRect; fit: 'fill' | 'contain' | 'cover'; tint?: Color }
+interface SvgNode    extends NodeBase { type: 'svg'; assetId: Id; mode: 'vector' | 'texture';
+  width: number; height: number; recolor?: Record<Color, Color> }
+interface VideoNode  extends NodeBase { type: 'video'; assetId: Id; width: number; height: number;
+  crop?: NormRect; trimInMs: Ms; trimOutMs?: Ms; playbackRate: number; loop: boolean;
+  volume: Animatable<number>; muted: boolean; fadeInMs?: Ms; fadeOutMs?: Ms }
+interface AudioNode  extends NodeBase { type: 'audio'; assetId: Id; trimInMs: Ms; trimOutMs?: Ms;
+  volume: Animatable<number>; fadeInMs?: Ms; fadeOutMs?: Ms }
+interface Model3dNode extends NodeBase { type: 'model3d'; width: number; height: number;
+  source: { kind: 'asset'; assetId: Id } | { kind: 'primitive'; shape: 'cube' | 'torus' | 'crystal' | 'mockup' };
+  rotX: Animatable<number>; rotY: Animatable<number>; rotZ: Animatable<number>;
+  autoSpin?: { axis: 'x' | 'y' | 'z'; degPerSec: number };
+  camera: { fov: number; distance: number }; environment: 'room' | 'none';
+  material?: { color?: Color; wireframe?: boolean; metalness?: number; roughness?: number };
+  clipName?: string }                                       // glTF animation clip driven by scene time
+interface ProceduralNode extends NodeBase { type: 'procedural'; width: number; height: number;
+  preset: 'bar-chart' | 'particles' | 'spectrum'; seed: number; params: Record<string, number | string> }
+
+type Animatable<T> = T | { keyframes: Keyframe<T>[] };
+interface Keyframe<T> { atMs: Ms; value: T; easing?: Easing }   // atMs is scene-local
+type Easing = 'linear' | 'ease_in' | 'ease_out' | 'ease_in_out' | { cubicBezier: [number, number, number, number] };
+
+interface EffectRef { phase: 'in' | 'loop' | 'out';
+  preset: 'fade' | 'slide_up' | 'zoom' | 'spin' | 'typewriter' | 'float' | 'pulse' | 'orbit' | 'bounce';
+  durationMs?: Ms; delayMs?: Ms; amount?: number }
+
+type Filter =
+  | { type: 'blur'; strength: Animatable<number> }
+  | { type: 'color'; brightness?: number; contrast?: number; saturation?: number; hue?: number }
+  | { type: 'color_matrix'; matrix: number[] }                  // 20 values
+  | { type: 'drop_shadow'; color: Color; blur: number; offsetX: number; offsetY: number; alpha: number }
+  | { type: 'chroma_key'; color: Color; similarity: number; smoothness: number; spill: number };
+
+type Paint = Color | { type: 'linear' | 'radial'; stops: { offset: number; color: Color }[]; angle?: number };
+interface Stroke { color: Color; width: number; dash?: number[]; cap?: 'butt' | 'round'; join?: 'miter' | 'round' }
+interface TextStyle { fontFamily: string; fontSize: number; fontWeight: number; italic: boolean;
+  fill: Color; background?: Color; underline?: boolean; strike?: boolean; letterSpacing: number }
+interface TextRun { start: number; end: number; style: Partial<TextStyle> }   // UTF-16 offsets, non-overlapping, sorted
+interface ParagraphStyle { align: 'left' | 'center' | 'right' | 'justify'; lineHeight: number }
+interface AudioTrack { id: Id; name: string; clips: { assetId: Id; startMs: Ms; trimInMs: Ms; durationMs: Ms;
+  volume: number; fadeInMs?: Ms; fadeOutMs?: Ms }[] }
+type Var = { var: string };            // RF-10 placeholder; text uses {{name}} inside TextNode.text
+```
+
+Module map and public API of `core`:
+
+| Module | Exports | Notes |
+|---|---|---|
+| `schema/` | zod schemas, `parseDocument(raw): Result<CFDocument>`, `migrate(raw)` | Unknown `schemaVersion` → error; migrations are pure functions keyed by version |
+| `store/` | `createStore(doc, opts)` → `{ get(), subscribe(fn), transact(label, recipe), undo(), redo(), canUndo, canRedo, onPatches(fn) }` | immer `produceWithPatches`; history holds `{label, patches, inverse}`; coalesces consecutive transacts with the same `label` + target inside 500 ms; cap 200 entries; `history: 'external'` disables internal undo for hosts that own it (the host app) |
+| `commands/` | `addNode, removeNodes, reorder, group, ungroup, setProps, setKeyframe, addScene, duplicateScene, moveScene, …` | Thin recipes over `transact`; the only way UI code mutates |
+| `time/` | `TimelineClock` (`mode: 'realtime' \| 'manual'`, `seek(ms)`, `play()`, `pause()`, `onTick`), `resolveTimeline(doc)` → segments, `resolveFrame(doc, ms)` → `{ sceneIndex, localMs, transition?: { kind, progress, fromSceneIndex } }` | Port of `animatic.ts` semantics (D6). Realtime mode is the only place `requestAnimationFrame` may appear |
+| `animate/` | `sample<T>(a: Animatable<T>, localMs)`, easing functions, `evalEffects(node, localMs, sceneDurationMs)` → transform/opacity deltas, `typewriterCount(...)` | Pure; cubic-bezier solved by Newton + bisection |
+| `random/` | `mulberry32(seed)` | The only PRNG allowed in render paths |
+| `text/` | `layoutText(node, measurer): TextLayout` (lines → runs → x, y, width, glyph advances), `TextMeasurer` interface | Line breaking: UAX #14 subset via `Intl.Segmenter` (`granularity: 'word'`, falls back to grapheme for CJK); kinsoku rule list for Japanese |
+| `templates/` | `applyVariables(doc, values)`, `listVariables(doc)` | Replaces `{{name}}` in text and `{var}` asset refs |
+| `bundle/` | `packBundle(doc, loadAsset): Uint8Array`, `unpackBundle(bytes)`, `assertSelfContained(doc)` | `.cfz` = stored zip, `document.json` + `assets/<sha256>.<ext>`; limits: 2,000 entries, 150 MB expanded; path traversal, zip64 and encrypted archives rejected |
+| `geometry/` | matrices, bounds, hit-test helpers, snapping maths | Shared by interaction and exporters |
+
+Tests (Vitest, node): schema accept/reject table; every command has apply → undo → redo equality; `sample` and easing against hand-computed values; `resolveFrame` table copied from `animatic.spec.ts` cases; `layoutText` snapshots; bundle round-trip and malicious-zip rejection; JSON Schema file freshness.
+
+### 2.3 `@canvasforge/renderer-pixi`
+
+```ts
+createRenderer(opts: { canvas?: HTMLCanvasElement | OffscreenCanvas; width: number; height: number;
+                       resolution?: number; preference?: 'webgl' | 'webgpu'; assets: AssetLoader;
+                       fonts: FontLoader; model3d?: Model3dBridge }): Promise<Renderer>
+interface Renderer {
+  setDocument(doc: CFDocument): void;            // full sync
+  applyPatches(patches: Patch[]): void;          // incremental sync from store.onPatches
+  renderAt(ms: number, o?: { hideGuides?: boolean }): Promise<void>;   // resolves when the frame is fully drawn
+  renderScene(sceneId: Id, localMs: number, o?): Promise<void>;        // editor view: one scene, no transition
+  extract(o?: { format: 'png' | 'jpeg' | 'webp'; quality?: number; scale?: number }): Promise<Blob>;
+  nodeDisplay(id: Id): Container | undefined;    // used by interaction for bounds
+  whenReady(): Promise<void>;                    // fonts + textures for the current time loaded
+  destroy(): void;
+}
+```
+
+Rules:
+
+- `Application.init({ preference: 'webgl', autoStart: false, sharedTicker: false, antialias: true, preserveDrawingBuffer: false })`. The renderer never runs a ticker; every frame is an explicit `renderAt`.
+- Document → display tree: one `Container({ isRenderGroup: true })` per layer; node id → display object map; patches update only touched nodes (path prefix → node id lookup).
+- Node mapping: shape/path → `Graphics`; text → `Text` with `tagStyles` generated from runs, `wordWrap: false`, explicit `\n` from `layoutText`; image → `Sprite`; svg → `Graphics().svg()` in vector mode or texture (≤ 4096²) otherwise; video → `Sprite` over an `ImageSource` fed by the video package; model3d → `Sprite` over the 3D bridge texture; procedural → `Graphics` redrawn per frame from `(seed, t)`.
+- Filters: `BlurFilter`, `ColorMatrixFilter` (brightness/contrast/saturation/hue composed into one matrix), `DropShadowFilter` from `pixi-filters`, own `ChromaKeyFilter` (GLSL + WGSL). Masks via `setMask({ mask, inverse })`.
+- Transitions: outgoing and incoming scenes render to two `RenderTexture`s, a full-screen `TransitionQuad` composites them. 2D kinds are one fragment shader with a `kind` uniform (crossfade, fade_color, slide, wipe, zoom, iris, glitch). `cube3d`, `flip3d`, `door3d` use a perspective-projected mesh (two quads, 4×4 matrix computed in JS, no Three dependency).
+- Camera: `scene.camera.rect` sampled at `localMs` → scale + translate of the scene container.
+- Asset lifecycle: reference-counted cache keyed by asset id; textures of scenes more than one away from the current scene are destroyed; hard cap of 2 live video decoders.
+- Context loss: on `webglcontextlost`/`restored`, rebuild from the document and re-render the last time.
+- SVG preflight (`classifySvg(xml): 'vector' | 'texture'`): texture if the XML contains `transform=`, `<style`, `<text`, `<clipPath`, `<mask`, `<filter`, `<pattern`, `<image`, `gradientTransform`, `stroke-dasharray`, or more than 2,000 path commands. XML is sanitised first (strip `<script>`, `on*=`, `<foreignObject>`, external `href`).
+
+Tests: Vitest browser project (Chromium): per-node-type golden PNGs (odiff, ≤ 0.5 % pixels), every transition at progress 0, 0.5, 1, patch-sync equals full-sync (render hash), 100 create/destroy cycles with stable `renderer.texture.managedTextures.length`.
+
+### 2.4 `@canvasforge/renderer-3d`
+
+- `createModel3dBridge({ three })` returns the `Model3dBridge` used by the Pixi renderer: `prepare(node, asset)`, `draw(nodeId, localMs) → ImageBitmap | WebGLTexture`, `dispose(nodeId)`.
+- One `THREE.WebGLRenderer({ canvas: OffscreenCanvas, alpha: true, antialias: true })` shared by all 3D nodes; resized per node; `setPixelRatio(1)`.
+- Loaders: `GLTFLoader` + `MeshoptDecoder` always; `DRACOLoader` and `KTX2Loader` only when the host passes decoder paths (`{ dracoPath, basisPath }`); `OBJLoader` for `.obj`. Environment: `PMREMGenerator.fromScene(new RoomEnvironment())`, created once.
+- Determinism: `mixer.setTime(localMs / 1000)`; rotation = sampled `rotX/Y/Z` + `autoSpin.degPerSec * localMs / 1000`. No clocks.
+- Limits enforced on import: file ≤ 30 MB, textures downscaled to ≤ 2048 px, ≤ 500k triangles (warn at 200k).
+- Disposal: geometries, materials, textures, render targets, mixer `stopAllAction()` + `uncacheRoot()`.
+
+Tests: golden frames for each primitive and one glTF with an animation clip at three times; seek order independence (t = 2 s after t = 0 equals t = 2 s cold); dispose leaves `renderer.info.memory` at zero.
+
+### 2.5 `@canvasforge/interaction`
+
+```ts
+createInteraction({ store, renderer, viewport: HTMLElement, getSceneId, options }): Interaction
+// Interaction: { selection: Id[]; setSelection(ids); beginTextEdit(id); setTool('select' | 'crop' | 'pan'); destroy() }
+```
+
+- Overlay is DOM/SVG positioned over the canvas (not in the Pixi tree), so it is never exported and stays crisp at any zoom.
+- Handles: 8 resize (Shift = keep ratio, Alt = from centre), rotate (snap 15°, Shift = 45°), skew on edge handles with Ctrl/Cmd, crop mode for image/video (edits `crop`, node box unchanged).
+- Selection: click, Shift-click, marquee, Ctrl/Cmd-click to drill into groups; group/ungroup; nudge with arrows (Shift = 10 px).
+- Smart guides: candidate lines from canvas edges/centre and other nodes' edges/centres; snap threshold 6 screen px; equal-spacing hints.
+- Every drag is one store transaction (`label: 'transform'`), committed on pointer up.
+- Inline text: `contenteditable` div with the node's matrix as CSS `transform`, fonts and metrics from the layout module; maps DOM ranges ↔ run offsets; toolbar commands (bold, italic, underline, strike, size, colour, background) edit runs; commit on blur or Esc; IME composition events never commit mid-composition.
+- Keyboard: delete, duplicate (Ctrl/Cmd-D), copy/paste (JSON on the clipboard under `application/x-canvasforge+json`), z-order (Ctrl/Cmd-[ and ]).
+
+Tests: Playwright against `apps/studio`: drag-resize-rotate maths, snapping, marquee, text edit with Japanese IME simulation, undo granularity (one drag = one undo).
+
+### 2.6 `@canvasforge/video`
+
+- `createMediaPipeline({ renderer, clock })`:
+  - Preview: `<video>` element per visible video node, kept within 80 ms of the clock (re-seek beyond that), feeding Pixi `VideoSource`; Web Audio graph with one `GainNode` per clip for volume/fades.
+  - Exact mode (export, scrubbing while paused): `mediabunny` `Input` + `VideoSampleSink.getSample(tSec)` → `VideoFrame` → Pixi `ImageSource.resource = frame; source.update()`; frame closed after upload.
+- `exportVideo(doc, { renderer, format: 'mp4' | 'webm', fps?, width?, height?, videoBitrate?, signal, onProgress }): Promise<Blob>`
+  1. `await renderer.whenReady()`; clock to manual.
+  2. For frame `k`: `await renderer.renderAt(k * 1000 / fps)` → draw the GL canvas onto a 2D `OffscreenCanvas` pre-filled with the document background (premultiplied-alpha fix, same trick as Seat Time `copyStageFrame`) → `new VideoSample(canvas, { timestamp, duration })` → `await videoSource.add(sample)` (awaiting gives back-pressure).
+  3. Audio: `OfflineAudioContext(2, ceil(durSec * 48000), 48000)`; schedule every audio clip and video-node audio with gain envelopes; normalise to −14 LUFS (BS.1770; port the generic `integratedLoudness`/`normalizeLoudness` from the host app with attribution to our own code) → `AudioBufferSource.add(buffer)`.
+  4. `output.finalize()` → Blob.
+  - Codec choice: MP4 = `avc` then `hevc`; audio `aac`, else `opus`; WebM = `vp9` + `opus`. `canExport()` reports capability; if false, hosts offer server render.
+  - Limits (defaults, overridable): ≤ 3840×2160, ≤ 60 fps, ≤ 20 min, estimated size ≤ 1.5 GB → switch to `StreamTarget` + File System Access when available.
+- `exportImage(doc, sceneId, { format, scale })` is a thin wrapper over `renderer.extract`.
+
+Tests: export a 3 s fixture, demux with mediabunny, assert frame count, duration, and that frame `n` equals `renderAt(n)` (SSIM ≥ 0.98 after codec loss); audio RMS envelope matches fades; abort mid-export releases encoders.
+
+### 2.7 `@canvasforge/exporter-svg`
+
+- `toSVG(doc, sceneId, { localMs?: number, measurer, textAsPaths?: boolean, rasterize?: (nodeId) => Promise<string> }): Promise<string>`
+- Pure function of the document; no Pixi. Shapes/paths → SVG primitives; gradients → `<linearGradient>/<radialGradient>`; image → `<image href="data:…">` with crop via `<clipPath>`; svg node → original XML embedded as nested `<svg>`; text → `<text>` with one `<tspan>` per run positioned from `layoutText`, or outlines via opentype.js when `textAsPaths`; masks → `<mask>`; blur and colour filters → SVG filter primitives; drop shadow → `feDropShadow`.
+- Not expressible (video, model3d, procedural, chroma key): call `rasterize(nodeId)` and embed the PNG; without a callback, emit a labelled placeholder rect and return a warning list.
+- `importSVG(xml): { asset, node }` sanitises, measures the viewBox, classifies vector/texture.
+- Node measurer: `createOpenTypeMeasurer(fontFiles)` for server use.
+
+Tests: XML snapshot per node type; rsvg/Chromium rasterisation of the SVG vs Pixi golden (SSIM ≥ 0.97 for vector-only scenes); output validates as XML and contains no `<script>`.
+
+### 2.8 `@canvasforge/exporter-pdf`
+
+- `toPDF(doc, { sceneIds?, measurer, rasterize, dpi = 300 }): Promise<Uint8Array>`: per scene `toSVG(…, { textAsPaths: true, rasterize })` → `svg2pdf(svgElement, pdf, { x, y, width, height })` on a `jsPDF` page sized to the scene.
+- Nodes with filters that svg2pdf cannot draw are rasterised at `dpi`.
+- Node usage needs a DOM (`linkedom`); verify in the first task, otherwise PDF export is browser-only in v1 and the server produces PDFs via Chrome `page.pdf` of the SVGs.
+
+Tests: page count and page sizes; text is vector (no image XObject for a text-only scene); file opens in pdf.js.
+
+### 2.9 `@canvasforge/exporter-hyperframes`
+
+Two outputs, both a `Map<path, string | Uint8Array>` (a project folder) plus `toZip()`.
+
+**Mode 1 — GPU fidelity (`exportFrameSourceProject`)**
+
+```html
+<div id="cf-root" data-composition-id="cf-<docId>" data-start="0" data-duration="<sec>"
+     data-width="<w>" data-height="<h>" data-fps="<fps>" data-no-timeline>
+  <canvas id="cf-canvas" class="clip" data-start="0" data-duration="<sec>"></canvas>
+  <!-- one element per audio clip and per unmuted video node, for FFmpeg mixing -->
+  <audio class="clip" src="assets/…" data-start="…" data-duration="…" data-media-start="…"
+         data-volume="…" data-fade-in="…" data-fade-out="…"></audio>
+</div>
+<script type="module">
+  import { createRenderer, createMediaPipeline } from './runtime/canvasforge-runtime.js';
+  const doc = await (await fetch('./document.json')).json();
+  const ready = (async () => { /* create renderer on #cf-canvas, load fonts + assets, exact media mode */ })();
+  window.__hyperframes.registerFrameSource({
+    element: document.getElementById('cf-canvas'),
+    ready,
+    render: async (sourceTime) => { await renderer.renderAt(Math.round(sourceTime * 1000)); },
+    dispose: () => renderer.destroy(),
+  });
+</script>
+```
+
+- `runtime/canvasforge-runtime.js` is a prebuilt single-file ESM bundle of core + renderer-pixi + video (+ renderer-3d when the document has 3D nodes), shipped inside the exporter package. Assets are files under `assets/`, never inlined (16 MB HTML cap).
+- The runtime build is compiled with a determinism guard: in render mode `requestAnimationFrame`, `Date.now`, `performance.now` and `Math.random` throw if called from library code.
+
+**Mode 2 — editable (`exportGsapProject`)**
+
+- Supported subset → DOM: shape → `<div>`/inline `<svg>`, text → positioned `<span>`s from the layout, image → `<img>`, svg → inline SVG, video/audio → media elements with HyperFrames attributes (`muted` or `data-has-audio="true"` on every video).
+- One paused GSAP timeline registered as `window.__timelines["cf-<docId>"]`; keyframes → `tl.to/fromTo` with matching eases; effects → the same maths expressed as tweens; scenes are sibling `.clip` elements with `data-start`/`data-duration`; 2D transitions → opacity/transform/clip-path tweens; 3D transitions → CSS `perspective` + `rotateY`.
+- Unsupported in this mode (model3d, procedural, chroma key, masks other than rect/ellipse): replaced by a pre-rendered PNG/WebM clip when the caller supplies `rasterize`, otherwise export fails with a list of offending node ids.
+- GSAP is referenced from the pinned CDN URL HyperFrames compositions already use (`gsap@3.15.0`).
+
+Tests: `npx hyperframes@0.9.107 lint` returns zero errors on every fixture export; `validateHyperframeHtmlContract` passes; mode 1 frames at 0, 37, 90 rendered in order and in reverse are byte-identical; mode 2 vs Pixi golden SSIM ≥ 0.95 for supported-subset fixtures.
+
+### 2.10 `@canvasforge/storyboard`
+
+Headless helpers (no UI): `listCuts(doc)`, `formatTimecode(ms, fps, mode: 'seconds' | 'sec_frames')`, `parseDurationInput`, `renumberCuts(doc, { locked })`, `toShotListMarkdown(doc)`, `toBeatSheet(doc)`, `ekonteRows(doc)` (CUT, PICTURE, ACTION/CAMERA, DIALOGUE/SE/BGM, TIME), `animaticCaptions(doc, ms)`. These are ports of the host app's `presets.ts`, `animatic.ts` and `pack-io.ts` text exporters, generalised to `CFDocument`.
+
+The Board, Ekonte and Animatic **components** live in `@canvasforge/svelte` and consume these helpers.
+
+### 2.11 `@canvasforge/editor`, `@canvasforge/svelte`, `@canvasforge/react`
+
+- `createEditor({ document, mount: HTMLElement, assets, fonts, enable3d?, history?, messages? })` wires store + renderer + interaction + media pipeline + clock and exposes one object: `{ store, clock, selection, activeSceneId, zoom, commands, export: { png, svg, pdf, video, hyperframes, bundle, json }, on(event, fn), destroy() }`. 3D loads with `await import('@canvasforge/renderer-3d')` on first use.
+- `@canvasforge/svelte` (Svelte 5 runes):
+  - Low level: `<Stage editor />`, `useEditor()`.
+  - Panels: `ElementsPanel`, `MediaPanel`, `LayersPanel`, `TemplatesPanel`, `Inspector` (scene, node, text, video, 3D, animation sections), `Timeline` (slides strip + tracks view with clip windows and keyframe diamonds), `ExportDialog`.
+  - Views: `BoardView`, `EkonteView`, `AnimaticPlayer`.
+  - `<Studio document onchange messages theme />` composes everything (the Gemini prototype's layout).
+  - Theming by CSS custom properties (`--cf-bg`, `--cf-panel`, `--cf-ink`, `--cf-accent`, …) with light and dark defaults; no Tailwind dependency. All strings come from a `messages` dictionary (`en` default exported; `pt-BR`, `ja` shipped).
+  - Accessibility: every control keyboard-reachable, visible focus, `aria-label`s from messages, contrast AA in both themes.
+- `@canvasforge/react`: `<CanvasForgeStage document onChange />`, `useEditor`, `useSelection`, `useTimeline`, `useExport`. KPI check: a working editor with selection, text, image and PNG/MP4 export in under 80 lines (kept as `examples/react-minimal`).
+
+### 2.12 `@canvasforge/render-server` and `apps/render-worker`
+
+**Library (Node 22, runs anywhere)**
+
+```ts
+renderBundle(input: { bundle: Uint8Array | string /* path */; output:
+    | { kind: 'video'; format: 'mp4' | 'webm'; fps?: number; quality?: 'draft' | 'standard' | 'high' }
+    | { kind: 'image'; format: 'png' | 'jpeg'; sceneId?: Id; atMs?: number; scale?: number }
+    | { kind: 'svg'; sceneId?: Id } | { kind: 'pdf' };
+  variables?: Record<string, string>; limits?: Limits; workDir: string; signal?: AbortSignal;
+  onProgress?: (p: { stage: string; fraction: number }) => void }): Promise<{ path: string; mime: string; bytes: number }>
+```
+
+Pipeline:
+
+1. `unpackBundle` into a fresh temp dir; `parseDocument`; `assertSelfContained`; apply `variables`; enforce limits (defaults: ≤ 1920×1080 video, ≤ 3840×2160 image, ≤ 30 fps on CPU, ≤ 180 s, ≤ 150 MB bundle, 15 min wall clock).
+2. SVG → `toSVG` with the OpenType measurer, no browser (target < 50 ms/page).
+3. Video assets → FFmpeg transcode to VP9/Opus WebM, constant frame rate at the document fps, GOP 1 s (covers S3); probe duration.
+4. `exportFrameSourceProject` → project dir.
+5. Video: `createRenderJob({ fps, quality, format })` + `executeRenderJob(job, projectDir, outPath, onProgress, signal)`. Image: `@hyperframes/engine` `captureFrameToBuffer` at the frame for `atMs`. PDF: SVG per scene → Chrome print.
+6. Always delete the temp dir (`finally`), kill child processes on abort.
+
+Also ships `createServer({ token })`: a small Hono app with `POST /render` (multipart: bundle + JSON options → 202 `{ id }`), `GET /render/:id` (status + progress), `GET /render/:id/output` (stream), `DELETE /render/:id`, `GET /health`. Bearer token on everything but `/health`. One job at a time per process; a second request gets 429.
+
+`Dockerfile`: `node:22-bookworm-slim`, Chromium runtime libs, `ffmpeg`, `npx hyperframes browser ensure`, the OFL font pack from `fixtures/fonts`, non-root user, `CMD node dist/server.js`. `linux/amd64` only.
+
+**`apps/render-worker` (reference deployment on Cloudflare)**
+
+```jsonc
+// wrangler.jsonc
+{ "name": "canvasforge-render", "main": "src/index.ts", "compatibility_date": "2026-11-01",
+  "containers": [{ "class_name": "RenderJob", "scheduling_policy": "durable_object",
+                   "images": { "base": { "dockerfile": "../../packages/render-server/Dockerfile" } } }],
+  "durable_objects": { "bindings": [{ "name": "RENDER_JOB", "class_name": "RenderJob" }] },
+  "exports": { "RenderJob": { "type": "durable-object", "storage": "sqlite" } },
+  "r2_buckets": [{ "binding": "RENDERS", "bucket_name": "<bucket>" }] }
+```
+
+HTTP API (all requests signed, see below):
+
+| Route | Body | Result |
+|---|---|---|
+| `POST /jobs` | `{ jobId, inputKey, outputKey, output, variables? }` | 202 `{ jobId, status: 'queued' }`; idempotent on `jobId` |
+| `GET /jobs/:jobId` | — | `{ status: 'queued' \| 'running' \| 'succeeded' \| 'failed' \| 'cancelled', progress, error?, bytes?, mime?, seconds? }` |
+| `DELETE /jobs/:jobId` | — | cancels and destroys the container |
+
+`RenderJob` Durable Object (one instance per `jobId`, `idFromName(jobId)`):
+
+1. On `POST`: store the job in DO SQLite, `ctx.container.start({ image: ctx.container.images.base, instance: 'standard-4', enableInternet: false, env: { TOKEN } })`, set an alarm in 2 s.
+2. Alarm loop (every 3 s): wait for `/health`; stream the bundle from `RENDERS.get(inputKey)` to the container `POST /render`; poll `GET /render/:id`; on success stream `/render/:id/output` into `RENDERS.put(outputKey)` (multipart upload above 90 MiB); record result; `ctx.container.destroy()`.
+3. Guards: wall-clock timeout 15 min → `failed: timeout`; container exit → one retry, then `failed: container_exit`; `setInactivityTimeout` re-armed in the constructor.
+
+Signature: header `X-CF-Signature: t=<unix>,v1=<hex>` where `v1 = HMAC-SHA256(secret, "<t>.<METHOD>.<path>.<sha256(body)>")`; reject if `|now − t| > 300 s` or on mismatch (constant-time compare). Secret via `wrangler secret put RENDER_SHARED_SECRET`.
+
+Tests: library integration tests run in Docker in CI (render the 6-cut showcase to MP4, assert duration ±1 frame, audio present, SSIM vs client goldens); malicious bundle tests (remote URL in document, zip bomb, path traversal, oversize) all rejected before Chrome starts; Worker unit tests with `@cloudflare/vitest-pool-workers` for signature and state machine; one manual staging deploy with `wrangler deploy` (never `versions upload`).
+
+### 2.13 `apps/studio` — example and marketing surface
+
+- SvelteKit static build, deployed by `pages.yml` to GitHub Pages (`walker-di.github.io/canvasforge`).
+- Opens the **6-cut showcase** (ported from the prototype: C1 cover + vectors, C2 video + filters, C3 data-viz + procedural, C4 3D, C5 kinetic type + tracks, C6 storyboard + HyperFrames), each cut with a different transition and full storyboard metadata. Copy in English.
+- Header: "Used in production: **AI Maker Lab Storyboard**" → `https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=studio`. Same link and a screenshot in the README's first screen and in the docs footer.
+- Local-only persistence (IndexedDB), import/export `.cfz`, all client exports enabled, server render disabled with a "self-host the render server" note.
+
+### 2.14 CI, quality gates, release
+
+- `ci.yml` on every PR: typecheck, lint (incl. dependency-graph rule), unit tests, browser tests (Chromium), schema freshness, `hyperframes lint` on exported fixtures, bundle-size report per package (fail on > 10 % growth without a label).
+- `parity.yml` nightly and on labelled PRs: Docker render of the 20 golden scenes vs client goldens. **Baselines are generated in Docker only** (local GPU output differs). Gate: SSIM ≥ 0.99 (FFmpeg `ssim` filter) for image scenes; ≥ 0.98 for encoded video frames.
+- Stress jobs (weekly): 100 mount/destroy cycles (heap + texture count flat); 50 sequential server jobs in one container (no zombie Chrome/FFmpeg, RSS flat ±10 %).
+- KPI benches recorded in CI artefacts: server 1080p still < 500 ms warm (PRD KPI; if Chrome warm start cannot meet it, report the measured number and keep SVG fast-path < 50 ms as the hard gate), video render factor on `standard-4`, editor FPS from S6.
+- `release.yml`: Changesets version PR → `npm publish --provenance` for all public packages on merge. Pre-1.0 tags `0.x` under the `next` dist-tag; `1.0.0` when the checklist in §5 is green.
+
+---
+
+## 3. Part B — first production integration
+
+The first production user of the engine is the AI Maker Lab Storyboard (https://ai-maker-lab.com/storyboard). Its integration plan lives in that product's own repository. In short: the storyboard project stays that product's saved format, a bridge derives a CanvasForge document from it, and the editor, player and exporters load on demand.
+
+---
+
+## 4. Work breakdown
+
+Sizes: S ≤ 2 days, M ≤ 1 week, L ≤ 2 weeks, for one engineer. Lanes can run in parallel: **K** core/exporters, **R** rendering, **E** editor/UI, **V** video, **I** infra.
+
+### Milestone 0 — set-up and spikes (week 1)
+
+- `CF-001` — Create repo and scaffold (S, I): workspaces, tsconfig, lint graph rule, CI skeleton, licence files; owner creates the GitHub repo and npm org.
+- `CF-002` — Import the draft (S, K): prototype HTML into `docs/prototype/` (download from the Gemini canvas "コード" tab), PRD/ADR/plan rewritten in English with the §0.4 corrections.
+- `CF-003…008` — Spikes S1–S6 (S each; R, V, I): notes in `docs/spikes/`, decisions recorded in the ADR.
+
+### Milestone 1 — foundation (weeks 2–4) → `0.1.0`
+
+- `CF-101` — Schema + parse + JSON Schema generation (M, K). Accept: §2.2 types, reject table, generated file in CI.
+- `CF-102` — Store, commands, undo/redo (M, K). Accept: apply/undo/redo equality for every command; coalescing rule.
+- `CF-103` — Timeline, clock, keyframe sampling, effects (M, K). Accept: animatic parity table.
+- `CF-104` — Text layout module + browser and OpenType measurers (L, K). Accept: S5 fixtures snapshot.
+- `CF-105` — Pixi renderer: shapes, paths, images, text, groups, layers, patch sync (L, R). Accept: goldens, patch-sync = full-sync.
+- `CF-106` — Image export (S, R). Accept: PNG/JPEG/WebP at 1×, 2×.
+- `CF-107` — Editor controller + Svelte `Stage` + minimal Studio shell with scene strip (M, E).
+
+### Milestone 2 — editing (weeks 5–7) → `0.2.0`
+
+- `CF-201` — Selection, handles, rotate/skew, marquee, grouping (L, E).
+- `CF-202` — Smart guides and snapping (M, E).
+- `CF-203` — Non-destructive crop (S, E).
+- `CF-204` — Inline rich text editing with runs and IME (L, E).
+- `CF-205` — Filters, chroma key, masks (M, R).
+- `CF-206` — SVG import (sanitise, classify, vector/texture) + recolour (M, R).
+- `CF-207` — `toSVG` exporter (L, K).
+- `CF-208` — Panels: Elements, Layers, Inspector (L, E).
+- `CF-209` — Templates and variables (S, K).
+
+### Milestone 3 — time, video, 3D (weeks 8–11) → `0.3.0`
+
+- `CF-301` — Scene transitions, 2D shader set (M, R).
+- `CF-302` — 3D transitions (cube, flip, door) (M, R).
+- `CF-303` — Media pipeline: preview sync + exact decode (L, V).
+- `CF-304` — Audio graph, fades, document audio tracks (M, V).
+- `CF-305` — `exportVideo` MP4/WebM with loudness normalisation (L, V).
+- `CF-306` — Timeline UI: tracks, clip windows, keyframe editing, easing editor (L, E).
+- `CF-307` — Effects presets + procedural nodes (M, R).
+- `CF-308` — 3D bridge: primitives, glTF/OBJ, environment, deterministic animation, disposal (L, R).
+- `CF-309` — Camera rect + virtual camera UI (S, E).
+
+### Milestone 4 — output and server (weeks 12–14) → `0.4.0`
+
+- `CF-401` — HyperFrames mode 1 exporter + runtime bundle + determinism guard (L, K).
+- `CF-402` — HyperFrames mode 2 exporter (L, K).
+- `CF-403` — PDF exporter (M, K).
+- `CF-404` — `renderBundle` pipeline + HTTP server + Dockerfile (L, I).
+- `CF-405` — Bundle security tests and limits (M, I).
+- `CF-406` — `apps/render-worker`: DO state machine, signature, R2 streaming (L, I).
+- `CF-407` — Parity suite: 20 golden scenes, Docker baselines, SSIM gate (L, I).
+
+### Milestone 5 — product and release (weeks 15–16) → `1.0.0`
+
+- `CF-501` — Storyboard helpers + Board/Ekonte/Animatic components (M, E).
+- `CF-502` — React bindings + minimal example (M, E).
+- `CF-503` — `apps/studio` showcase project, Pages deploy, the host app links (M, E).
+- `CF-504` — Docs: API reference (typedoc), guides, Konva/Fabric migration notes, self-hosting the render server (M, K).
+- `CF-505` — Stress and KPI benches, fixes (M, R/I).
+- `CF-506` — 1.0 release via Changesets (S, I; owner approves publish).
+
+Critical path: `CF-101 → 105 → 303 → 305 → 401 → 404 → 406`.
+
+---
+
+## 5. Definition of done
+
+Library `1.0.0`:
+
+- [ ] All packages build strict, ESM, typed; dependency-graph rule passes; tree-shaking verified (`core` import does not pull Pixi).
+- [ ] RF-01…RF-15 each have at least one automated test named after the requirement id.
+- [ ] RNF-01 measured on two reference machines and recorded; RNF-02 parity suite ≥ 0.99; RNF-03 determinism guard + out-of-order seek test; RNF-04 graph rule; RNF-05 malicious-bundle tests + `enableInternet: false`.
+- [ ] `hyperframes lint` clean and `hyperframes render` succeeds on every exported fixture (both modes).
+- [ ] 3D: glTF/GLB/OBJ render with 2D and video, clean disposal, deterministic export.
+- [ ] React minimal example ≤ 80 lines; Studio example live on Pages with the AI Maker Lab link.
+- [ ] README, docs, `THIRD_PARTY_NOTICES.md`, `SECURITY.md` complete; packages published with provenance.
+
+---
+
+## 6. Verification recipes
+
+Library, local:
+
+```sh
+bun install && bun run build && bun run test           # unit + browser
+bun run --filter @canvasforge/studio dev               # exercise the showcase by hand
+bun run test:parity                                    # Docker: server render vs goldens
+npx hyperframes@0.9.107 lint fixtures/exports/showcase-mode1
+docker build -t cf-render packages/render-server && docker run --rm -p 8080:8080 -e TOKEN=dev cf-render
+```
+
+---
+
+## 7. Risks
+
+| Risk | Effect | Mitigation |
+|---|---|---|
+| Software WebGL in the container is slow (filters, PBR) | Long renders, cost | S4 measures it; limits at 1080p30 / 180 s; per-second budget in quota; GCP Cloud Run with GPU as the documented fallback behind the same job API |
+| HyperFrames 0.9.x changes often | Export or server breaks | Exact pin; exporter isolates the contract; lint + render in CI on every bump |
+| Chrome headless shell lacks H.264 decode | Video nodes blank on server | Transcode step is in the pipeline from day one (S3 only tells us whether it can be skipped) |
+| Text metrics differ between targets | Line breaks move | Single layout module (D7); server uses the same font files from the bundle; system-font fallback is an error in export |
+| mediabunny version skew with the host app's pin | Two copies or type clashes | Peer range includes 1.61.x; bump the host app in a dedicated PR with Seat Time export specs |
+| IndexedDB quota with video assets | Silent save failure | Size caps, visible quota error, `navigator.storage.estimate()` warning at 80 % |
+| New DO class or `versions upload` breakage | Blocks the host app production deploys | Render Worker is a separate Worker; the host app only gains an R2 binding and env vars |
+| Scope (full PRD) vs. time | Slip | Milestones each ship a usable pre-release; the host app value (Design mode, browser MP4) lands at milestone 3–4 before server work finishes |
+| Name collision noise (`canvas-forge` on npm) | Discoverability | Scoped packages only; repo description and README state the scope |

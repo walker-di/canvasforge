@@ -1,0 +1,501 @@
+import { z } from 'zod';
+import {
+	ASSET_KINDS,
+	BLEND_MODES,
+	CAMERA_ANGLES,
+	CAMERA_MOVE_TYPES,
+	DIRECTIONAL_TRANSITION_KINDS,
+	EFFECT_PRESETS,
+	SCHEMA_VERSION,
+	SHOT_SIZES,
+	TIMED_TRANSITION_KINDS,
+	TRANSITION_DIRECTIONS,
+	type CFDocument,
+	type Layer,
+	type Node
+} from './types.js';
+
+export const MIN_SCENE_DURATION_MS = 200;
+export const MAX_SCENE_DURATION_MS = 600_000;
+export const MAX_CANVAS_SIDE = 8192;
+export const MAX_SCENES = 2000;
+export const MAX_NODE_DEPTH = 16;
+
+const id = z.string().min(1).max(160);
+const ms = z.number().int().min(0);
+const finite = z.number().refine(Number.isFinite, 'must be finite');
+const unit = z.number().min(0).max(1);
+const color = z.string().regex(/^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/u, 'expected #rrggbb or #rrggbbaa');
+const size = z.number().positive().max(MAX_CANVAS_SIDE * 4);
+
+const normRect = z.object({ x: finite, y: finite, w: z.number().positive(), h: z.number().positive() });
+
+const easing = z.union([
+	z.enum(['linear', 'ease_in', 'ease_out', 'ease_in_out']),
+	z.object({ cubicBezier: z.tuple([unit, finite, unit, finite]) })
+]);
+
+function animatable<T extends z.ZodType>(value: T) {
+	return z.union([
+		value,
+		z.object({
+			keyframes: z
+				.array(z.object({ atMs: ms, value, easing: easing.optional() }))
+				.min(1)
+				.refine(
+					(frames) => frames.every((frame, index) => index === 0 || frame.atMs > frames[index - 1]!.atMs),
+					'keyframes must be sorted by strictly increasing atMs'
+				)
+		})
+	]);
+}
+
+const paint = z.union([
+	color,
+	z.object({
+		type: z.enum(['linear', 'radial']),
+		stops: z.array(z.object({ offset: unit, color })).min(2),
+		angle: finite.optional()
+	})
+]);
+
+const stroke = z.object({
+	color,
+	width: z.number().min(0),
+	dash: z.array(z.number().min(0)).optional(),
+	cap: z.enum(['butt', 'round']).optional(),
+	join: z.enum(['miter', 'round']).optional()
+});
+
+const filter = z.discriminatedUnion('type', [
+	z.object({ type: z.literal('blur'), strength: animatable(z.number().min(0)) }),
+	z.object({
+		type: z.literal('color'),
+		brightness: finite.optional(),
+		contrast: finite.optional(),
+		saturation: finite.optional(),
+		hue: finite.optional()
+	}),
+	z.object({ type: z.literal('color_matrix'), matrix: z.array(finite).length(20) }),
+	z.object({
+		type: z.literal('drop_shadow'),
+		color,
+		blur: z.number().min(0),
+		offsetX: finite,
+		offsetY: finite,
+		alpha: unit
+	}),
+	z.object({ type: z.literal('chroma_key'), color, similarity: unit, smoothness: unit, spill: unit })
+]);
+
+const effect = z.object({
+	phase: z.enum(['in', 'loop', 'out']),
+	preset: z.enum(EFFECT_PRESETS),
+	durationMs: ms.optional(),
+	delayMs: ms.optional(),
+	amount: finite.optional()
+});
+
+const nodeBase = {
+	id,
+	name: z.string().max(200).optional(),
+	visible: z.boolean(),
+	locked: z.boolean(),
+	transform: z.object({
+		x: animatable(finite),
+		y: animatable(finite),
+		scaleX: animatable(finite),
+		scaleY: animatable(finite),
+		rotation: animatable(finite),
+		skewX: animatable(finite),
+		skewY: animatable(finite),
+		anchorX: unit,
+		anchorY: unit
+	}),
+	opacity: animatable(unit),
+	blendMode: z.enum(BLEND_MODES).optional(),
+	filters: z.array(filter).max(8).optional(),
+	mask: z.object({ nodeId: id, inverse: z.boolean().optional() }).optional(),
+	clip: z.object({ startMs: ms, durationMs: ms.min(1) }).optional(),
+	effects: z.array(effect).max(8).optional()
+};
+
+const textStyle = z.object({
+	fontFamily: z.string().min(1).max(120),
+	fontSize: z.number().positive().max(2000),
+	fontWeight: z.number().int().min(100).max(900),
+	italic: z.boolean(),
+	fill: color,
+	background: color.optional(),
+	underline: z.boolean().optional(),
+	strike: z.boolean().optional(),
+	letterSpacing: finite
+});
+
+const variableRef = z.object({ var: z.string().min(1).max(80) });
+
+// The node tree is recursive through groups. `nodeSchema` is declared first
+// (lazily) so that `groupNode` can refer to it.
+const nodeSchema: z.ZodType<Node> = z.lazy(() => nodeUnion);
+
+const groupNode = z.object({ ...nodeBase, type: z.literal('group'), children: z.array(nodeSchema) });
+
+const shapeNode = z.object({
+	...nodeBase,
+	type: z.literal('shape'),
+	shape: z.enum(['rect', 'ellipse', 'polygon', 'star']),
+	width: size,
+	height: size,
+	cornerRadius: z.number().min(0).optional(),
+	points: z.number().int().min(3).max(64).optional(),
+	innerRatio: unit.optional(),
+	fill: paint.optional(),
+	stroke: stroke.optional()
+});
+
+const pathNode = z.object({
+	...nodeBase,
+	type: z.literal('path'),
+	d: z.string().min(1).max(200_000),
+	fill: paint.optional(),
+	stroke: stroke.optional()
+});
+
+const textNode = z
+	.object({
+		...nodeBase,
+		type: z.literal('text'),
+		width: size,
+		autoHeight: z.boolean(),
+		height: size.optional(),
+		text: z.string().max(20_000),
+		runs: z.array(z.object({ start: ms, end: ms, style: textStyle.partial() })),
+		paragraph: z.object({
+			align: z.enum(['left', 'center', 'right', 'justify']),
+			lineHeight: z.number().positive().max(10)
+		}),
+		base: textStyle
+	})
+	.refine(
+		(node) =>
+			node.runs.every(
+				(run, index) =>
+					run.start < run.end &&
+					run.end <= node.text.length &&
+					(index === 0 || run.start >= node.runs[index - 1]!.end)
+			),
+		{ message: 'runs must be sorted, non-overlapping and inside the text', path: ['runs'] }
+	);
+
+const imageNode = z.object({
+	...nodeBase,
+	type: z.literal('image'),
+	assetId: z.union([id, variableRef]),
+	width: size,
+	height: size,
+	crop: normRect.optional(),
+	fit: z.enum(['fill', 'contain', 'cover']),
+	tint: color.optional()
+});
+
+const svgNode = z.object({
+	...nodeBase,
+	type: z.literal('svg'),
+	assetId: id,
+	mode: z.enum(['vector', 'texture']),
+	width: size,
+	height: size,
+	recolor: z.record(color, color).optional()
+});
+
+const videoNode = z.object({
+	...nodeBase,
+	type: z.literal('video'),
+	assetId: id,
+	width: size,
+	height: size,
+	crop: normRect.optional(),
+	trimInMs: ms,
+	trimOutMs: ms.optional(),
+	playbackRate: z.number().min(0.1).max(10),
+	loop: z.boolean(),
+	volume: animatable(z.number().min(0).max(4)),
+	muted: z.boolean(),
+	fadeInMs: ms.optional(),
+	fadeOutMs: ms.optional()
+});
+
+const audioNode = z.object({
+	...nodeBase,
+	type: z.literal('audio'),
+	assetId: id,
+	trimInMs: ms,
+	trimOutMs: ms.optional(),
+	volume: animatable(z.number().min(0).max(4)),
+	fadeInMs: ms.optional(),
+	fadeOutMs: ms.optional()
+});
+
+const model3dNode = z.object({
+	...nodeBase,
+	type: z.literal('model3d'),
+	width: size,
+	height: size,
+	source: z.discriminatedUnion('kind', [
+		z.object({ kind: z.literal('asset'), assetId: id }),
+		z.object({ kind: z.literal('primitive'), shape: z.enum(['cube', 'torus', 'crystal', 'mockup']) })
+	]),
+	rotX: animatable(finite),
+	rotY: animatable(finite),
+	rotZ: animatable(finite),
+	autoSpin: z.object({ axis: z.enum(['x', 'y', 'z']), degPerSec: finite }).optional(),
+	camera: z.object({ fov: z.number().min(1).max(170), distance: z.number().positive() }),
+	environment: z.enum(['room', 'none']),
+	material: z
+		.object({
+			color: color.optional(),
+			wireframe: z.boolean().optional(),
+			metalness: unit.optional(),
+			roughness: unit.optional()
+		})
+		.optional(),
+	clipName: z.string().max(200).optional()
+});
+
+const proceduralNode = z.object({
+	...nodeBase,
+	type: z.literal('procedural'),
+	width: size,
+	height: size,
+	preset: z.enum(['bar-chart', 'particles', 'spectrum']),
+	seed: z.number().int(),
+	params: z.record(z.string(), z.union([finite, z.string().max(500)]))
+});
+
+const nodeUnion = z.union([
+	groupNode,
+	shapeNode,
+	pathNode,
+	textNode,
+	imageNode,
+	svgNode,
+	videoNode,
+	audioNode,
+	model3dNode,
+	proceduralNode
+]);
+
+const layerSchema: z.ZodType<Layer> = z.object({
+	id,
+	name: z.string().max(200),
+	visible: z.boolean(),
+	locked: z.boolean(),
+	opacity: unit,
+	role: z.enum(['content', 'guide']).optional(),
+	children: z.array(nodeSchema)
+});
+
+const transition = z.union([
+	z.object({ kind: z.literal('cut') }),
+	z.object({ kind: z.enum(TIMED_TRANSITION_KINDS), durationMs: ms, easing: easing.optional() }),
+	z.object({ kind: z.literal('fade_color'), color, durationMs: ms }),
+	z.object({
+		kind: z.enum(DIRECTIONAL_TRANSITION_KINDS),
+		direction: z.enum(TRANSITION_DIRECTIONS),
+		durationMs: ms,
+		easing: easing.optional()
+	})
+]);
+
+const storyboardMeta = z.object({
+	cutNumber: z.string().max(32),
+	shotSize: z.enum(SHOT_SIZES).optional(),
+	cameraAngle: z.enum(CAMERA_ANGLES).optional(),
+	cameraMove: z.enum(CAMERA_MOVE_TYPES).optional(),
+	action: z.string().max(4000),
+	dialogue: z.string().max(4000),
+	sound: z.string().max(2000),
+	telop: z.string().max(1000),
+	reuse: z.boolean().optional(),
+	ux: z
+		.object({
+			stage: z.string().max(80).optional(),
+			emotion: z.string().max(200).optional(),
+			touchpoint: z.string().max(300).optional()
+		})
+		.optional()
+});
+
+const scene = z.object({
+	id,
+	name: z.string().max(200),
+	width: z.number().int().positive().max(MAX_CANVAS_SIDE).optional(),
+	height: z.number().int().positive().max(MAX_CANVAS_SIDE).optional(),
+	background: color.optional(),
+	durationMs: ms.min(MIN_SCENE_DURATION_MS).max(MAX_SCENE_DURATION_MS),
+	transitionIn: transition.optional(),
+	camera: z.object({ rect: animatable(normRect) }).optional(),
+	layers: z.array(layerSchema),
+	storyboard: storyboardMeta.optional()
+});
+
+const asset = z.object({
+	id,
+	kind: z.enum(ASSET_KINDS),
+	src: z.string().min(1),
+	mime: z.string().min(1).max(120),
+	bytes: ms.optional(),
+	sha256: z
+		.string()
+		.regex(/^[0-9a-f]{64}$/u)
+		.optional(),
+	width: z.number().positive().optional(),
+	height: z.number().positive().optional(),
+	durationMs: ms.optional(),
+	hasAudio: z.boolean().optional()
+});
+
+const audioTrack = z.object({
+	id,
+	name: z.string().max(200),
+	clips: z.array(
+		z.object({
+			assetId: id,
+			startMs: ms,
+			trimInMs: ms,
+			durationMs: ms.min(1),
+			volume: z.number().min(0).max(4),
+			fadeInMs: ms.optional(),
+			fadeOutMs: ms.optional()
+		})
+	)
+});
+
+export const documentSchema: z.ZodType<CFDocument> = z.object({
+	schemaVersion: z.literal(SCHEMA_VERSION),
+	id,
+	title: z.string().max(200),
+	width: z.number().int().positive().max(MAX_CANVAS_SIDE),
+	height: z.number().int().positive().max(MAX_CANVAS_SIDE),
+	fps: z.union([z.literal(24), z.literal(25), z.literal(30), z.literal(50), z.literal(60)]),
+	background: color,
+	fonts: z.array(
+		z.object({
+			family: z.string().min(1).max(120),
+			weight: z.number().int().min(100).max(900),
+			style: z.enum(['normal', 'italic']),
+			assetId: id
+		})
+	),
+	assets: z.record(id, asset),
+	variables: z.record(
+		z.string().min(1).max(80),
+		z.object({ type: z.enum(['text', 'image', 'color']), default: z.string().max(20_000) })
+	),
+	scenes: z.array(scene).min(1).max(MAX_SCENES),
+	audioTracks: z.array(audioTrack),
+	meta: z.record(z.string(), z.unknown()).optional()
+});
+
+export interface ValidationIssue {
+	/** Dotted path into the document, e.g. `scenes.0.layers.1.children.2.width`. */
+	path: string;
+	message: string;
+}
+
+export type ParseResult<T> = { ok: true; value: T } | { ok: false; issues: ValidationIssue[] };
+
+function* walkNodes(nodes: readonly Node[], depth: number, path: string): Generator<[Node, number, string]> {
+	for (const [index, node] of nodes.entries()) {
+		const nodePath = `${path}.${index}`;
+		yield [node, depth, nodePath];
+		if (node.type === 'group') yield* walkNodes(node.children, depth + 1, `${nodePath}.children`);
+	}
+}
+
+/** Checks that cannot be expressed per-field: unique ids, references, depth. */
+function semanticIssues(doc: CFDocument): ValidationIssue[] {
+	const issues: ValidationIssue[] = [];
+	const seen = new Set<string>();
+	const claim = (value: string, path: string) => {
+		if (seen.has(value)) issues.push({ path, message: `duplicate id "${value}"` });
+		seen.add(value);
+	};
+	const needAsset = (assetId: string, path: string) => {
+		if (!(assetId in doc.assets)) issues.push({ path, message: `unknown asset "${assetId}"` });
+	};
+
+	for (const [key, entry] of Object.entries(doc.assets)) {
+		if (entry.id !== key) issues.push({ path: `assets.${key}.id`, message: 'asset id must equal its key' });
+	}
+	for (const [index, font] of doc.fonts.entries()) needAsset(font.assetId, `fonts.${index}.assetId`);
+	for (const [trackIndex, track] of doc.audioTracks.entries()) {
+		claim(track.id, `audioTracks.${trackIndex}.id`);
+		for (const [clipIndex, clip] of track.clips.entries()) {
+			needAsset(clip.assetId, `audioTracks.${trackIndex}.clips.${clipIndex}.assetId`);
+		}
+	}
+
+	for (const [sceneIndex, sceneValue] of doc.scenes.entries()) {
+		claim(sceneValue.id, `scenes.${sceneIndex}.id`);
+		const sceneNodeIds = new Set<string>();
+		const masks: [string, string][] = [];
+		for (const [layerIndex, layer] of sceneValue.layers.entries()) {
+			const layerPath = `scenes.${sceneIndex}.layers.${layerIndex}`;
+			claim(layer.id, `${layerPath}.id`);
+			for (const [node, depth, nodePath] of walkNodes(layer.children, 1, `${layerPath}.children`)) {
+				claim(node.id, `${nodePath}.id`);
+				sceneNodeIds.add(node.id);
+				if (depth > MAX_NODE_DEPTH) issues.push({ path: nodePath, message: 'node tree is too deep' });
+				if (node.mask) masks.push([node.mask.nodeId, `${nodePath}.mask.nodeId`]);
+				if ('assetId' in node) {
+					const ref = node.assetId;
+					if (typeof ref === 'string') needAsset(ref, `${nodePath}.assetId`);
+					else if (!(ref.var in doc.variables)) {
+						issues.push({ path: `${nodePath}.assetId.var`, message: `unknown variable "${ref.var}"` });
+					}
+				}
+				if (node.type === 'model3d' && node.source.kind === 'asset') {
+					needAsset(node.source.assetId, `${nodePath}.source.assetId`);
+				}
+			}
+		}
+		for (const [maskId, path] of masks) {
+			if (!sceneNodeIds.has(maskId)) issues.push({ path, message: `mask node "${maskId}" is not in this scene` });
+		}
+	}
+	return issues;
+}
+
+/**
+ * Validate an unknown value as a CanvasForge document.
+ * Never throws; returns every issue found.
+ */
+export function parseDocument(raw: unknown): ParseResult<CFDocument> {
+	const version = (raw as { schemaVersion?: unknown } | null)?.schemaVersion;
+	if (version !== SCHEMA_VERSION) {
+		return {
+			ok: false,
+			issues: [
+				{
+					path: 'schemaVersion',
+					message: `unsupported schemaVersion ${JSON.stringify(version)}; expected "${SCHEMA_VERSION}"`
+				}
+			]
+		};
+	}
+	const result = documentSchema.safeParse(raw);
+	if (!result.success) {
+		return {
+			ok: false,
+			issues: result.error.issues.map((issue) => ({ path: issue.path.join('.'), message: issue.message }))
+		};
+	}
+	const issues = semanticIssues(result.data);
+	return issues.length > 0 ? { ok: false, issues } : { ok: true, value: result.data };
+}
+
+/** JSON Schema (draft 2020-12) of the document, for tools that do not run zod. */
+export function documentJsonSchema(): Record<string, unknown> {
+	return z.toJSONSchema(documentSchema, { target: 'draft-2020-12', cycles: 'ref', reused: 'ref' }) as Record<string, unknown>;
+}

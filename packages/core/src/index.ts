@@ -1,0 +1,38 @@
+export * from './types.js';
+export {
+	documentJsonSchema,
+	documentSchema,
+	parseDocument,
+	MAX_CANVAS_SIDE,
+	MAX_NODE_DEPTH,
+	MAX_SCENES,
+	MAX_SCENE_DURATION_MS,
+	MIN_SCENE_DURATION_MS,
+	type ParseResult,
+	type ValidationIssue
+} from './schema.js';
+export {
+	clamp01,
+	cubicBezier,
+	ease,
+	isAnimated,
+	lerpNormRect,
+	lerpNumber,
+	sample,
+	sampleNormRect,
+	sampleNumber,
+	type Lerp
+} from './animate.js';
+export {
+	FULL_NORM_RECT,
+	formatTimecode,
+	frameCount,
+	frameToMs,
+	resolveFrame,
+	resolveTimeline,
+	totalDurationMs,
+	type ActiveTransition,
+	type ResolvedFrame,
+	type TimelineSegment
+} from './time.js';
+export { mulberry32 } from './random.js';
