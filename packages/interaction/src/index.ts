@@ -1,4 +1,4 @@
-// @canvasforge/interaction: direct manipulation for CanvasForge (plan §2.5, CF-201).
+// @canvasforge/interaction: direct manipulation for CanvasForge (plan §2.5, CF-201, CF-202).
 // Pure modules (hit testing, selection boxes, transform maths, keyboard commands) run anywhere;
 // `createInteraction` is the DOM layer (overlay SVG, pointer and keyboard handling).
 export {
@@ -71,6 +71,26 @@ export {
 	type TransformResult
 } from './transform-math.js';
 export {
+	SNAP_THRESHOLD_PX,
+	collectSnapTargets,
+	createSnapHook,
+	smartSnap,
+	snapMove,
+	snapResize,
+	snapThreshold,
+	type CollectSnapTargetsOptions,
+	type SmartGuide,
+	type SnapAxis,
+	type SnapBox,
+	type SnapFeature,
+	type SnapLine,
+	type SnapMoveOptions,
+	type SnapResult,
+	type SnapTargets,
+	type SpacingHint,
+	type SpacingSegment
+} from './smart-guides.js';
+export {
 	DUPLICATE_LABEL,
 	NUDGE_LABEL,
 	REORDER_LABELS,
@@ -97,6 +117,7 @@ export {
 	type InteractionMessages
 } from './messages.js';
 export {
+	GUIDE_STROKE,
 	OVERLAY_HALO,
 	OVERLAY_STROKE,
 	createInteraction,

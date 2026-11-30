@@ -1,13 +1,13 @@
 # @canvasforge/interaction
 
-Direct manipulation for CanvasForge (plan §2.5, CF-201): hit testing, selection boxes, transform handles (move, resize, rotate, skew), marquee, grouping and keyboard commands. It depends on `@canvasforge/core` only: geometry comes from core (`resolveNodeState`, `localMatrix`, `nodeIntrinsicSize`, `nodeBounds`), never from renderer display objects, and the overlay is DOM/SVG laid over the canvas, so exports never contain it.
+Direct manipulation for CanvasForge (plan §2.5, CF-201, CF-202): hit testing, selection boxes, transform handles (move, resize, rotate, skew), smart guides and snapping, marquee, grouping and keyboard commands. It depends on `@canvasforge/core` only: geometry comes from core (`resolveNodeState`, `localMatrix`, `nodeIntrinsicSize`, `nodeBounds`), never from renderer display objects, and the overlay is DOM/SVG laid over the canvas, so exports never contain it.
 
 The package has two layers:
 
-- **Pure modules** (run anywhere, Node-tested): `hitTest`, `marqueeHits`, `selectionBox`, `computeTransform` / `applyTransformEdits`, the selection commands and `resolveKeyCommand`.
+- **Pure modules** (run anywhere, Node-tested): `hitTest`, `marqueeHits`, `selectionBox`, `computeTransform` / `applyTransformEdits`, the smart guides (`collectSnapTargets`, `snapMove`, `snapResize`, `smartSnap`, `createSnapHook`), the selection commands and `resolveKeyCommand`.
 - **DOM layer** (browser-tested): `createInteraction`, which draws the overlay and turns pointer and keyboard input into store gestures and transactions.
 
-Smart guides (CF-202), crop (CF-203), inline text editing (CF-204), panels (CF-208) and clipboard copy/paste are not part of this package yet; `options.snap` is the hook CF-202 plugs into.
+Crop (CF-203), inline text editing (CF-204), panels (CF-208) and clipboard copy/paste are not part of this package yet.
 
 ## `createInteraction(config): Interaction`
 
@@ -21,10 +21,10 @@ const interaction = createInteraction({
 	getView: () => ({ sceneId, localMs, displayScale, enabled: !playing }),
 	measurer, // the renderer's TextMeasurer, so text boxes match the pixels
 	messages, // optional InteractionMessageOverrides
-	options: { snap, nudge: 1, bigNudge: 10, dragThreshold: 3 },
+	options: { smartGuides: true, nudge: 1, bigNudge: 10, dragThreshold: 3 },
 	onCommit: (entry) => hostHistory.push(entry) // optional, for history: 'external'
 });
-interaction.subscribe((state) => render(state)); // { selection, enteredGroupId, tool, hoverId, gesture }
+interaction.subscribe((state) => render(state)); // { selection, enteredGroupId, tool, hoverId, gesture, snapping }
 window.addEventListener('keydown', (e) => {
 	if (!interaction.handleKeydown(e)) hostShortcuts(e);
 });
@@ -40,7 +40,8 @@ interaction.destroy();
 | `getView` | `() => InteractionView` | `{ sceneId, localMs, displayScale, enabled }`. Read on every event and on `refresh()`. `displayScale` is CSS px per scene px (the editor's `state.displayScale`). `enabled: false` (playing) hides the overlay, cancels a drag and ignores input. |
 | `measurer` | `TextMeasurer` | Optional. Without it `autoHeight` text uses `node.height ?? 0`. |
 | `messages` | `InteractionMessageOverrides` | `viewport`, `selectionNone`, `selectionOne` (`{name}`: the node name, or its type from `nodeTypes`), `selectionMany` (`{count}`), `groupName` (name of a group made by Ctrl/Cmd+G), `nodeTypes` (merged key by key). English defaults in `defaultInteractionMessages`; `resolveInteractionMessages` merges. |
-| `options.snap` | `SnapHook` | Adjusts the pointer delta of moves and resizes. Default none. |
+| `options.smartGuides` | `boolean` | Initial snapping state (see Smart guides below). Default `true`; change it later with `setSnapping`. |
+| `options.snap` | `SnapHook` | A host hook that adjusts the pointer delta of moves and resizes. When given it replaces the built-in smart guides (and draws no guides); it runs only while snapping is on. Default none. |
 | `options.nudge` / `bigNudge` | `number` | Arrow / Shift+arrow step in scene px. Defaults 1 / 10. |
 | `options.dragThreshold` | `number` | CSS px of travel before a press becomes a drag. Default 3. |
 | `options.announce` | `boolean` | Default `true`. `false` keeps the overlay's live region empty, for hosts that announce the selection in their own status line (the Svelte `Studio`). |
@@ -48,11 +49,12 @@ interaction.destroy();
 
 | `Interaction` | |
 |---|---|
-| `selection`, `enteredGroupId`, `tool` | Current values (getters). |
+| `selection`, `enteredGroupId`, `tool`, `snapping` | Current values (getters). |
 | `overlay` | The overlay `SVGSVGElement`. |
-| `getState()` / `subscribe(fn)` | Svelte store contract over `InteractionState` `{ selection, enteredGroupId, tool, hoverId, gesture }`; `gesture` is `null` or `'move' \| 'resize' \| 'rotate' \| 'skew' \| 'marquee' \| 'pan'` once a drag passed the threshold. |
+| `getState()` / `subscribe(fn)` | Svelte store contract over `InteractionState` `{ selection, enteredGroupId, tool, hoverId, gesture, snapping }`; `gesture` is `null` or `'move' \| 'resize' \| 'rotate' \| 'skew' \| 'marquee' \| 'pan'` once a drag passed the threshold. |
 | `setSelection(ids)` / `clearSelection()` / `selectAll()` | Unknown ids and ids outside the view's scene are dropped. Locked nodes can be selected (outline, no handles). `selectAll` takes the selectable nodes at the current level. |
 | `enterGroup(id \| null)` | Make a group's children the pick level, or leave. Non-groups are ignored. |
+| `setSnapping(on)` | Turn snapping (smart guides, or the host `snap` hook) on or off. A drag in progress follows at once: its guides are cleared, or its targets are collected on the next pointer move. |
 | `setTool('select' \| 'pan')` | `pan`: dragging scrolls the nearest scrollable ancestor. No zoom gestures. |
 | `handleKeydown(e)` | Returns whether the key was handled (then `preventDefault()` was called). Route keys here first. |
 | `execute(command)` | Run a `KeyCommand` directly (toolbar buttons: `{ type: 'group' }`, `{ type: 'ungroup' }`, `{ type: 'delete' }`, …) with the same rules as `handleKeydown`. Returns whether it did something. |
@@ -70,6 +72,16 @@ interaction.destroy();
 - Every overlay stroke (outlines, hover, selection box, marquee) is `OVERLAY_STROKE` (#1d3a9e) over a wider `OVERLAY_HALO` (white) stroke: any scene colour has at least 3:1 contrast with one of the two.
 - Double-click a group: enter it and select the child under the pointer. A press outside the entered group leaves it.
 - A drag is one store gesture (label `transform`, target `selectionKey(selection)`), committed on `pointerup`, cancelled by Escape, `pointercancel` or a lost pointer capture. A press without 3 CSS px of travel commits nothing.
+
+### Smart guides (CF-202)
+
+On by default. A move or resize drag collects its targets when it starts: the scene canvas (left / centre / right, top / middle / bottom) and the axis-aligned bounds of every other drawn node (visible, on a visible layer, inside its clip window), leaving out the selected nodes that move, their descendants and their ancestor groups. Locked nodes, selected ones included, and `guide`-role layers (drawn while editing) are targets.
+
+- **Move**: the selection's left / centre / right and top / middle / bottom snap per axis to the nearest target line within 6 CSS px (`SNAP_THRESHOLD_PX`; 6 / display scale in scene px). Ties go to the smaller distance, then edge-to-edge over centres, then the lower line. With the Shift axis lock only the free axis snaps. Only the members that move (not locked ones) drive the snap.
+- **Equal spacing** (moves): against neighbours that overlap the box on the other axis, the box can centre between its two nearest neighbours or continue the gap of a neighbour pair on either side. It wins only when it needs a smaller move than the closest alignment; the hint is drawn whenever the box ends up exactly at equal spacing.
+- **Resize**: only the edges the handle moves snap (both with Alt), and only when the box is axis-aligned (a multi-selection, or one node at a multiple of 90° without skew). Shift on a corner matches the edges where the ratio puts them and snaps the closer axis; `autoHeight` text snaps only its width edges. A selection with a locked member does not snap on resize.
+- Ctrl/Cmd held during a move or corner resize turns snapping off for that pointer move. Keyboard nudges never snap.
+- While dragging, the overlay draws guide lines (spanning the aligned targets and the dragged box) and equal-spacing markers in `GUIDE_STROKE` (#880050) over the `OVERLAY_HALO`; they go on commit and cancel, are never announced and are never part of the canvas.
 
 ### Keyboard (`handleKeydown`)
 
@@ -103,7 +115,10 @@ While a drag runs, every shortcut except Escape is swallowed (returns `true`, do
 | `selectableAtLevel(doc, sceneId, localMs, opts)` | What Ctrl/Cmd+A selects. |
 | `selectionBox(doc, sceneId, localMs, ids, { measurer? })` | `OrientedBox` `{ matrix, rect, corners, center, bounds }`: one node's oriented box, or the axis-aligned union for several. `handlePoint(box, handle)` gives handle positions. |
 | `computeTransform(input)` | Edits of one drag frame from the start document: move, resize, rotate or skew (see the JSDoc for the exact rules and the multi-selection approximation for rotated members). |
-| `applyTransformEdits(draft, startDoc, edits, localMs)` | Write the edits; animated fields get a keyframe at `round(localMs)` (existing keyframe: value replaced, easing kept; new keyframe: the neighbouring easing). Width, height and anchor stay static. |
+| `applyTransformEdits(draft, startDoc, edits, localMs)` | Write the edits; animated fields get a keyframe at `round(localMs)` whose value makes the field equal the edit at `localMs` (existing keyframe: value replaced, easing kept; new keyframe: the neighbouring easing). Width, height and anchor stay static. |
+| `collectSnapTargets(doc, sceneId, localMs, ids, { measurer? })` | Smart-guide targets of a drag of `ids` (see Smart guides). |
+| `snapMove(targets, bounds, delta, { threshold, lockedAxis? })` / `snapResize(targets, box, handle, delta, modifiers, threshold, { lockHeight? })` | Snap a move or a resize: `{ delta, guides, spacing }`. |
+| `smartSnap(targets, proposal, scale)` / `createSnapHook(targets, scale, onResult?)` / `snapThreshold(scale)` | Snap a `SnapProposal` at a view scale; a `SnapHook` for `computeTransform`. |
 | `nudgeSelection`, `removeSelection`, `duplicateSelection`, `groupSelection`, `ungroupSelection`, `reorderSelection` | The keyboard commands, usable from toolbars (the Studio's Group / Ungroup / Delete buttons). |
 | `resolveKeyCommand(e, { nudge?, bigNudge? })` | The shortcut table above as data. |
 | `placeScene`, `placeNode`, `placeSceneById` | Every node of a scene with its world matrix, local box, effective visibility and lock state. |

@@ -39,7 +39,10 @@ afterEach(() => {
 });
 
 /** Mount the Studio on {@link editingScenes}; zoom 1 (whole scene px per CSS px, so pointer maths is exact) unless `fit`. */
-async function renderStudio(extra: { onchange?: (doc: CFDocument) => void; messages?: typeof ja } = {}, fit = false): Promise<Editor> {
+async function renderStudio(
+	extra: { onchange?: (doc: CFDocument) => void; messages?: typeof ja; options?: Record<string, unknown> } = {},
+	fit = false
+): Promise<Editor> {
 	const box: { editor: Editor | undefined } = { editor: undefined };
 	component = mount(Harness, {
 		target: host,
@@ -47,11 +50,11 @@ async function renderStudio(extra: { onchange?: (doc: CFDocument) => void; messa
 			document: editingScenes(),
 			assets: noAssets,
 			fonts: noFonts,
-			options: { resolution: 1, scheduler: manualScheduler() },
 			onready: (editor: Editor) => {
 				box.editor = editor;
 			},
-			...extra
+			...extra,
+			options: { resolution: 1, scheduler: manualScheduler(), ...extra.options }
 		}
 	});
 	// Generous timeout: under a full parallel run the editor (renderer start-up) can take seconds.
@@ -185,7 +188,8 @@ describe('<Studio> stage editing (CF-201)', () => {
 	});
 
 	it('corner resize with Shift keeps the ratio; rotate with Shift lands on 45 degrees', async () => {
-		const editor = await renderStudio();
+		// Unsnapped maths (smart guides would snap the bottom edge to b's bottom).
+		const editor = await renderStudio({ options: { snapping: false } });
 		await userEvent.click(page.elementLocator(editor.overlay!), { position: position(editor, 80, 60) });
 		const se = handleCentre(editor, 'se');
 		const scale = editor.getState().displayScale;
@@ -272,7 +276,10 @@ describe('<Studio> stage editing (CF-201)', () => {
 
 	it('works from the keyboard alone: Tab into the stage, Ctrl+A, arrows, Escape', async () => {
 		const editor = await renderStudio();
+		// The last enabled header control is the "Snap to guides" toggle; the stage follows it.
 		page.getByRole('button', { name: 'Export JSON' }).element().focus();
+		await userEvent.tab();
+		expect(document.activeElement).toBe(page.getByRole('button', { name: 'Snap to guides' }).element());
 		await userEvent.tab();
 		expect(document.activeElement).toBe(editor.overlay);
 		expect(editor.overlay!.getAttribute('aria-label')).toMatch(/^Canvas editing area/);
@@ -455,5 +462,85 @@ describe('<Studio> stage editing: review regressions', () => {
 		const radius = Math.hypot(knob.x - centre.x, knob.y - centre.y);
 		dragClient(editor, knob, { x: centre.x + radius, y: centre.y });
 		expect(node(editor, 'a').transform.rotation).toBe(90);
+	});
+});
+
+describe('<Studio> smart guides (CF-202)', () => {
+	it('"Snap to guides" is a pressed toggle by default; it turns snapping off and on, by pointer and keyboard', async () => {
+		const editor = await renderStudio();
+		const toggle = page.getByRole('button', { name: 'Snap to guides', exact: true });
+		await expect.element(toggle).toHaveAttribute('aria-pressed', 'true');
+		expect(editor.getState().snapping).toBe(true);
+		// a (40, 40) 80 x 40 dragged right by 77: its right edge 197 is 3 px from b.left 200 and snaps.
+		const from = client(editor, 80, 60);
+		dragClient(editor, from, client(editor, 157, 60));
+		expect(node(editor, 'a').transform.x).toBe(120);
+
+		await userEvent.click(toggle);
+		await expect.element(toggle).toHaveAttribute('aria-pressed', 'false');
+		expect(editor.getState().snapping).toBe(false);
+		expect(editor.interaction!.snapping).toBe(false);
+		dragClient(editor, client(editor, 150, 60), client(editor, 147, 60));
+		dragClient(editor, client(editor, 147, 60), client(editor, 144, 60));
+		expect(node(editor, 'a').transform.x).toBe(114);
+
+		// Keyboard: Tab-reachable, Enter and Space toggle it.
+		toggle.element().focus();
+		expect(document.activeElement).toBe(toggle.element());
+		await userEvent.keyboard('{Enter}');
+		await expect.element(toggle).toHaveAttribute('aria-pressed', 'true');
+		await userEvent.keyboard(' ');
+		await expect.element(toggle).toHaveAttribute('aria-pressed', 'false');
+		// Space on a button toggles it and does not start playback.
+		expect(editor.getState().playing).toBe(false);
+		expect(consoleErrors).toEqual([]);
+		expect(pageErrors).toEqual([]);
+	});
+
+	it('shows the starting state from the options before the editor is ready', async () => {
+		const cases: [Record<string, unknown>, string][] = [
+			[{ snapping: false }, 'false'],
+			[{ interaction: { smartGuides: false } }, 'false'],
+			[{}, 'true']
+		];
+		for (const [options, pressed] of cases) {
+			let ready: Editor | undefined;
+			component = mount(Harness, {
+				target: host,
+				props: {
+					document: editingScenes(),
+					assets: noAssets,
+					fonts: noFonts,
+					onready: (editor: Editor) => {
+						ready = editor;
+					},
+					options: { resolution: 1, scheduler: manualScheduler(), ...options }
+				}
+			});
+			flushSync();
+			// The editor is created asynchronously (renderer start-up): nothing has published a state yet.
+			expect(ready).toBeUndefined();
+			const toggle = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Snap to guides')!;
+			expect(toggle.disabled).toBe(true);
+			expect(toggle.getAttribute('aria-pressed'), JSON.stringify(options)).toBe(pressed);
+			await vi.waitFor(() => expect(ready?.overlay?.isConnected).toBe(true), { timeout: 10_000 });
+			flushSync();
+			expect(toggle.getAttribute('aria-pressed')).toBe(pressed);
+			unmount(component);
+			component = undefined;
+		}
+	});
+
+	it('is disabled while playing, starts unpressed with options.snapping false, and is localised', async () => {
+		const editor = await renderStudio({ options: { snapping: false }, messages: ja });
+		const toggle = page.getByRole('button', { name: ja.snapToGuides, exact: true });
+		await expect.element(toggle).toHaveAttribute('aria-pressed', 'false');
+		await expect.element(toggle).toBeEnabled();
+		editor.play();
+		flushSync();
+		await expect.element(toggle).toBeDisabled();
+		editor.pause();
+		flushSync();
+		await expect.element(toggle).toBeEnabled();
 	});
 });

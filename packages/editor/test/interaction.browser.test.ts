@@ -355,3 +355,35 @@ describe('editor stage interaction (CF-201)', () => {
 		expect(mount.childElementCount).toBe(0);
 	});
 });
+
+describe('editor smart guides (CF-202)', () => {
+	it('forwards snapping to the interaction: drags snap by default, setSnapping(false) stops it, snapping: false starts off', async () => {
+		const { editor } = await setup();
+		expect(editor.interaction!.snapping).toBe(true);
+		// Fit scale 2: threshold 3 scene px. `a` (20, 20) 40 x 20 dragged right by 98: right edge 158 is 2 from e's right edge 160.
+		fire(editor, 'pointerdown', 30, 25);
+		fire(editor, 'pointermove', 80, 25);
+		fire(editor, 'pointermove', 128, 25);
+		expect(x(editor, 'a')).toBe(120);
+		expect(editor.overlay!.querySelector('[data-cf-guide="x"]')).not.toBeNull();
+		fire(editor, 'pointerup', 128, 25);
+		expect(editor.overlay!.querySelector('[data-cf-guide]')).toBeNull();
+		expect(editor.store.history()).toHaveLength(1);
+
+		editor.setSnapping(false);
+		expect(editor.getState().snapping).toBe(false);
+		expect(editor.interaction!.snapping).toBe(false);
+		fire(editor, 'pointerdown', 130, 25);
+		fire(editor, 'pointermove', 120, 25);
+		fire(editor, 'pointermove', 112, 25);
+		expect(x(editor, 'a')).toBe(102);
+		fire(editor, 'pointerup', 112, 25);
+		// The interaction's own toggle reaches the editor state too.
+		editor.interaction!.setSnapping(true);
+		expect(editor.getState().snapping).toBe(true);
+
+		const off = await setup({ snapping: false });
+		expect(off.editor.interaction!.snapping).toBe(false);
+		expect(off.editor.getState().snapping).toBe(false);
+	});
+});

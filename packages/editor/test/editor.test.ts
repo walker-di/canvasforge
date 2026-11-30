@@ -485,6 +485,32 @@ describe('destroy', () => {
 	});
 });
 
+describe('smart-guide snapping without a mount (CF-202)', () => {
+	it('is on by default; setSnapping publishes before the interaction exists', async () => {
+		const { editor } = await setup();
+		expect(editor.getState().snapping).toBe(true);
+		const seen: boolean[] = [];
+		editor.subscribe((state) => seen.push(state.snapping));
+		editor.setSnapping(false);
+		editor.setSnapping(false);
+		expect(editor.getState().snapping).toBe(false);
+		editor.setSnapping(true);
+		expect(seen).toEqual([true, false, true]);
+	});
+
+	it('starts off with snapping: false (or interaction.smartGuides: false); snapping wins over smartGuides', async () => {
+		expect((await setup(undefined, { snapping: false })).editor.getState().snapping).toBe(false);
+		expect((await setup(undefined, { interaction: { smartGuides: false } })).editor.getState().snapping).toBe(false);
+		expect((await setup(undefined, { snapping: true, interaction: { smartGuides: false } })).editor.getState().snapping).toBe(true);
+	});
+
+	it('setSnapping throws after destroy', async () => {
+		const { editor } = await setup();
+		editor.destroy();
+		expect(() => editor.setSnapping(false)).toThrow('editor destroyed');
+	});
+});
+
 describe('stage interaction without a mount (CF-201)', () => {
 	it('has no interaction, an empty selection and passes every key through', async () => {
 		const { editor } = await setup();

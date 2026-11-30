@@ -78,6 +78,8 @@ export interface EditorState {
 	readonly enteredGroupId: string | null;
 	/** Pointer tool of the stage: `select` (default) or `pan`. */
 	readonly tool: InteractionTool;
+	/** Whether stage moves and resizes snap to smart guides (CF-202). See {@link Editor.setSnapping}. */
+	readonly snapping: boolean;
 	/** Increments by one each time a new state is published. Starts at 0. */
 	readonly revision: number;
 }
@@ -134,6 +136,12 @@ export interface EditorOptions {
 	interactive?: boolean;
 	/** Tuning of the stage interaction (snap hook, nudge steps, drag threshold, `announce`). */
 	interaction?: InteractionOptions;
+	/**
+	 * Whether stage moves and resizes start snapping to smart guides (CF-202).
+	 * Default `true` (or `interaction.smartGuides` when that is set). Change it
+	 * later with {@link Editor.setSnapping}.
+	 */
+	snapping?: boolean;
 	/**
 	 * Strings of the stage interaction (viewport label, selection
 	 * announcements, node type names, new group name); English by default.
@@ -245,6 +253,12 @@ export interface Editor {
 	 * playing.
 	 */
 	handleKeydown(event: KeyLike & { preventDefault?: () => void }): boolean;
+	/**
+	 * Turn smart-guide snapping of stage moves and resizes on or off
+	 * ({@link EditorState.snapping}). Works before the interaction exists (the
+	 * first mount uses it). A drag in progress follows from its next pointer move.
+	 */
+	setSnapping(on: boolean): void;
 	/** Current state (the same object until something changes). */
 	getState(): EditorState;
 	/**
@@ -416,6 +430,8 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	let interaction: Interaction | null = null;
 	let overlayElement: HTMLElement | null = null;
 	let interactionState: InteractionState | null = null;
+	/** Smart-guide snapping (CF-202); mirrors the interaction's once it exists. */
+	let snapping = options.snapping ?? options.interaction?.smartGuides ?? true;
 	let offInteraction: (() => void) | undefined;
 	/** View last handed to the interaction; it is refreshed when this changes. */
 	let viewKey = '';
@@ -483,6 +499,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			selection: interactionState?.selection ?? NO_SELECTION,
 			enteredGroupId: interactionState?.enteredGroupId ?? null,
 			tool: interactionState?.tool ?? 'select',
+			snapping,
 			revision
 		});
 	}
@@ -663,7 +680,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			getView: interactionView,
 			measurer: options.measurer ?? createCanvasMeasurer(),
 			messages: options.messages,
-			options: options.interaction,
+			options: { ...options.interaction, smartGuides: snapping },
 			onCommit: (entry) => {
 				// A commit does not notify store subscribers: publish canUndo/canRedo and tell the host.
 				changed();
@@ -675,6 +692,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		offInteraction = created.subscribe((next) => {
 			const previous = interactionState;
 			interactionState = next;
+			snapping = next.snapping;
 			// Hover is not editor state: publish only what EditorState carries, plus gesture start
 			// and end (a committed drag changes canUndo).
 			if (
@@ -682,6 +700,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				previous.selection !== next.selection ||
 				previous.enteredGroupId !== next.enteredGroupId ||
 				previous.tool !== next.tool ||
+				previous.snapping !== next.snapping ||
 				previous.gesture !== next.gesture
 			) {
 				changed();
@@ -954,6 +973,16 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		handleKeydown(event) {
 			if (destroyed || !interaction) return false;
 			return interaction.handleKeydown(event);
+		},
+		setSnapping(on) {
+			assertAlive();
+			if (interaction) {
+				interaction.setSnapping(on);
+				return;
+			}
+			if (on === snapping) return;
+			snapping = on;
+			changed();
 		},
 		getState: () => state,
 		subscribe(fn) {

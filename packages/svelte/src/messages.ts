@@ -47,6 +47,8 @@ export interface Messages {
 	ungroup: string;
 	/** Delete button (removes the selected elements; Delete/Backspace). */
 	deleteSelection: string;
+	/** Toggle button (`aria-pressed`): moves and resizes on the stage snap to smart guides. */
+	snapToGuides: string;
 	/** Status line when the selection becomes empty (announced, then shown until the next change). */
 	selectionNone: string;
 	/** Status line for one selected element. Placeholder: `{name}` (the element's name, or its type from {@link Messages.nodeTypes}). */
@@ -113,6 +115,7 @@ export const en: Messages = Object.freeze({
 	group: 'Group',
 	ungroup: 'Ungroup',
 	deleteSelection: 'Delete selected',
+	snapToGuides: 'Snap to guides',
 	selectionNone: 'No elements selected',
 	selectionOne: '1 element selected: {name}',
 	selectionMany: '{count} elements selected',
@@ -177,6 +180,7 @@ export const ja: Messages = Object.freeze({
 	group: 'グループ化',
 	ungroup: 'グループ解除',
 	deleteSelection: '選択した要素を削除',
+	snapToGuides: 'ガイドにスナップ',
 	selectionNone: '要素が選択されていません',
 	selectionOne: '1 個の要素を選択中: {name}',
 	selectionMany: '{count} 個の要素を選択中',
@@ -241,6 +245,7 @@ export const ptBR: Messages = Object.freeze({
 	group: 'Agrupar',
 	ungroup: 'Desagrupar',
 	deleteSelection: 'Excluir seleção',
+	snapToGuides: 'Ajustar às guias',
 	selectionNone: 'Nenhum elemento selecionado',
 	selectionOne: '1 elemento selecionado: {name}',
 	selectionMany: '{count} elementos selecionados',

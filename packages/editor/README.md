@@ -1,6 +1,6 @@
 # @canvasforge/editor
 
-Framework-free editor controller for CanvasForge (plan §2.11, CF-107, CF-201). It wires a document store (`@canvasforge/core`), a realtime timeline clock, a PixiJS renderer (`@canvasforge/renderer-pixi`) and the stage's direct manipulation (`@canvasforge/interaction`: selection, handles, marquee, grouping, keyboard commands) into one object that UI bindings (`@canvasforge/svelte`, `@canvasforge/react`) drive.
+Framework-free editor controller for CanvasForge (plan §2.11, CF-107, CF-201, CF-202). It wires a document store (`@canvasforge/core`), a realtime timeline clock, a PixiJS renderer (`@canvasforge/renderer-pixi`) and the stage's direct manipulation (`@canvasforge/interaction`: selection, handles, smart guides and snapping, marquee, grouping, keyboard commands) into one object that UI bindings (`@canvasforge/svelte`, `@canvasforge/react`) drive.
 
 `pixi.js` `^8.23.0` is a peer dependency.
 
@@ -32,7 +32,8 @@ editor.destroy();
 | `renderer` | `RendererFactory` | renderer-pixi `createRenderer` | Injection point for tests. |
 | `scheduler` | `FrameScheduler` | `requestAnimationFrame` | Frame source of the clock (tests drive it by hand). |
 | `interactive` | `boolean` | `true` | Stage interaction (CF-201), created on the first `mount`. `false`: the canvas is view-only and `interaction` stays `null`. |
-| `interaction` | `InteractionOptions` | none | `{ snap?, nudge?, bigNudge?, dragThreshold?, announce? }`, passed to `createInteraction` (see the [interaction README](../interaction/README.md)). |
+| `interaction` | `InteractionOptions` | none | `{ smartGuides?, snap?, nudge?, bigNudge?, dragThreshold?, announce? }`, passed to `createInteraction` (see the [interaction README](../interaction/README.md)). |
+| `snapping` | `boolean` | `true` | Whether stage moves and resizes start snapping to smart guides (CF-202; falls back to `interaction.smartGuides`). Change it later with `setSnapping`. |
 | `messages` | `InteractionMessageOverrides` | English | Viewport label, selection announcements, node type names and new group name of the interaction (later: `editor.interaction.setMessages`). |
 
 Rejects when the document has no scene, the resolution is not a positive number, or the renderer cannot be created.
@@ -53,6 +54,7 @@ Rejects when the document has no scene, the resolution is not a positive number,
 | `handleKeydown(e)` | Routes a key to the interaction; returns whether it was handled (then `preventDefault()` was called). `false` without an interaction and while playing. |
 | `selectScene(id)` | Activates a scene and seeks to its start. `CommandError` `not_found` for an unknown id. |
 | `nextScene()` / `previousScene()` | Return `false` (no-op) at the ends. |
+| `setSnapping(on)` | Turn smart-guide snapping of stage moves and resizes on or off (`EditorState.snapping`); works before the interaction exists. Moves and resizes snap within 6 CSS px to the canvas and to other nodes' edges and centres, with equal-spacing hints; Ctrl/Cmd during a drag turns it off for that move (see the interaction README). |
 | `setZoom(z)` | A number (clamped to `MIN_ZOOM` 0.1 … `MAX_ZOOM` 8) or `'fit'` (default). `RangeError` for non-positive or non-finite numbers. |
 | `seek(ms)` | Document time, clamped. The active scene follows the playhead. `RangeError` when not finite. |
 | `play()` / `pause()` / `togglePlay()` | Play restarts from 0 at the end. Playback stops by itself at the end (no loop). |
@@ -67,7 +69,7 @@ Rejects when the document has no scene, the resolution is not a positive number,
 
 ### `EditorState`
 
-`document`, `activeSceneId`, `activeSceneIndex`, `mode` (`'play'` exactly while playing, else `'edit'`), `timeMs` (document time), `sceneLocalMs`, `zoom` (`number | 'fit'`, as set), `displayScale` (effective CSS scale, resolves `'fit'`), `canUndo`, `canRedo`, `playing`, `durationMs`, `selection` (selected node ids, empty without an interaction), `enteredGroupId`, `tool` (`'select' \| 'pan'`), `revision` (+1 per published state; one change publishes once). Hover does not publish a state; selection, entered group, tool and the start and end of a drag do.
+`document`, `activeSceneId`, `activeSceneIndex`, `mode` (`'play'` exactly while playing, else `'edit'`), `timeMs` (document time), `sceneLocalMs`, `zoom` (`number | 'fit'`, as set), `displayScale` (effective CSS scale, resolves `'fit'`), `canUndo`, `canRedo`, `playing`, `durationMs`, `selection` (selected node ids, empty without an interaction), `enteredGroupId`, `tool` (`'select' \| 'pan'`), `snapping` (smart-guide snapping on or off), `revision` (+1 per published state; one change publishes once). Hover does not publish a state; selection, entered group, tool and the start and end of a drag do.
 
 ### Commands
 
@@ -105,4 +107,4 @@ UI bindings may import only `@canvasforge/editor` and `@canvasforge/storyboard` 
 
 ## Not yet
 
-Smart guides and snapping (CF-202, through `interaction.snap`), crop (CF-203), inline text editing (CF-204), panels (CF-208), clipboard, media, SVG/PDF/video export, and scene thumbnails.
+Crop (CF-203), inline text editing (CF-204), panels (CF-208), clipboard, media, SVG/PDF/video export, and scene thumbnails.

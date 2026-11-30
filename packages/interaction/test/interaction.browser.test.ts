@@ -1,7 +1,18 @@
 import { createStore, findNode, type CFDocument, type DocumentStore, type HistoryEntry, type Node } from '@canvasforge/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { userEvent } from 'vitest/browser';
-import { OVERLAY_HALO, OVERLAY_STROKE, createInteraction, selectionKey, type Interaction, type InteractionState, type InteractionView } from '../src/index.js';
+import {
+	GUIDE_STROKE,
+	OVERLAY_HALO,
+	OVERLAY_STROKE,
+	createInteraction,
+	selectionKey,
+	type Interaction,
+	type InteractionOptions,
+	type InteractionState,
+	type InteractionView,
+	type SnapProposal
+} from '../src/index.js';
 import { ellipse, group, rect, single } from './helpers.js';
 
 interface Harness {
@@ -23,14 +34,18 @@ afterEach(() => {
 	for (const fn of cleanups.splice(0)) fn();
 });
 
-function setup(children: Node[] | CFDocument, scale = 0.5): Harness {
+/**
+ * CF-201 tests assert exact unsnapped positions, so the harness turns the (default-on) smart
+ * guides off unless a test passes its own options; the CF-202 tests pass `{}` to get the defaults.
+ */
+function setup(children: Node[] | CFDocument, scale = 0.5, options: InteractionOptions = { smartGuides: false }): Harness {
 	const host = document.createElement('div');
 	host.style.cssText = `position:absolute;left:20px;top:30px;width:${1280 * scale}px;height:${720 * scale}px;background:#eee;`;
 	document.body.append(host);
 	const store = createStore(Array.isArray(children) ? single(children) : children);
 	let view: InteractionView = { sceneId: 's1', localMs: 0, displayScale: scale, enabled: true };
 	const commits: HistoryEntry[] = [];
-	const interaction = createInteraction({ store, viewport: host, getView: () => view, onCommit: (entry) => commits.push(entry) });
+	const interaction = createInteraction({ store, viewport: host, getView: () => view, onCommit: (entry) => commits.push(entry), options });
 	const states: InteractionState[] = [];
 	interaction.subscribe((state) => states.push(state));
 	cleanups.push(() => {
@@ -555,5 +570,190 @@ describe('createInteraction: review regressions', () => {
 			draft.scenes[0]!.layers[0]!.children.splice(0, 1);
 		});
 		expect(seen).toEqual([['b']]);
+	});
+});
+
+describe('createInteraction: smart guides (CF-202)', () => {
+	const guides = (h: Harness, attr = 'data-cf-guide') => [...h.interaction.overlay.querySelectorAll(`[${attr}]`)];
+
+	it('on by default: a drag near another node snaps, draws a guide over a halo, and the guide goes on pointerup; one drag is one undo entry', () => {
+		const h = setup(twoRects(), 0.5, {});
+		expect(h.interaction.snapping).toBe(true);
+		expect(h.interaction.getState().snapping).toBe(true);
+		const start = h.store.get();
+		// a (100, 100) 100 x 50 dragged by (193, 5): right edge 393 is 7 scene px (3.5 screen px) from b.left 400.
+		h.fire('pointerdown', 150, 125);
+		h.fire('pointermove', 250, 128);
+		h.fire('pointermove', 343, 130);
+		expect(node(h, 'a').transform).toMatchObject({ x: 300, y: 100 });
+		const lines = guides(h);
+		const vertical = lines.find((el) => el.getAttribute('data-cf-guide') === 'x')!;
+		expect(vertical, 'vertical guide').toBeDefined();
+		expect(vertical.getAttribute('stroke')).toBe(GUIDE_STROKE);
+		expect(GUIDE_STROKE).not.toBe(OVERLAY_STROKE);
+		// Scene x 400 at display scale 0.5, spanning the dragged box and b (y 100..150).
+		expect(Number(vertical.getAttribute('x1'))).toBe(200);
+		expect(Number(vertical.getAttribute('y1'))).toBe(50);
+		expect(Number(vertical.getAttribute('y2'))).toBe(75);
+		const halo = vertical.previousElementSibling!;
+		expect(halo.getAttribute('stroke')).toBe(OVERLAY_HALO);
+		expect(Number(halo.getAttribute('stroke-width'))).toBeGreaterThan(Number(vertical.getAttribute('stroke-width')));
+		// Top edges aligned too: a horizontal guide at y 100.
+		expect(lines.some((el) => el.getAttribute('data-cf-guide') === 'y' && Number(el.getAttribute('y1')) === 50)).toBe(true);
+		h.fire('pointerup', 343, 130);
+		expect(guides(h)).toEqual([]);
+		expect(h.interaction.overlay.querySelector('[data-cf="guides"]')!.childElementCount).toBe(0);
+		expect(node(h, 'a').transform).toMatchObject({ x: 300, y: 100 });
+		expect(h.store.history()).toHaveLength(1);
+		expect(h.commits).toHaveLength(1);
+		expect(h.store.undo()).toBe(true);
+		expect(h.store.get()).toEqual(start);
+		// Guides are never announced.
+		expect(h.host.querySelector('[data-cf-live]')!.textContent).toBe('1 element selected: Box A');
+	});
+
+	it('Escape cancels the drag and removes the guides', () => {
+		const h = setup(twoRects(), 0.5, {});
+		const start = h.store.get();
+		h.fire('pointerdown', 150, 125);
+		h.fire('pointermove', 343, 130);
+		expect(guides(h).length).toBeGreaterThan(0);
+		expect(h.key('Escape')).toBe(true);
+		expect(guides(h)).toEqual([]);
+		expect(h.store.get()).toBe(start);
+		h.fire('pointerup', 343, 130);
+		expect(h.store.history()).toEqual([]);
+	});
+
+	it('a guide-free move is untouched; the threshold is 6 screen px whatever the zoom', () => {
+		// At display scale 2 the threshold is 3 scene px: 7 px short of b.left does not snap.
+		const h = setup(twoRects(), 2, {});
+		h.fire('pointerdown', 150, 125);
+		h.fire('pointermove', 343, 140);
+		expect(node(h, 'a').transform).toMatchObject({ x: 293, y: 115 });
+		expect(guides(h)).toEqual([]);
+		// 2 px short snaps.
+		h.fire('pointermove', 348, 140);
+		expect(node(h, 'a').transform.x).toBe(300);
+		h.fire('pointerup', 348, 140);
+	});
+
+	it('Ctrl/Cmd held during the move disables snapping for that move', () => {
+		const h = setup(twoRects(), 0.5, {});
+		h.fire('pointerdown', 150, 125);
+		h.fire('pointermove', 343, 130, { ctrlKey: true });
+		expect(node(h, 'a').transform).toMatchObject({ x: 293, y: 105 });
+		expect(guides(h)).toEqual([]);
+		h.fire('pointermove', 343, 130, { metaKey: true });
+		expect(node(h, 'a').transform.x).toBe(293);
+		h.fire('pointermove', 343, 130);
+		expect(node(h, 'a').transform.x).toBe(300);
+		h.fire('pointerup', 343, 130);
+	});
+
+	it('resizing snaps the moved edge exactly and draws its guide', () => {
+		const h = setup(twoRects(), 0.5, {});
+		h.interaction.setSelection(['a']);
+		const e = handleScene(h, 'e');
+		h.fire('pointerdown', e[0], e[1], {}, h.interaction.overlay.querySelector('[data-cf-handle="e"]')!);
+		h.fire('pointermove', 300, 125);
+		h.fire('pointermove', 392, 125);
+		expect(node(h, 'a')).toMatchObject({ width: 300, transform: { x: 100 } });
+		expect(guides(h).some((el) => el.getAttribute('data-cf-guide') === 'x' && Number(el.getAttribute('x1')) === 200)).toBe(true);
+		h.fire('pointerup', 392, 125);
+		expect(guides(h)).toEqual([]);
+		expect(h.store.history()).toHaveLength(1);
+	});
+
+	it('draws equal-spacing markers', () => {
+		// a 100..200, b 400..500 (gap 200) on y 100..150: dragging c to x 698 snaps to 700 (gap 200 after b).
+		const h = setup([rect('a', { x: 100, y: 100 }), rect('b', { x: 400, y: 100 }), rect('c', { x: 700, y: 400 })], 0.5, {});
+		h.fire('pointerdown', 750, 425);
+		h.fire('pointermove', 748, 200);
+		h.fire('pointermove', 748, 130);
+		expect(node(h, 'c').transform).toMatchObject({ x: 700, y: 100 });
+		const markers = guides(h, 'data-cf-spacing');
+		expect(markers).toHaveLength(2);
+		expect(markers.map((el) => [Number(el.getAttribute('x1')) * 2, Number(el.getAttribute('x2')) * 2])).toEqual([
+			[200, 400],
+			[500, 700]
+		]);
+		expect(markers.every((el) => el.getAttribute('stroke') === GUIDE_STROKE && el.previousElementSibling?.getAttribute('stroke') === OVERLAY_HALO)).toBe(true);
+		expect(guides(h, 'data-cf-spacing-tick')).toHaveLength(4);
+		h.fire('pointerup', 748, 130);
+		expect(guides(h, 'data-cf-spacing')).toEqual([]);
+	});
+
+	it('setSnapping turns snapping off and on and publishes it; smartGuides: false starts off', () => {
+		const h = setup(twoRects(), 0.5, {});
+		h.interaction.setSnapping(false);
+		expect(h.interaction.snapping).toBe(false);
+		expect(h.states.at(-1)!.snapping).toBe(false);
+		h.drag([150, 125], [343, 130]);
+		expect(node(h, 'a').transform).toMatchObject({ x: 293, y: 105 });
+		h.interaction.setSnapping(true);
+		expect(h.states.at(-1)!.snapping).toBe(true);
+		h.drag([343, 130], [353, 130]);
+		expect(node(h, 'a').transform).toMatchObject({ x: 300, y: 100 });
+		const off = setup(twoRects(), 0.5, { smartGuides: false });
+		expect(off.interaction.getState().snapping).toBe(false);
+		off.drag([150, 125], [343, 130]);
+		expect(node(off, 'a').transform).toMatchObject({ x: 293, y: 105 });
+	});
+
+	it('setSnapping during a drag: off clears the guides at once, on starts snapping from the next move', () => {
+		const h = setup(twoRects(), 0.5, {});
+		h.fire('pointerdown', 150, 125);
+		h.fire('pointermove', 343, 130);
+		expect(node(h, 'a').transform).toMatchObject({ x: 300, y: 100 });
+		expect(guides(h).length).toBeGreaterThan(0);
+		h.interaction.setSnapping(false);
+		// No stale guides, even before the pointer moves again.
+		expect(guides(h)).toEqual([]);
+		h.fire('pointermove', 343, 130);
+		expect(node(h, 'a').transform).toMatchObject({ x: 293, y: 105 });
+		expect(guides(h)).toEqual([]);
+		h.fire('pointerup', 343, 130);
+		expect(h.store.history()).toHaveLength(1);
+		// A drag that starts with snapping off collects its targets once snapping is turned on.
+		h.fire('pointerdown', 343, 130);
+		h.fire('pointermove', 320, 130);
+		expect(node(h, 'a').transform).toMatchObject({ x: 270, y: 105 });
+		h.interaction.setSnapping(true);
+		// Right edge 391 is 9 scene px (4.5 screen px) from b.left; top 105 is 5 from b.top.
+		h.fire('pointermove', 341, 130);
+		expect(node(h, 'a').transform).toMatchObject({ x: 300, y: 100 });
+		expect(guides(h).length).toBeGreaterThan(0);
+		h.fire('pointerup', 341, 130);
+		expect(guides(h)).toEqual([]);
+		expect(h.store.history()).toHaveLength(2);
+	});
+
+	it('keyboard nudges never snap', () => {
+		const h = setup([rect('a', { x: 100, y: 100 }), rect('b', { x: 202, y: 300 })], 0.5, {});
+		h.interaction.setSelection(['a']);
+		h.key('ArrowRight');
+		expect(node(h, 'a').transform.x).toBe(101);
+	});
+
+	it('a host snap hook replaces the built-in guides and follows setSnapping', () => {
+		const seen: SnapProposal[] = [];
+		const h = setup(twoRects(), 0.5, {
+			snap: (p) => {
+				seen.push(p);
+				return { ...p, delta: { x: Math.round(p.delta.x / 50) * 50, y: 0 } };
+			}
+		});
+		h.fire('pointerdown', 150, 125);
+		h.fire('pointermove', 343, 130);
+		expect(node(h, 'a').transform).toMatchObject({ x: 300, y: 100 });
+		expect(guides(h)).toEqual([]);
+		h.fire('pointerup', 343, 130);
+		expect(seen.length).toBeGreaterThan(0);
+		h.interaction.setSnapping(false);
+		const calls = seen.length;
+		h.drag([350, 125], [373, 140]);
+		expect(seen.length).toBe(calls);
+		expect(node(h, 'a').transform).toMatchObject({ x: 323, y: 115 });
 	});
 });

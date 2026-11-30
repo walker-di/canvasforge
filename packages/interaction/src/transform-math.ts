@@ -72,10 +72,21 @@ export interface SnapProposal {
 	readonly kind: 'move' | 'resize';
 	/** The grabbed handle (`move` for the body). */
 	readonly handle: 'move' | ResizeHandle;
-	/** Nodes being transformed (top-level of the selection). */
+	/** Nodes being transformed (top-level of the selection, locked members left out: they do not move). */
 	readonly ids: readonly string[];
-	/** Selection box at the start of the drag, scene px. */
+	/**
+	 * Box of the nodes that move at the start of the drag, scene px: the
+	 * selection box without its locked members. A resize of a selection with
+	 * a locked member is not offered to the hook (the resized box is not the
+	 * box of the nodes that change).
+	 */
 	readonly box: OrientedBox;
+	/**
+	 * Resize of one `autoHeight` text node: its height follows the text
+	 * layout, never the delta (and Shift keeps no aspect ratio), so the local
+	 * y component of the delta changes nothing.
+	 */
+	readonly lockHeight?: boolean | undefined;
 	/** Pointer delta in scene px since the start, after the Shift axis lock of a move. */
 	readonly delta: Point;
 	/** Modifiers held. */
@@ -354,10 +365,18 @@ export function computeTransform(input: TransformInput): TransformResult {
 	if (editable.length === 0 || box === null) return none;
 	const raw = sub(input.current, input.start);
 	const localMs = input.localMs;
+	// The snap sees only what moves: locked members stay put, so they must not drive it.
+	const hasLocked = editable.length !== members.length;
+	const movingBoxes = hasLocked ? editable.map(nodeBox).filter((b): b is OrientedBox => b !== null) : boxes;
+	const movingBox = !hasLocked ? box : editable.length === 1 ? movingBoxes[0] ?? null : boxOfBoxes(movingBoxes);
 	const snap = (proposalKind: 'move' | 'resize', delta: Point): Point => {
-		if (!input.snap) return delta;
+		if (!input.snap || movingBox === null || (proposalKind === 'resize' && hasLocked)) return delta;
 		const handle = input.handle as 'move' | ResizeHandle;
-		const out = input.snap(Object.freeze({ kind: proposalKind, handle, ids: Object.freeze(members.map((m) => m.node.id)), box, delta, modifiers }));
+		const only = members.length === 1 ? members[0]!.node : null;
+		const lockHeight = proposalKind === 'resize' && only !== null && only.type === 'text' && only.autoHeight;
+		const out = input.snap(
+			Object.freeze({ kind: proposalKind, handle, ids: Object.freeze(editable.map((m) => m.node.id)), box: movingBox, delta, modifiers, ...(lockHeight ? { lockHeight: true } : {}) })
+		);
 		return { x: out.delta.x, y: out.delta.y };
 	};
 
@@ -484,24 +503,45 @@ export function computeTransform(input: TransformInput): TransformResult {
  * the keyframe before it (or after it, when it is the first). When `value`
  * already equals the sampled value at `localMs`, `start` itself is returned,
  * so an unchanged field keeps its identity (and produces no patch).
+ *
+ * When `localMs` is not `atMs` (a fractional playhead time; keyframe times
+ * are whole ms), the keyframe value is chosen so that the field sampled at
+ * `localMs` equals `value`: what the drag computed at the playhead is what is
+ * drawn there. The sampled value is affine in the keyframe value, so it is
+ * solved from two samples; when the keyframe does not affect the playhead
+ * value (a hold easing before it) `value` is written as given. `round` is
+ * applied to the written keyframe value (tidy rounding).
  */
-export function upsertAnimatable(start: Animatable<number>, value: number, atMs: number, localMs: number): Animatable<number> {
+export function upsertAnimatable(
+	start: Animatable<number>,
+	value: number,
+	atMs: number,
+	localMs: number,
+	round: (value: number) => number = (v) => v
+): Animatable<number> {
 	if (typeof start === 'number') return value;
 	if (sampleNumber(start, localMs) === value) return start;
 	const frames = start.keyframes;
 	const same = frames.findIndex((frame) => frame.atMs === atMs);
-	if (same >= 0) {
+	const withValue = (v: number): { keyframes: Keyframe<number>[] } => {
 		const out = frames.slice();
-		out[same] = { ...frames[same]!, value };
+		if (same >= 0) {
+			out[same] = { ...frames[same]!, value: v };
+			return { keyframes: out };
+		}
+		const after = frames.findIndex((frame) => frame.atMs > atMs);
+		const at = after < 0 ? frames.length : after;
+		const neighbour = frames[at - 1] ?? frames[at];
+		out.splice(at, 0, neighbour?.easing === undefined ? { atMs, value: v } : { atMs, value: v, easing: neighbour.easing });
 		return { keyframes: out };
+	};
+	let keyValue = value;
+	if (atMs !== localMs) {
+		const s0 = sampleNumber(withValue(0), localMs);
+		const slope = sampleNumber(withValue(1), localMs) - s0;
+		if (Math.abs(slope) > 1e-9) keyValue = (value - s0) / slope;
 	}
-	const after = frames.findIndex((frame) => frame.atMs > atMs);
-	const at = after < 0 ? frames.length : after;
-	const neighbour = frames[at - 1] ?? frames[at];
-	const frame: Keyframe<number> = neighbour?.easing === undefined ? { atMs, value } : { atMs, value, easing: neighbour.easing };
-	const out = frames.slice();
-	out.splice(at, 0, frame);
-	return { keyframes: out };
+	return withValue(round(keyValue));
 }
 
 /** Decimal places kept when a drag writes a value: pointer maths at fractional zoom gives values like 59.99913 px. */
@@ -523,7 +563,8 @@ export function tidyValue(key: string, value: number): number {
  * the `start` document: every transform field of an edited node is reset to
  * its start value and then the edit is applied, so calling this on every
  * frame of a drag with absolute edits never accumulates. Animated fields get
- * a keyframe at `round(localMs)` (see {@link upsertAnimatable}); `width`,
+ * a keyframe at `round(localMs)` whose value makes the field sampled at
+ * `localMs` equal the edit (see {@link upsertAnimatable}); `width`,
  * `height` and the anchor are always static. Nodes missing from either
  * document are skipped. With `opts.tidy` (the interaction passes it) written values are rounded with
  * {@link tidyValue}; the drift this adds to a fixed corner stays under 0.01 px for nodes up to 1000 px.
@@ -547,7 +588,7 @@ export function applyTransformEdits(
 			const raw = edit.transform[key];
 			const value = raw === undefined ? undefined : tidy(key, raw);
 			const startValue = startNode.transform[key];
-			const next = value === undefined ? startValue : upsertAnimatable(startValue, value, atMs, localMs);
+			const next = value === undefined ? startValue : upsertAnimatable(startValue, value, atMs, localMs, (v) => tidy(key, v));
 			if (transform[key] !== next) transform[key] = next;
 		}
 		const target = to.node as unknown as Record<string, unknown>;

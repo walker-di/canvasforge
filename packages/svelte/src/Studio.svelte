@@ -1,7 +1,8 @@
 <!--
 @component
 Minimal editor shell: a header bar (title, Undo, Redo, Export PNG, Export
-JSON, then Group, Ungroup and Delete for the stage selection, and a status
+JSON, then Group, Ungroup and Delete for the stage selection, a "Snap to
+guides" toggle (`aria-pressed`, smart guides on stage drags), and a status
 line with two live regions: export and document status, and the
 selection), the stage in the centre (with the
 editor's selection overlay: click, Shift-click, marquee, handles), and the
@@ -114,6 +115,9 @@ to undo/redo (always with `history: 'external'`).
 	/** The selection buttons work only with a stage interaction and while paused (playing disables it). */
 	const canEditSelection = $derived(snapshot !== undefined && !snapshot.playing && editor?.interaction != null);
 	const canUngroup = $derived(snapshot !== undefined && selection.some((id) => findNode(snapshot!.document, id)?.node.type === 'group'));
+	/** Snapping as the editor will start it (read once, like the other options), shown until its first state arrives. */
+	const initialSnapping = untrack(() => options?.snapping ?? options?.interaction?.smartGuides ?? true);
+	const snapping = $derived(snapshot?.snapping ?? initialSnapping);
 	/** Whether the editor's stage interaction exists yet (it is created on the first mount). */
 	const hasInteraction = $derived(snapshot !== undefined && editor?.interaction != null);
 
@@ -358,6 +362,15 @@ to undo/redo (always with `history: 'external'`).
 			<button type="button" class="cf-studio__button" disabled={!canEditSelection || !canUngroup} aria-keyshortcuts="Control+Shift+G Meta+Shift+G" onclick={(event) => runSelection({ type: 'ungroup' }, event)}>{m.ungroup}</button>
 			<button type="button" class="cf-studio__button" disabled={!canEditSelection || selection.length === 0} aria-keyshortcuts="Delete Backspace" onclick={(event) => runSelection({ type: 'delete' }, event)}>{m.deleteSelection}</button>
 		</div>
+		<div class="cf-studio__tools">
+			<button
+				type="button"
+				class="cf-studio__button cf-studio__toggle"
+				aria-pressed={snapping}
+				disabled={!canEditSelection}
+				onclick={() => editor?.setSnapping(!snapping)}>{m.snapToGuides}</button
+			>
+		</div>
 		<!-- Two live regions: an export error never hides selection changes, and the end of an export
 		     does not re-announce an unchanged selection. -->
 		<div class="cf-studio__status"><span class="cf-studio__status-text" role="status" data-cf-status="document">{status}</span><span
@@ -487,6 +500,11 @@ to undo/redo (always with `history: 'external'`).
 
 	.cf-studio__button:hover:not(:disabled) {
 		border-color: var(--cf-accent);
+	}
+
+	.cf-studio__toggle[aria-pressed='true'] {
+		border-color: var(--cf-accent);
+		box-shadow: inset 0 0 0 1px var(--cf-accent);
 	}
 
 	.cf-studio__button:disabled {

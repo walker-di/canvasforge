@@ -15,6 +15,7 @@ import { hitTest, marqueeHits, normalizeRect, selectableAtLevel, worldCorners } 
 import { resolveKeyCommand, type KeyCommand, type KeyLike } from './keyboard.js';
 import { formatInteractionMessage, resolveInteractionMessages, type InteractionMessageOverrides, type InteractionMessages } from './messages.js';
 import { RESIZE_HANDLES, boxOfBoxes, handleDirection, handlePoint, nodeBox, type OrientedBox, type ResizeHandle } from './selection-box.js';
+import { collectSnapTargets, createSnapHook, type SnapResult, type SnapTargets } from './smart-guides.js';
 import { applyTransformEdits, computeTransform, transformKind, type Modifiers, type SnapHook, type TransformHandle } from './transform-math.js';
 
 /** What the host is showing, read through `getView()` on every event and {@link Interaction.refresh}. */
@@ -47,11 +48,25 @@ export interface InteractionState {
 	readonly hoverId: string | null;
 	/** Drag in progress (after the drag threshold), or `null`. */
 	readonly gesture: InteractionGestureKind | null;
+	/** Whether moves and resizes snap (smart guides, or the host's `snap` hook). See {@link Interaction.setSnapping}. */
+	readonly snapping: boolean;
 }
 
 /** Tuning options of {@link createInteraction}. */
 export interface InteractionOptions {
-	/** Snap hook for moves and resizes (CF-202 smart guides). Default none. */
+	/**
+	 * Smart guides (CF-202): moves and resizes snap to the canvas and to other
+	 * nodes' edges and centres within 6 screen px, with guide lines and
+	 * equal-spacing markers drawn on the overlay. Default `true`. This is the
+	 * initial {@link InteractionState.snapping}; change it with
+	 * {@link Interaction.setSnapping}.
+	 */
+	smartGuides?: boolean | undefined;
+	/**
+	 * A host snap hook for moves and resizes. When given it replaces the
+	 * built-in smart guides (no guides are drawn); it is still called only
+	 * while snapping is on. Default none.
+	 */
 	snap?: SnapHook | undefined;
 	/** Arrow-key step, scene px. Default 1. */
 	nudge?: number | undefined;
@@ -114,6 +129,13 @@ export interface Interaction {
 	enterGroup(id: string | null): void;
 	/** Switch the pointer tool (cancels a drag in progress). */
 	setTool(tool: InteractionTool): void;
+	/** Whether moves and resizes snap (see {@link InteractionOptions.smartGuides}). */
+	readonly snapping: boolean;
+	/**
+	 * Turn snapping on or off (smart guides, or the host's `snap` hook). A drag
+	 * in progress follows from its next pointer move. Keyboard nudges never snap.
+	 */
+	setSnapping(on: boolean): void;
 	/** Svelte store contract: `fn(state)` now and on every change. Returns an idempotent unsubscribe. */
 	subscribe(fn: (state: InteractionState) => void): () => void;
 	/**
@@ -158,6 +180,14 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 export const OVERLAY_STROKE = '#1d3a9e';
 /** Halo drawn under every {@link OVERLAY_STROKE} stroke (and the handles' fill). */
 export const OVERLAY_HALO = '#ffffff';
+/**
+ * Colour of smart-guide lines and equal-spacing markers (CF-202), distinct
+ * from {@link OVERLAY_STROKE}. Drawn over an {@link OVERLAY_HALO} stroke
+ * like every overlay stroke, so it reads on light and dark scenes (3:1).
+ */
+export const GUIDE_STROKE = '#880050';
+/** Length of the end ticks of an equal-spacing marker, CSS px. */
+const SPACING_TICK_PX = 6;
 /** Extra width of a halo stroke over the stroke it underlines, CSS px (1 px on each side). */
 const HALO_EXTRA_PX = 2;
 /** Handle square size, CSS px. */
@@ -190,6 +220,10 @@ interface Drag {
 	ids: readonly string[];
 	started: boolean;
 	gesture: Gesture | null;
+	/** Smart-guide targets, collected when the gesture starts (move and resize drags with snapping on). */
+	targets: SnapTargets | null;
+	/** Guides to draw for the latest pointer move, or `null`. */
+	snapResult: SnapResult | null;
 	kind: InteractionGestureKind | null;
 	/** Marquee: selection kept from before (Shift). */
 	base: readonly string[];
@@ -247,7 +281,14 @@ function scrollableAncestor(element: HTMLElement): HTMLElement | null {
  * (Shift toggles it, Ctrl/Cmd picks the deepest node), dragging moves the
  * selection; a press on empty space starts a marquee (Shift adds to the
  * selection); a press on a handle resizes, rotates, or with Ctrl/Cmd on an
- * edge handle skews. A drag starts after 3 CSS px of travel and is one store
+ * edge handle skews. Moves and resizes snap to smart guides (CF-202, on by
+ * default; see {@link InteractionOptions.smartGuides}): the canvas edges and
+ * centre and the edges and centres of the other drawn nodes, within 6 screen
+ * px, plus equal spacing for moves; Ctrl/Cmd held during a move or a corner
+ * resize turns snapping off for that move. While dragging, the overlay draws
+ * the matched guide lines and equal-spacing markers in {@link GUIDE_STROKE}
+ * over a halo; they go away when the drag ends and are never announced.
+ * A drag starts after 3 CSS px of travel and is one store
  * gesture (label `transform`, target `selectionKey(selection)`), committed
  * on release and cancelled by Escape, `pointercancel` or a lost pointer
  * capture; a click without travel commits nothing. Double-click on a group
@@ -273,6 +314,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	let enteredGroupId: string | null = null;
 	let tool: InteractionTool = 'select';
 	let hoverId: string | null = null;
+	let snapping = tuning.smartGuides !== false;
 	let drag: Drag | null = null;
 	let destroyed = false;
 	let view = getView();
@@ -311,13 +353,14 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	overlay.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;';
 	const hoverLayer = svg('g', { 'data-cf': 'hover' });
 	const outlineLayer = svg('g', { 'data-cf': 'outlines' });
+	const guideLayer = svg('g', { 'data-cf': 'guides' });
 	const handleLayer = svg('g', { 'data-cf': 'handles' });
 	const marqueeHalo = svg('rect', { 'data-cf-halo': '', fill: 'none', stroke: OVERLAY_HALO, 'stroke-width': 1 + HALO_EXTRA_PX });
 	const marqueeRect = svg('rect', { 'data-cf': 'marquee', fill: 'rgba(29,58,158,0.08)', stroke: OVERLAY_STROKE, 'stroke-width': 1, 'stroke-dasharray': '4 3' });
 	const marqueeLayer = svg('g', { 'data-cf': 'marquee-layer' });
 	marqueeLayer.append(marqueeHalo, marqueeRect);
 	marqueeLayer.style.display = 'none';
-	overlay.append(hoverLayer, outlineLayer, handleLayer, marqueeLayer);
+	overlay.append(hoverLayer, outlineLayer, guideLayer, handleLayer, marqueeLayer);
 	const live = document.createElement('div');
 	live.setAttribute('role', 'status');
 	live.setAttribute('aria-live', 'polite');
@@ -328,7 +371,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	// ---------------------------------------------------------------- state
 
 	function snapshot(): InteractionState {
-		return Object.freeze({ selection, enteredGroupId, tool, hoverId, gesture: drag?.started ? drag.kind : null });
+		return Object.freeze({ selection, enteredGroupId, tool, hoverId, gesture: drag?.started ? drag.kind : null, snapping });
 	}
 	let state = snapshot();
 
@@ -339,7 +382,8 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			next.enteredGroupId === state.enteredGroupId &&
 			next.tool === state.tool &&
 			next.hoverId === state.hoverId &&
-			next.gesture === state.gesture
+			next.gesture === state.gesture &&
+			next.snapping === state.snapping
 		) {
 			return;
 		}
@@ -396,9 +440,15 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	 * {@link OVERLAY_STROKE} one, so it reads on light and dark scenes alike.
 	 * `attrs` (data attributes included) go on the coloured element only.
 	 */
-	function stroked<K extends 'polygon' | 'line'>(name: K, geometry: Record<string, string | number>, width: number, attrs: Record<string, string | number> = {}): SVGElement[] {
+	function stroked<K extends 'polygon' | 'line'>(
+		name: K,
+		geometry: Record<string, string | number>,
+		width: number,
+		attrs: Record<string, string | number> = {},
+		colour: string = OVERLAY_STROKE
+	): SVGElement[] {
 		const halo = svg(name, { ...geometry, fill: 'none', stroke: OVERLAY_HALO, 'stroke-width': width + HALO_EXTRA_PX, 'stroke-linejoin': 'round', 'data-cf-halo': '' });
-		const line = svg(name, { ...geometry, fill: 'none', stroke: OVERLAY_STROKE, 'stroke-width': width, ...attrs });
+		const line = svg(name, { ...geometry, fill: 'none', stroke: colour, 'stroke-width': width, ...attrs });
 		return [halo, line];
 	}
 
@@ -440,6 +490,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			outlineLayer.append(...stroked('polygon', { points: points(box.corners.map(toScreen)) }, 1, { 'stroke-dasharray': '4 3', 'data-cf-box': '' }));
 		}
 		if (box && showHandles) drawHandles(box, toScreen);
+		drawGuides(drag?.started ? drag.snapResult : null, scale);
 
 		if (drag?.mode === 'marquee' && drag.marquee) {
 			const r = normalizeRect(drag.marquee);
@@ -452,6 +503,28 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			marqueeLayer.style.display = '';
 		} else {
 			marqueeLayer.style.display = 'none';
+		}
+	}
+
+	/** Smart-guide lines and equal-spacing markers of the drag in progress (cleared when `result` is `null`). */
+	function drawGuides(result: SnapResult | null, scale: number): void {
+		guideLayer.replaceChildren();
+		if (result === null) return;
+		const line = (axis: 'x' | 'y', position: number, from: number, to: number): Record<string, number> =>
+			axis === 'x'
+				? { x1: position * scale, y1: from * scale, x2: position * scale, y2: to * scale }
+				: { x1: from * scale, y1: position * scale, x2: to * scale, y2: position * scale };
+		for (const guide of result.guides) {
+			guideLayer.append(...stroked('line', line(guide.axis, guide.position, guide.from, guide.to), 1, { 'data-cf-guide': guide.axis }, GUIDE_STROKE));
+		}
+		const tick = SPACING_TICK_PX / 2 / (scale || 1);
+		for (const hint of result.spacing) {
+			// Along the gap axis: the gap itself; across it: a tick at each end.
+			const cross = hint.axis === 'x' ? 'y' : 'x';
+			for (const seg of hint.segments) {
+				guideLayer.append(...stroked('line', line(cross, seg.at, seg.from, seg.to), 1, { 'data-cf-spacing': hint.axis }, GUIDE_STROKE));
+				for (const end of [seg.from, seg.to]) guideLayer.append(...stroked('line', line(hint.axis, end, seg.at - tick, seg.at + tick), 1, { 'data-cf-spacing-tick': hint.axis }, GUIDE_STROKE));
+			}
 		}
 	}
 
@@ -577,6 +650,8 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			ids: selection,
 			started: false,
 			gesture: null,
+			targets: null,
+			snapResult: null,
 			kind: null,
 			base: [],
 			marquee: null,
@@ -606,7 +681,26 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			if (error instanceof StoreError) return false;
 			throw error;
 		}
+		ensureTargets(current);
 		return true;
+	}
+
+	/** Collect the smart-guide targets of a move or resize drag once (built-in guides only, while snapping is on). */
+	function ensureTargets(current: Drag): void {
+		if (current.targets !== null || !snapping || tuning.snap || current.handle === 'rotate') return;
+		current.targets = collectSnapTargets(current.startDoc, current.sceneId, current.localMs, current.ids, { measurer: config.measurer });
+	}
+
+	/** The snap hook of one pointer move: none while snapping is off, the host's, or smart guides recording what to draw. */
+	function snapHookFor(current: Drag): SnapHook | undefined {
+		if (!snapping) return undefined;
+		if (tuning.snap) return tuning.snap;
+		ensureTargets(current);
+		const targets = current.targets;
+		if (targets === null) return undefined;
+		return createSnapHook(targets, view.displayScale, (result) => {
+			current.snapResult = result;
+		});
 	}
 
 	function updateDrag(current: Drag, e: PointerEvent): void {
@@ -632,6 +726,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		}
 		const modifiers = modifiersOf(e);
 		current.kind = transformKind(current.handle, modifiers, editableSelection(current.startDoc, current.ids).length);
+		current.snapResult = null;
 		const result = computeTransform({
 			doc: current.startDoc,
 			sceneId: current.sceneId,
@@ -642,7 +737,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			current: point,
 			modifiers,
 			measurer: config.measurer,
-			snap: tuning.snap
+			snap: snapHookFor(current)
 		});
 		gesture.update((draft) => applyTransformEdits(draft as CFDocument, current.startDoc, result.edits, current.localMs, { tidy: true }));
 	}
@@ -888,6 +983,9 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		get tool() {
 			return tool;
 		},
+		get snapping() {
+			return snapping;
+		},
 		overlay,
 		getState: () => state,
 		setSelection(ids) {
@@ -926,6 +1024,13 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			tool = next;
 			hoverId = null;
 			viewport.style.cursor = next === 'pan' ? 'grab' : '';
+			render();
+			publish();
+		},
+		setSnapping(on) {
+			if (destroyed || on === snapping) return;
+			snapping = on;
+			if (drag) drag.snapResult = null;
 			render();
 			publish();
 		},
