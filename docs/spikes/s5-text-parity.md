@@ -21,7 +21,7 @@ bunx vitest run --project renderer-pixi packages/renderer-pixi/test/text-parity.
    - Japanese text in Noto Sans JP 400 (with kinsoku and brackets)
    - mixed Japanese/Latin runs, one of them justified
 
-   Font sizes run from 24 to 96 px, the range used at 1080p. For each fixture, an inline snapshot stores, per line, the start and end offsets, the line width and each run's x (rounded to 0.01 px). This is the CF-104 acceptance check "S5 fixtures snapshot". A change to line breaking or to run placement fails the snapshot.
+   Font sizes run from 24 to 96 px, the range used at 1080p. For each fixture, a per-platform baseline (`packages/renderer-pixi/test/goldens/<platform>/s5-layout.json`) stores, per line, the start and end offsets, the line width and each run's x (rounded to 0.01 px). This is the CF-104 acceptance check "S5 fixtures snapshot". A change to line breaking or to run placement fails the comparison.
 2. **Two rasters of the same layout**, each on a 1200 x 400 canvas with the text box at (40, 24). Fixtures are rendered one at a time.
    - **Renderer:** `createRenderer` (WebGL, transparent), one text node, `renderScene` then `readPixels`. This is the production path: one Pixi `Text` per run, placed at `run.x` with its baseline on `line.baseline`.
    - **SVG:** `layoutToSvg` writes one `<text>` per run at `x = run.x` and `y = baseline`. Font attributes come from the run style, with `letter-spacing`, `white-space: pre` and `xml:space="preserve"`. The same font files are embedded as `data:` `@font-face` rules, because an SVG image cannot reach `document.fonts`. The SVG is drawn through an `Image` of a Blob URL onto a 2D canvas.
@@ -98,18 +98,18 @@ None of the other usual suspects caused drift:
 The test proves this fix without touching the source. `S5 proposed fix: fontKerning 'normal' for canvas text` wraps both prototypes this way, then builds a new measurer and renderer. With them, all 20 fixtures are within 1 px and kerning-72 drops to 0 px. Afterwards it checks that the prototype methods are the originals again and that a fresh measurer is back to 951.71 px. It has to be a fresh one: a measurer caches per (font, text), so one that already measured the text reports 951.71 even with the patch still in place (a separate test shows this). After applying the fix:
 
 - Remove `kerning-72` from `KNOWN_DRIFT`. The `it.fails` entry will then start failing to signal that the gap is closed.
-- Update the layout inline snapshot. Kerned line widths shrink, for example kerning-72 line 1 goes from 951.71 to 945.07 px, and line breaks may move.
+- Regenerate the layout baselines (delete the platform's `s5-layout.json` and run locally; take the Linux one from the CI artifact). Kerned line widths shrink, for example kerning-72 line 1 goes from 951.71 to 945.07 px, and line breaks may move.
 
 ## Method notes
 
 - A line box smaller than the font box lets descenders cross into the next line's rows. Inter's font box is about 1.21 em, so this happens below a `lineHeight` of about 1.21. The ink check assigns each row to a line box, so the next line's extents then include the previous line's descenders, and that line is not really compared. At `lineHeight` 1.15, a single row of comma ink (alpha 96) moved kerning-72's line 2 right edge by 173 px. At 1.1, display-96's line 1 descenders (y, p) set line 2's extents to columns 40..1101, while "type" alone spans 40..249; its earlier 0 px result said nothing about line 2. On the last line of a box, ink below the box is ignored instead. The line-isolation guard catches both. It flagged display-96 (both lines), and latin-bold-48-left and letterspacing-tight-64, whose last-line descenders ended less than 1 px above the box bottom. All Inter fixtures with large glyphs now use `lineHeight` 1.25 (kerning-72, display-96, latin-bold-48-left, letterspacing-tight-64). Line widths and breaks do not depend on line height, so the layout snapshot is unchanged.
 - Tight leading (below the font box) is therefore not covered by the raster check. Covering it needs per-line rasters on the renderer side too (one text node per line, or a clip per line box), which this test does not do.
-- The inline snapshot depends on the machine: it holds this Chromium's sub-pixel advances. The plan already makes export run in the same engine as preview.
-- Inline snapshots cannot be written automatically from browser mode in this checkout: Vitest reports `Access denied` for the URL-encoded `AI%20Maker%20Lab` path. The snapshot was written by hand from a logged run and then verified by a passing run.
+- The layout baseline depends on the platform: it holds this Chromium's sub-pixel advances, which differ between macOS and Linux (kerning-72 line 1 is 951.71 px on macOS and wider on Linux CI). Each platform therefore has its own baseline file; line breaks and the ≤ 1 px ink drift are checked on every platform. The plan already makes export run in the same engine as preview.
+- A missing baseline is written on a local run. In CI it is never written: the test fails and the actual layout is uploaded in the `golden-actuals` workflow artifact, to be reviewed and committed.
 
 ## Follow-ups
 
-1. Renderer: apply the `fontKerning = 'normal'` fix above (measurer and Pixi text contexts), then flip `kerning-72` and refresh the snapshot.
+1. Renderer: apply the `fontKerning = 'normal'` fix above (measurer and Pixi text contexts), then flip `kerning-72` and regenerate the layout baselines.
 2. `exporter-svg` and the future `exporter-pdf`: write runs at the layout's `run.x`, as this test does, never as one flowing `<text>`, so their line breaks can never drift from the canvas. After fix 1, the glyph advances also match within a run.
 3. Underline, strike and run backgrounds are not compared here; the SVG side draws glyphs only. Extend the comparison once `exporter-svg` draws decorations.
 4. Italic faces and other scripts (Hangul, Arabic, emoji) are not covered, because there are no italic or non-Latin/Japanese faces in the dev dependencies.

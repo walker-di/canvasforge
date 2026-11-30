@@ -7,6 +7,7 @@ import notoJapaneseUrl from '@fontsource/noto-sans-jp/files/noto-sans-jp-japanes
 import { layoutText, type TextLayout, type TextMeasurer, type TextStyle } from '@canvasforge/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CanvasTextMetrics } from 'pixi.js';
+import { commands } from 'vitest/browser';
 import { createCanvasMeasurer, createRenderer, cssFontString, type PixelData, type Renderer } from '../src/index.js';
 import { doc, identity, scene, text } from './helpers.js';
 import {
@@ -201,6 +202,20 @@ function textContextMethods(): unknown[] {
 /** Unpatched text methods, captured at module load before any test can wrap them. */
 const textMethodsBefore = textContextMethods();
 const kerningFixture = TEXT_PARITY_FIXTURES.find((fixture) => fixture.id === 'kerning-72') as TextParityFixture;
+
+declare const __CF_CI__: boolean;
+declare const __CF_PLATFORM__: string;
+/**
+ * Layout baselines hold this Chromium's sub-pixel advances, which differ by OS, so each platform
+ * has its own file. Paths resolve against the project root (see golden.test.ts).
+ */
+const LAYOUT_BASELINE = `packages/renderer-pixi/test/goldens/${__CF_PLATFORM__}/s5-layout.json`;
+const LAYOUT_ACTUAL = `packages/renderer-pixi/test/__actual__/${__CF_PLATFORM__}/s5-layout.json`;
+
+/** Width of kerning-72's first line, rounded to 0.01 px, from a fresh measurer. */
+function kerningLineWidth(measurer: TextMeasurer = createCanvasMeasurer()): string {
+	return roundTo(layoutOf(kerningFixture, measurer).lines[0]?.width ?? 0);
+}
 
 async function withNormalKerning<T>(body: () => Promise<T>): Promise<T> {
 	const prototypes = TEXT_PROTOTYPES();
@@ -496,101 +511,26 @@ describe('S5 layout (CF-104 acceptance: S5 fixtures snapshot)', () => {
 		}
 	});
 
-	it('line breaks, line widths and run positions', () => {
+	it('line breaks, line widths and run positions', async () => {
 		const summary = Object.fromEntries(TEXT_PARITY_FIXTURES.map((fixture) => [fixture.id, summarizeLayout(layoutOf(fixture))]));
-		expect(summary).toMatchInlineSnapshot(`
-			{
-			  "display-96": [
-			    "0-24 w=1095.47 x=0.00",
-			    "25-29 w=212.77 x=0.00 /",
-			  ],
-			  "hard-breaks-32": [
-			    "0-10 w=128.11 x=0.00 /",
-			    "11-39 w=390.42 x=0.00 /",
-			    "40-40 w=0.00 x= /",
-			    "41-60 w=285.98 x=0.00 /",
-			    "61-61 w=0.00 x= /",
-			  ],
-			  "japanese-32-left": [
-			    "0-25 w=796.80 x=0.00",
-			    "25-50 w=800.00 x=0.00",
-			    "50-56 w=188.80 x=0.00 /",
-			  ],
-			  "japanese-40-right": [
-			    "0-17 w=676.00 x=24.00",
-			    "17-31 w=556.00 x=144.00 /",
-			  ],
-			  "japanese-48-center": [
-			    "0-18 w=864.00 x=18.00",
-			    "18-28 w=475.20 x=212.40 /",
-			  ],
-			  "japanese-letterspacing-36": [
-			    "0-19 w=758.92 x=0.00",
-			    "19-29 w=400.00 x=0.00 /",
-			  ],
-			  "kerning-72": [
-			    "0-25 w=951.71 x=0.00",
-			    "26-37 w=518.31 x=0.00 /",
-			  ],
-			  "latin-24-left": [
-			    "0-54 w=635.25 x=0.00",
-			    "55-108 w=614.94 x=0.00",
-			    "109-162 w=613.08 x=0.00",
-			    "163-195 w=358.39 x=0.00 /",
-			  ],
-			  "latin-28-justify": [
-			    "0-51 w=662.55 x=0.00,113.87,126.43,176.00,188.56,294.80,307.36,349.40,361.96,415.04,427.60,507.84,520.40,547.55,560.10,624.98,637.53",
-			    "51-104 w=651.89 x=0.00,91.62,104.30,150.73,163.42,221.71,234.40,264.85,277.53,350.42,363.10,432.46,445.15,487.19,499.88,546.32,559.00,605.43,618.12,645.27,657.96",
-			    "105-141 w=461.49 x=0.00 /",
-			  ],
-			  "latin-32-right": [
-			    "0-43 w=648.80 x=111.20",
-			    "44-91 w=669.94 x=90.06 /",
-			  ],
-			  "latin-36-center": [
-			    "0-53 w=895.57 x=2.21",
-			    "54-90 w=566.93 x=166.54 /",
-			  ],
-			  "latin-bold-48-left": [
-			    "0-41 w=982.64 x=0.00",
-			    "42-62 w=468.52 x=0.00 /",
-			  ],
-			  "letterspacing-tight-64": [
-			    "0-37 w=1038.38 x=0.00 /",
-			  ],
-			  "letterspacing-wide-40": [
-			    "0-29 w=880.74 x=0.00",
-			    "30-61 w=965.86 x=0.00 /",
-			  ],
-			  "long-word-48": [
-			    "0-15 w=398.46 x=0.00",
-			    "15-33 w=405.38 x=0.00",
-			    "33-45 w=299.25 x=0.00",
-			    "46-53 w=184.55 x=0.00 /",
-			  ],
-			  "mixed-ja-latin-36": [
-			    "0-31 w=870.33 x=0.00,223.96,474.52,548.10,584.10,654.33",
-			    "31-58 w=698.81 x=0.00,68.40,253.46,289.46,378.41 /",
-			  ],
-			  "mixed-ja-latin-justify-28": [
-			    "0-41 w=633.16 x=0.00,59.81,68.37,96.37,104.93,168.49,177.05,242.06,250.62,284.49,293.05,321.05,329.61,413.61,422.16,478.16,486.72,514.72,523.28,603.44,612.00",
-			    "41-73 w=597.44 x=0.00,28.00,41.20,97.20,110.39,166.39,179.59,207.59,220.78,276.78,289.98,317.98,331.17,468.37,481.57,545.61,558.80",
-			    "74-101 w=398.99 x=0.00,57.29,141.29 /",
-			  ],
-			  "mixed-sizes": [
-			    "0-55 w=952.21 x=0.00,490.45,807.42,825.64,942.99",
-			    "56-93 w=666.16 x=0.00,65.47,369.15 /",
-			  ],
-			  "mixed-weights-36": [
-			    "0-50 w=872.03 x=13.98,211.75,221.88,347.58,431.36,508.58,633.23,700.85,710.97,780.74",
-			    "51-98 w=830.95 x=34.52,100.76,203.63,345.39,455.08,529.38,682.65,766.74 /",
-			  ],
-			  "punctuation-40": [
-			    "0-51 w=998.57 x=0.00",
-			    "52-66 w=254.90 x=0.00 /",
-			  ],
+		const text = `${JSON.stringify(summary, null, '\t')}\n`;
+		let stored: string | undefined;
+		try {
+			stored = await commands.readFile(LAYOUT_BASELINE);
+		} catch {
+			stored = undefined;
+		}
+		if (stored === undefined || stored !== text) {
+			// CI never writes a baseline: it saves the actual layout for the workflow artifact and fails.
+			if (__CF_CI__) await commands.writeFile(LAYOUT_ACTUAL, text);
+			else if (stored === undefined) {
+				await commands.writeFile(LAYOUT_BASELINE, text);
+				console.info(`[s5] wrote ${LAYOUT_BASELINE}; review it before committing`);
+				return;
 			}
-		`);
+		}
+		expect(stored, `layout baseline ${LAYOUT_BASELINE}`).toBeDefined();
+		expect(summary).toEqual(JSON.parse(stored as string));
 	});
 });
 
@@ -637,6 +577,7 @@ describe('S5 raster parity: renderer vs SVG of the same layout', () => {
 
 describe("S5 proposed fix: fontKerning 'normal' for canvas text", () => {
 	it('closes every known gap: all 20 fixtures within 1 px when canvas text kerns like SVG', async () => {
+		const autoWidth = kerningLineWidth();
 		const results = await withNormalKerning(async () => {
 			const kerned = createCanvasMeasurer();
 			const target = await parityRenderer(kerned);
@@ -658,12 +599,13 @@ describe("S5 proposed fix: fontKerning 'normal' for canvas text", () => {
 		// measurer (the shared one answers from its cache) is back to the partial 'auto' kerning.
 		const current = textContextMethods();
 		textMethodsBefore.forEach((method, index) => expect(current[index], TEXT_METHOD_NAMES[index]).toBe(method));
-		expect(roundTo(layoutOf(kerningFixture, createCanvasMeasurer()).lines[0]?.width ?? 0)).toBe('951.71');
+		expect(kerningLineWidth()).toBe(autoWidth);
 	}, 60_000);
 
 	it('a measurer that already measured a text cannot see a later kerning patch, so the restore check needs a fresh one', () => {
 		const warm = createCanvasMeasurer();
-		expect(roundTo(layoutOf(kerningFixture, warm).lines[0]?.width ?? 0)).toBe('951.71');
+		// 'auto' kerning width on this machine (951.71 px on the macOS machine that ran the spike).
+		const autoWidth = kerningLineWidth(warm);
 		const original = OffscreenCanvasRenderingContext2D.prototype.measureText;
 		// Simulates a restore that failed: the measurer's OffscreenCanvas context stays forced to 'normal'.
 		Object.defineProperty(OffscreenCanvasRenderingContext2D.prototype, 'measureText', {
@@ -675,12 +617,12 @@ describe("S5 proposed fix: fontKerning 'normal' for canvas text", () => {
 			}
 		});
 		try {
-			expect(roundTo(layoutOf(kerningFixture, warm).lines[0]?.width ?? 0)).toBe('951.71');
-			expect(roundTo(layoutOf(kerningFixture, createCanvasMeasurer()).lines[0]?.width ?? 0)).toBe('945.07');
+			expect(kerningLineWidth(warm), 'the warm measurer answers from its cache').toBe(autoWidth);
+			expect(kerningLineWidth(), "a fresh measurer sees 'normal' kerning (945.07 px on the spike machine)").not.toBe(autoWidth);
 		} finally {
 			Object.defineProperty(OffscreenCanvasRenderingContext2D.prototype, 'measureText', { configurable: true, writable: true, value: original });
 		}
 		expect(OffscreenCanvasRenderingContext2D.prototype.measureText).toBe(original);
-		expect(roundTo(layoutOf(kerningFixture, createCanvasMeasurer()).lines[0]?.width ?? 0)).toBe('951.71');
+		expect(kerningLineWidth()).toBe(autoWidth);
 	});
 });

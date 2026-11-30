@@ -37,6 +37,9 @@ const MAX_DIFF_RATIO = 0.005;
 /** pixelmatch colour threshold. */
 const THRESHOLD = 0.1;
 declare const __CF_CI__: boolean;
+declare const __CF_PLATFORM__: string;
+/** Where CI writes the actual render of a missing or mismatching golden; uploaded as a workflow artifact. */
+const ACTUAL_DIR = 'packages/renderer-pixi/test/__actual__';
 const UPDATE = import.meta.env.VITE_CF_UPDATE_GOLDENS === '1';
 /** Golden directory. Vitest 4.1 resolves `commands.readFile` / `writeFile` paths against the project root, not the test file. */
 const GOLDEN_DIR = 'packages/renderer-pixi/test/goldens';
@@ -71,6 +74,8 @@ interface Fixture {
 	/** Document time to render. Default 0. */
 	ms?: number;
 	assets?: () => Promise<Record<string, Uint8Array>>;
+	/** Draws text: the baseline lives under `goldens/<platform>/`, since glyph rasterisation differs by OS. */
+	platformText?: boolean;
 }
 
 function asset(id: string, kind: AssetRef['kind'], mime: string): AssetRef {
@@ -220,7 +225,7 @@ const fixtures: Fixture[] = [
 			64
 		)
 	},
-	{ name: 'text-runs', width: 192, height: 64, document: single([textNode()], 192, 64) },
+	{ name: 'text-runs', width: 192, height: 64, document: single([textNode()], 192, 64), platformText: true },
 	{
 		name: 'image-fit',
 		width: 128,
@@ -419,21 +424,27 @@ describe('goldens', () => {
 			await renderer.renderAt(fixture.ms ?? 0);
 			await renderer.whenReady();
 			const actual = await renderer.readPixels();
-			const path = `${GOLDEN_DIR}/${fixture.name}.png`;
+			const relative = fixture.platformText ? `${__CF_PLATFORM__}/${fixture.name}.png` : `${fixture.name}.png`;
+			const path = `${GOLDEN_DIR}/${relative}`;
 			const stored = UPDATE ? undefined : await readGolden(path);
+			const png = async (): Promise<Uint8Array> => new Uint8Array(await (await renderer.extract({ format: 'png' })).arrayBuffer());
 			if (!stored) {
 				// In CI a missing baseline is an error: writing it would make the test pass with nothing compared.
-				if (!UPDATE && __CF_CI__) throw new Error(`missing golden ${path}; run with VITE_CF_UPDATE_GOLDENS=1 locally and commit it`);
-				const png = new Uint8Array(await (await renderer.extract({ format: 'png' })).arrayBuffer());
-				await commands.writeFile(path, toBase64(png), 'base64');
+				if (!UPDATE && __CF_CI__) {
+					await commands.writeFile(`${ACTUAL_DIR}/${relative}`, toBase64(await png()), 'base64');
+					throw new Error(`missing golden ${path}; the actual render is in the CI artifact (${ACTUAL_DIR}/${relative}); review it and commit it`);
+				}
+				const bytes = await png();
+				await commands.writeFile(path, toBase64(bytes), 'base64');
 				console.info(`[golden] wrote ${path} (${UPDATE ? 'VITE_CF_UPDATE_GOLDENS=1' : 'missing'}); review it before committing`);
-				expect(png.length).toBeGreaterThan(0);
+				expect(bytes.length).toBeGreaterThan(0);
 				return;
 			}
 			const golden = await decodePng(stored);
 			expect([actual.width, actual.height], 'golden size').toEqual([golden.width, golden.height]);
 			const differing = pixelmatch(actual.pixels, golden.pixels, null, actual.width, actual.height, { threshold: THRESHOLD });
 			const ratio = differing / (actual.width * actual.height);
+			if (ratio > MAX_DIFF_RATIO && __CF_CI__) await commands.writeFile(`${ACTUAL_DIR}/${relative}`, toBase64(await png()), 'base64');
 			expect(ratio, `${differing} of ${actual.width * actual.height} pixels differ from ${path}`).toBeLessThanOrEqual(MAX_DIFF_RATIO);
 		});
 	}

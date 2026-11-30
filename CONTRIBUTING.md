@@ -74,7 +74,7 @@ The first run needs a browser: `bunx playwright install chromium`.
 
 ## Golden images
 
-Renderer golden PNGs are compared with a small pixel tolerance. When a rendering change is intended, regenerate the affected goldens, look at every changed image before committing it, and say why it changed in the pull request. How to regenerate them (delete the file, or run with the update environment variable) is described in the comment at the top of `packages/renderer-pixi/test/golden.test.ts`.
+Renderer golden PNGs are compared with a small pixel tolerance. When a rendering change is intended, regenerate the affected goldens, look at every changed image before committing it, and say why it changed in the pull request. How to regenerate them (delete the file, or run with the update environment variable) is described in the comment at the top of `packages/renderer-pixi/test/golden.test.ts`. Text goldens and the S5 layout baseline are kept per platform under `goldens/<platform>/` (`darwin`, `linux`), because glyph rasterisation differs by OS. CI never writes a baseline: a missing or mismatching one fails the run, and the actual render is uploaded as the `golden-actuals` artifact for review.
 
 ## Changesets and releases
 

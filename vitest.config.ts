@@ -18,8 +18,9 @@ export default defineConfig({
 			},
 			{
 				resolve: { alias: { '@canvasforge/core': coreSource } },
-				// Browser tests cannot read process.env; golden.test.ts uses this to fail on a missing baseline in CI.
-				define: { __CF_CI__: JSON.stringify(Boolean(process.env.CI)) },
+				// Browser tests cannot read process.env. Goldens use these to fail on a missing baseline in CI and to
+				// keep text baselines per platform (font rasterisation and sub-pixel advances differ by OS).
+				define: { __CF_CI__: JSON.stringify(Boolean(process.env.CI)), __CF_PLATFORM__: JSON.stringify(process.platform) },
 				test: {
 					name: 'renderer-pixi',
 					include: ['packages/renderer-pixi/test/**/*.test.ts'],

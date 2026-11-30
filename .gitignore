@@ -9,3 +9,4 @@ coverage/
 .wrangler/
 __screenshots__/
 .vitest-attachments/
+__actual__/

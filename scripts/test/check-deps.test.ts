@@ -310,7 +310,7 @@ describe('DEPENDENCY_GRAPH', () => {
 		);
 		expect(DEPENDENCY_GRAPH.core?.workspace).toEqual([]);
 		expect(DEPENDENCY_GRAPH['renderer-pixi']?.externals).toEqual(['pixi.js', 'pixi-filters']);
-		expect(DEPENDENCY_GRAPH['exporter-svg']?.externals).toEqual(['opentype.js']);
+		expect(DEPENDENCY_GRAPH['exporter-svg']?.externals).toEqual(['opentype.js', 'fflate']);
 		expect(Object.entries(DEPENDENCY_GRAPH).filter(([, r]) => r.node).map(([k]) => k)).toEqual(['render-server']);
 	});
 });
