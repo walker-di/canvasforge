@@ -110,7 +110,9 @@ export interface DeterminismReport {
 export const DETERMINISM_SCOPES: readonly DeterminismScope[] = [
 	{ dir: 'packages/core/src', exclude: ['packages/core/src/store/', 'packages/core/src/clock.ts'] },
 	{ dir: 'packages/renderer-pixi/src', exclude: [] },
-	{ dir: 'packages/exporter-svg/src', exclude: [] }
+	{ dir: 'packages/exporter-svg/src', exclude: [] },
+	// Not render code, but it drives renders: time must come from the TimelineClock (CF-107).
+	{ dir: 'packages/editor/src', exclude: [] }
 ];
 
 /**

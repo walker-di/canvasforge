@@ -38,6 +38,9 @@ describe('CI workflow', () => {
 			'bun run check:deps',
 			'bun run check:determinism',
 			'bun run test:scripts',
+			'bun run check:svelte',
+			'bun run build:svelte',
+			'bun run build:studio',
 			'bunx playwright install --with-deps chromium',
 			'bun run test:all'
 		]) {
@@ -49,7 +52,21 @@ describe('CI workflow', () => {
 
 	test('the root check script runs every gate, including the script type-check', async () => {
 		const scripts = (await json('package.json')).scripts as Record<string, string>;
-		expect(scripts.check).toBe('tsc -b && bun run typecheck:scripts && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint');
+		expect(scripts.check).toBe(
+			'tsc -b && bun run typecheck:scripts && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte'
+		);
+		expect(scripts['check:svelte']).toBe('bun run --cwd packages/svelte check && bun run --cwd apps/studio check');
 		expect(scripts['typecheck:scripts']).toBe('tsc -p scripts/test/tsconfig.json');
+	});
+
+	test('the Svelte package dist is built by the root build, CI and prepack', async () => {
+		const scripts = (await json('package.json')).scripts as Record<string, string>;
+		expect(scripts.build).toBe('tsc -b && bun run build:svelte');
+		expect(scripts['build:svelte']).toBe('bun run --cwd packages/svelte build');
+		const svelte = await json('packages/svelte/package.json');
+		const own = svelte.scripts as Record<string, string>;
+		expect(own.build).toBe('svelte-package -i src -o dist');
+		expect(own.prepack).toBe(own.build);
+		expect(svelte.files).toContain('dist');
 	});
 });

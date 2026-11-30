@@ -1,0 +1,12 @@
+{
+  "extends": "$app/tsconfig",
+  "compilerOptions": {
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "types": ["$app/types", "vite/client"],
+    "paths": {
+      "@canvasforge/svelte": ["../../packages/svelte/src/index.ts"]
+    }
+  },
+  "include": ["src", "*.ts"]
+}

@@ -32,7 +32,8 @@
  * `import type`, `export … from` (including `export * as ns from`),
  * `import x = require()`, `require('literal')`, `import('literal')` types and
  * dynamic imports are all seen; comments and strings are not mistaken for
- * imports. Symlinked directories under `src/` are followed (each real
+ * imports. Svelte components (`.svelte`) are checked through their `<script>`
+ * blocks; imports inside markup expressions are not seen. Symlinked directories under `src/` are followed (each real
  * directory once). Dynamic imports with a non-literal argument cannot be checked
  * and are ignored. Triple-slash `/// <reference types>` directives are not checked.
  *
@@ -107,15 +108,44 @@ export interface ImportRef {
 	readonly line: number;
 }
 
-/** File extensions scanned under `src/`. `.d.ts` files are included. */
-export const SOURCE_EXTENSIONS: readonly string[] = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
+/** File extensions scanned under `src/`. `.d.ts` files are included; `.svelte` files are read through their `<script>` blocks. */
+export const SOURCE_EXTENSIONS: readonly string[] = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.svelte'];
 
-/** TypeScript script kind for a file name: TSX for `.tsx`, JSX for `.jsx`, TS for `.ts`/`.mts`/`.cts`, JS otherwise. */
+/** TypeScript script kind for a file name: TSX for `.tsx`, JSX for `.jsx`, TS for `.ts`/`.mts`/`.cts`/`.svelte` (scripts may be `lang="ts"`), JS otherwise. */
 export function scriptKindOf(file: string): ts.ScriptKind {
 	if (file.endsWith('.tsx')) return ts.ScriptKind.TSX;
 	if (file.endsWith('.jsx')) return ts.ScriptKind.JSX;
-	if (file.endsWith('.ts') || file.endsWith('.mts') || file.endsWith('.cts')) return ts.ScriptKind.TS;
+	if (file.endsWith('.ts') || file.endsWith('.mts') || file.endsWith('.cts') || file.endsWith('.svelte')) return ts.ScriptKind.TS;
 	return ts.ScriptKind.JS;
+}
+
+/** One `<script>` block of a Svelte component. */
+export interface ScriptBlock {
+	/** The code between `<script …>` and `</script>`. */
+	readonly content: string;
+	/** Number of line breaks before the content starts (add it to a 1-based line inside `content`). */
+	readonly lineOffset: number;
+}
+
+/** An opening `<script>` tag whose attribute values may contain `>` (e.g. `generics="T extends Record<string, unknown>"`). */
+const SCRIPT_BLOCK = /<script(?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'>]+))?)*\s*>([\s\S]*?)<\/script\s*>/gi;
+
+/**
+ * The `<script>` blocks (instance and `module`) of a Svelte component, in
+ * source order. HTML comments are skipped, so a commented-out block is not
+ * read. Imports in markup expressions (`{#await import('x')}`) are not seen.
+ */
+export function svelteScriptBlocks(source: string): ScriptBlock[] {
+	// Blank out comments but keep their line breaks, so offsets stay right.
+	const text = source.replace(/<!--[\s\S]*?-->/g, (comment) => comment.replace(/[^\n]/g, ' '));
+	const blocks: ScriptBlock[] = [];
+	for (const match of text.matchAll(SCRIPT_BLOCK)) {
+		const content = match[1] ?? '';
+		// The content ends where the closing tag starts.
+		const start = (match.index ?? 0) + match[0].lastIndexOf('</script') - content.length;
+		blocks.push({ content, lineOffset: text.slice(0, start).split('\n').length - 1 });
+	}
+	return blocks;
 }
 
 const RUNTIME_FIELDS = ['dependencies', 'peerDependencies', 'optionalDependencies'] as const;
@@ -134,6 +164,8 @@ interface PackageJson {
  * Every module specifier imported by `source`, in source order.
  * @param source File text.
  * @param file File name, used only to pick the parser dialect (see {@link scriptKindOf}); defaults to TypeScript.
+ *   A `.svelte` file is read through its `<script>` blocks (see {@link svelteScriptBlocks}), with lines
+ *   counted in the whole component.
  * @returns Static imports, `export … from` (all forms), `import x = require()`,
  *   `require()` calls, `import('x')` types and dynamic imports whose argument
  *   is a string literal or a substitution-free template. `declare module 'x'`
@@ -141,6 +173,11 @@ interface PackageJson {
  *   syntax errors (the parser recovers).
  */
 export function extractImports(source: string, file = 'source.ts'): ImportRef[] {
+	if (file.endsWith('.svelte')) {
+		return svelteScriptBlocks(source).flatMap(({ content, lineOffset }) =>
+			extractImports(content, 'script.ts').map((ref) => ({ specifier: ref.specifier, line: ref.line + lineOffset }))
+		);
+	}
 	const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, scriptKindOf(file));
 	const out: ImportRef[] = [];
 	const add = (node: ts.Node | undefined): void => {

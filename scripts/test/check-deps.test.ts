@@ -9,7 +9,8 @@ import {
 	formatDepReport,
 	isNodeBuiltin,
 	packageNameOf,
-	rootFromArgs
+	rootFromArgs,
+	svelteScriptBlocks
 } from '../check-deps.ts';
 import { DEPENDENCY_GRAPH, NODE_BUILTINS } from '../../eslint.config.js';
 import { makeRepo, REPO_ROOT } from './fixture.ts';
@@ -311,6 +312,8 @@ describe('DEPENDENCY_GRAPH', () => {
 		expect(DEPENDENCY_GRAPH.core?.workspace).toEqual([]);
 		expect(DEPENDENCY_GRAPH['renderer-pixi']?.externals).toEqual(['pixi.js', 'pixi-filters']);
 		expect(DEPENDENCY_GRAPH['exporter-svg']?.externals).toEqual(['opentype.js', 'fflate']);
+		expect(DEPENDENCY_GRAPH.svelte?.externals).toEqual(['svelte']);
+		expect(DEPENDENCY_GRAPH.react?.externals).toEqual(['react', 'react-dom']);
 		expect(Object.entries(DEPENDENCY_GRAPH).filter(([, r]) => r.node).map(([k]) => k)).toEqual(['render-server']);
 	});
 });
@@ -458,5 +461,56 @@ describe('regressions', () => {
 		} finally {
 			await repo.cleanup();
 		}
+	});
+
+	test('Svelte components: imports of every <script> block are read with component line numbers', () => {
+		const source = [
+			'<!-- <script>import "commented";</script> -->',
+			'<script module lang="ts">',
+			"\timport { a } from 'a';",
+			'</script>',
+			'<script lang="ts" generics="T extends Record<string, unknown>">',
+			"\timport type { B } from '@scope/b';",
+			"\tconst c = () => import('c');",
+			'</script>',
+			'',
+			"<p>{'import \\'markup\\''}</p>",
+			'<SCRIPT>',
+			"import d from 'd';",
+			'</script >'
+		].join('\n');
+		expect(svelteScriptBlocks(source).map((b) => b.lineOffset)).toEqual([1, 4, 10]);
+		expect(extractImports(source, 'Comp.svelte')).toEqual([
+			{ specifier: 'a', line: 3 },
+			{ specifier: '@scope/b', line: 6 },
+			{ specifier: 'c', line: 7 },
+			{ specifier: 'd', line: 12 }
+		]);
+		expect(extractImports('<h1>No script</h1>\n', 'Plain.svelte')).toEqual([]);
+	});
+
+	test('checkDeps scans .svelte files: graph, declaration and node-builtin rules apply to their scripts', async () => {
+		const report = await run({
+			...baseline,
+			'packages/editor/package.json': pkg('editor', { dependencies: { '@canvasforge/core': 'workspace:*' } }),
+			'packages/editor/src/index.ts': "export * from '@canvasforge/core';\n",
+			'packages/svelte/package.json': pkg('svelte', {
+				dependencies: { '@canvasforge/editor': 'workspace:*' },
+				peerDependencies: { svelte: '^5', 'pixi.js': '^8' }
+			}),
+			'packages/svelte/src/Ok.svelte': "<script lang=\"ts\">\n\timport { onMount } from 'svelte';\n\timport { writable } from 'svelte/store';\n\timport type { X } from '@canvasforge/editor';\n</script>\n<p>ok</p>\n",
+			'packages/svelte/src/Bad.svelte':
+				"<h1>Bad</h1>\n<script>\n\timport { parse } from '@canvasforge/core';\n\timport fs from 'node:fs';\n\timport x from 'lodash';\n\timport * as PIXI from 'pixi.js';\n</script>\n"
+		});
+		expect(report.filesScanned).toBe(7);
+		// pixi.js is a declared peer, yet a UI binding may import only svelte from third parties.
+		expect(report.issues.map((i) => [i.kind, i.file, i.line, i.specifier])).toEqual([
+			['undeclared-dependency', 'packages/svelte/src/Bad.svelte', 3, '@canvasforge/core'],
+			['forbidden-workspace-import', 'packages/svelte/src/Bad.svelte', 3, '@canvasforge/core'],
+			['node-builtin', 'packages/svelte/src/Bad.svelte', 4, 'node:fs'],
+			['forbidden-external', 'packages/svelte/src/Bad.svelte', 5, 'lodash'],
+			['undeclared-dependency', 'packages/svelte/src/Bad.svelte', 5, 'lodash'],
+			['forbidden-external', 'packages/svelte/src/Bad.svelte', 6, 'pixi.js']
+		]);
 	});
 });

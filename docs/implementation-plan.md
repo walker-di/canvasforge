@@ -535,7 +535,7 @@ Sizes: S ≤ 2 days, M ≤ 1 week, L ≤ 2 weeks, for one engineer. Lanes can ru
 - `CF-104` — Text layout module + browser and OpenType measurers (L, K). Accept: S5 fixtures snapshot.
 - `CF-105` — Pixi renderer: shapes, paths, images, text, groups, layers, patch sync (L, R). Accept: goldens, patch-sync = full-sync.
 - `CF-106` — Image export (S, R). Accept: PNG/JPEG/WebP at 1×, 2×.
-- `CF-107` — Editor controller + Svelte `Stage` + minimal Studio shell with scene strip (M, E).
+- `CF-107` — Editor controller + Svelte `Stage` + minimal Studio shell with scene strip (M, E). Status: done. Shipped `@canvasforge/editor` (`createEditor`: store, realtime clock, renderer, coalesced rendering, scene commands with undo/redo, PNG/JSON export, Svelte-store `subscribe`), `@canvasforge/svelte` (`Studio`, `Stage`, `SceneStrip`, `PlaybackBar`, `EditorProvider`, `useEditor`/`setEditorContext`/`editorState`, `en`/`ja`/`pt-BR` messages, CSS-variable theming) and a minimal `apps/studio` (SvelteKit static, three-scene demo; CI builds it, the Pages deploy stays with CF-503). `svelte-check` is part of `bun run check`; ESLint and `check:deps` read `.svelte` scripts. `Studio` is embeddable: no page landmarks, heading level via `headingLevel` (default 2), page-level shortcuts only after the user engages it unless `pageShortcuts` is set, and undo shortcuts pass through with `history: 'external'`. Deferred: scene thumbnails in the strip; selection, panels, media and the 6-cut showcase stay with their own tasks.
 
 ### Milestone 2 — editing (weeks 5–7) → `0.2.0`
 

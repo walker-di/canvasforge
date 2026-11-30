@@ -6,7 +6,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 
 > **Built for the [AI Maker Lab Storyboard](https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=readme)**, a storyboard, ekonte (絵コンテ) and animatic tool. The integration is in progress.
 
-**Status: early development.** `@canvasforge/core` (document schema, store with undo/redo, timeline, effects, text layout, bundles, templates) and `@canvasforge/renderer-pixi` (PixiJS renderer with image export) exist. Nothing is published to npm yet. The [implementation plan](docs/implementation-plan.md) lists what is coming and in what order.
+**Status: early development.** `@canvasforge/core` (document schema, store with undo/redo, timeline, effects, text layout, bundles, templates) and `@canvasforge/renderer-pixi` (PixiJS renderer with image export) exist, with a first editor controller (`@canvasforge/editor`), Svelte 5 bindings (`@canvasforge/svelte`) and an example Studio app (`apps/studio`). Nothing is published to npm yet. The [implementation plan](docs/implementation-plan.md) lists what is coming and in what order.
 
 ## What it will do
 
@@ -28,8 +28,9 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 | `@canvasforge/renderer-3d` | Three.js nodes | Planned |
 | `@canvasforge/interaction` | Selection, handles, snapping, text editing | Planned |
 | `@canvasforge/video` | Media playback, browser video export | Planned |
-| `@canvasforge/editor` | Framework-free editor controller | Planned |
-| `@canvasforge/svelte`, `@canvasforge/react` | UI bindings | Planned |
+| `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene commands, PNG/JSON export | In progress |
+| `@canvasforge/svelte` | Svelte 5 bindings: `Studio`, `Stage`, `SceneStrip`, `PlaybackBar` | In progress |
+| `@canvasforge/react` | React bindings | Planned |
 | `@canvasforge/exporter-svg`, `-pdf`, `-hyperframes` | Exporters | Planned |
 | `@canvasforge/storyboard` | Board, ekonte and animatic helpers | Planned |
 | `@canvasforge/render-server` | Server rendering | Planned |
@@ -50,7 +51,9 @@ bun run check
 bun run test
 ```
 
-`bun run test:browser` runs the renderer tests in headless Chromium (install it once with `bunx playwright install chromium`).
+`bun run test:browser` runs the renderer, editor and Svelte component tests in headless Chromium (install it once with `bunx playwright install chromium`).
+
+`bun run dev:studio` starts the example Studio app ([apps/studio](apps/studio/README.md)); `bun run build:studio` builds it as a static site.
 
 `bun run schema:gen` regenerates the JSON Schema after a schema change.
 

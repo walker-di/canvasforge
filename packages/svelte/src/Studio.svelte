@@ -1,0 +1,426 @@
+<!--
+@component
+Minimal editor shell: a header bar (title, Undo, Redo, Export PNG, Export
+JSON), the stage in the centre, and the playback bar and scene strip at the
+bottom. It creates the editor when it mounts and destroys it when it unmounts.
+It renders no page landmarks (`header`, `main`, `footer`), so it can sit inside
+a host layout; the title is a heading of level `headingLevel` (default 2).
+
+Give it a height (it fills its parent: `height: 100%`).
+
+Keyboard (ignored while focus is in a text field, a slider or a select):
+Space plays/pauses (except on buttons and links, which Space activates),
+Ctrl/Cmd+Z undoes, Shift+Ctrl/Cmd+Z and Ctrl+Y redo, Page Up/Page Down select
+the previous/next scene. Keys count when focus is inside the Studio, or when
+nothing is focused (focus on the page body) and this Studio is the one the
+user last clicked or focused (with `pageShortcuts`, also before any
+interaction). Undo/redo shortcuts are left to the page when there is nothing
+to undo/redo (always with `history: 'external'`).
+-->
+<script lang="ts" module>
+	/** Token of the Studio that owns keys pressed while focus is on the page body (one per page). */
+	let engagedStudio: object | undefined;
+</script>
+<script lang="ts">
+	import { createEditor, type AssetLoader, type CFDocument, type Editor, type EditorState, type FontLoader } from '@canvasforge/editor';
+	import { onMount, untrack, type Snippet } from 'svelte';
+	import EditorProvider from './EditorProvider.svelte';
+	import PlaybackBar from './PlaybackBar.svelte';
+	import SceneStrip from './SceneStrip.svelte';
+	import Stage from './Stage.svelte';
+	import { formatMessage, resolveMessages, type MessageOverrides } from './messages.js';
+	import { sameDocument } from './same-document.js';
+	import type { StudioEditorOptions, StudioTheme } from './types.js';
+
+	interface Props {
+		/**
+		 * The document. Read when the editor is created; a later value that is not
+		 * the document last reported by `onchange` replaces the editor's document
+		 * (`replaceDocument`, history reset). The editor works on a copy
+		 * (`$state.snapshot`), so a `$state` proxy is fine and the host's object
+		 * is never frozen or changed; `onchange` reports new, frozen documents.
+		 */
+		document: CFDocument;
+		/** Asset bytes for the renderer. */
+		assets: AssetLoader;
+		/** Font loader; default the renderer's browser loader for the document's fonts. */
+		fonts?: FontLoader;
+		/** Message overrides (default English). */
+		messages?: MessageOverrides;
+		/** `'auto'` (default) follows `prefers-color-scheme`. */
+		theme?: StudioTheme;
+		/** Called with the new document after every committed change (commands, undo, redo, direct store edits). */
+		onchange?: (document: CFDocument) => void;
+		/** Further `createEditor` options (history, resolution, scheduler, renderer, measurer). */
+		options?: StudioEditorOptions;
+		/** The editor once created (`bind:editor`); `undefined` before and after. */
+		editor?: Editor | undefined;
+		/** Extra content at the end of the header (links, buttons). */
+		actions?: Snippet;
+		/** Heading level of the title (1-6). Default 2; use 1 when the Studio is the whole page. */
+		headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+		/**
+		 * Let this Studio take keys pressed with nothing focused before the user
+		 * has interacted with it (for a page that is only the Studio). Default
+		 * `false`: such keys count only after a click or focus inside the Studio.
+		 */
+		pageShortcuts?: boolean;
+	}
+
+	let {
+		document: documentProp,
+		assets,
+		fonts,
+		messages,
+		theme = 'auto',
+		onchange,
+		options,
+		editor = $bindable(),
+		actions,
+		headingLevel = 2,
+		pageShortcuts = false
+	}: Props = $props();
+
+	/** This instance's identity for {@link engagedStudio}. */
+	const token = {};
+
+	const m = $derived(resolveMessages(messages));
+	let snapshot: EditorState | undefined = $state.raw();
+	let loadError: string | undefined = $state();
+	let status = $state('');
+	let exporting = $state(false);
+	let root: HTMLDivElement | undefined = $state();
+	/** The document the editor and the host last agreed on (not reactive on purpose). */
+	let syncedDocument: CFDocument | undefined;
+
+	const title = $derived(snapshot?.document.title || m.untitled);
+	const headingTag = $derived(`h${Math.min(6, Math.max(1, Math.round(headingLevel) || 2))}`);
+
+	onMount(() => {
+		let disposed = false;
+		let created: Editor | undefined;
+		let offChange: (() => void) | undefined;
+		const initial = untrack(() => documentProp);
+		if (untrack(() => pageShortcuts) && engagedStudio === undefined) engagedStudio = token;
+		createEditor({ ...untrack(() => options), document: $state.snapshot(initial) as CFDocument, assets: untrack(() => assets), fonts: untrack(() => fonts) }).then(
+			(next) => {
+				if (disposed) {
+					next.destroy();
+					return;
+				}
+				created = next;
+				syncedDocument = initial;
+				offChange = next.on('change', (doc) => {
+					syncedDocument = doc;
+					onchange?.(doc);
+				});
+				editor = next;
+			},
+			(error: unknown) => {
+				if (!disposed) loadError = formatMessage(m.loadFailed, { error: errorText(error) });
+			}
+		);
+		return () => {
+			disposed = true;
+			if (engagedStudio === token) engagedStudio = undefined;
+			offChange?.();
+			created?.destroy();
+			editor = undefined;
+		};
+	});
+
+	$effect(() => {
+		const current = editor;
+		if (!current) {
+			snapshot = undefined;
+			return;
+		}
+		return current.subscribe((next) => (snapshot = next));
+	});
+
+	// A new `document` from the host (not the one we reported) replaces the editor's
+	// document. The store deep-freezes what it gets, so it gets a plain copy: freezing a
+	// `$state` proxy throws, and the host's own object must stay untouched.
+	$effect(() => {
+		const next = documentProp;
+		const current = editor;
+		if (!current || sameDocument(next, syncedDocument)) return;
+		syncedDocument = next;
+		if (sameDocument(next, current.getState().document)) return;
+		try {
+			current.replaceDocument($state.snapshot(next) as CFDocument);
+			status = '';
+		} catch (error) {
+			status = formatMessage(m.replaceFailed, { error: errorText(error) });
+		}
+	});
+
+	function errorText(error: unknown): string {
+		return error instanceof Error ? error.message : String(error);
+	}
+
+	function fileStem(): string {
+		const stem = title
+			.normalize('NFKD')
+			.replace(/[^\w-]+/g, '-')
+			.replace(/^-+|-+$/g, '')
+			.toLowerCase();
+		return stem || 'canvasforge';
+	}
+
+	function download(blob: Blob, name: string): void {
+		const url = URL.createObjectURL(blob);
+		const link = window.document.createElement('a');
+		link.href = url;
+		link.download = name;
+		link.rel = 'noopener';
+		link.style.display = 'none';
+		window.document.body.appendChild(link);
+		link.click();
+		link.remove();
+		setTimeout(() => URL.revokeObjectURL(url), 0);
+	}
+
+	async function exportPng(): Promise<void> {
+		const current = editor;
+		if (!current || exporting) return;
+		exporting = true;
+		status = m.exporting;
+		try {
+			const blob = await current.export.png();
+			const index = current.getState().activeSceneIndex + 1;
+			download(blob, `${fileStem()}-scene-${index}.png`);
+			status = '';
+		} catch (error) {
+			status = formatMessage(m.exportFailed, { error: errorText(error) });
+		} finally {
+			exporting = false;
+		}
+	}
+
+	function exportJson(): void {
+		if (!editor) return;
+		download(new Blob([editor.export.json()], { type: 'application/json' }), `${fileStem()}.json`);
+	}
+
+	/** Whether keyboard shortcuts must leave this event to the focused control. */
+	function isTextEntry(target: EventTarget | null): boolean {
+		if (!(target instanceof HTMLElement)) return false;
+		if (target.isContentEditable) return true;
+		if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+		return target instanceof HTMLInputElement;
+	}
+
+	function activatesOnSpace(target: EventTarget | null): boolean {
+		return target instanceof HTMLElement && target.closest('button, a[href], summary, [role="button"], [role="link"], [role="checkbox"], [role="switch"], [role="tab"], [role="menuitem"], [role="option"]') !== null;
+	}
+
+	/** Track which Studio the user last interacted with (pointer or focus, anywhere on the page). */
+	function onEngage(event: Event): void {
+		const target = event.target;
+		if (target instanceof Node && root?.contains(target)) engagedStudio = token;
+		else if (engagedStudio === token && target !== window.document.body && target !== window.document.documentElement && target !== window.document) engagedStudio = undefined;
+	}
+
+	function onKeydown(event: KeyboardEvent): void {
+		const current = editor;
+		if (!current || event.defaultPrevented || event.isComposing || event.altKey) return;
+		const target = event.target;
+		const onPage = target === window.document.body || target === window.document.documentElement;
+		const inside = target instanceof Node && (root?.contains(target) || (onPage && engagedStudio === token));
+		if (!inside || isTextEntry(target)) return;
+		const mod = event.ctrlKey || event.metaKey;
+		const key = event.key.toLowerCase();
+		let handled = true;
+		if (mod && key === 'z') {
+			// Nothing to undo (or external history): leave the shortcut to the page.
+			handled = event.shiftKey ? current.redo() : current.undo();
+		} else if (mod && key === 'y' && !event.shiftKey) {
+			handled = current.redo();
+		} else if (!mod && event.key === ' ' && !activatesOnSpace(target)) {
+			current.togglePlay();
+		} else if (!mod && event.key === 'PageUp') {
+			current.previousScene();
+		} else if (!mod && event.key === 'PageDown') {
+			current.nextScene();
+		} else {
+			handled = false;
+		}
+		if (handled) event.preventDefault();
+	}
+</script>
+
+<svelte:window onkeydown={onKeydown} onpointerdowncapture={onEngage} onfocusincapture={onEngage} />
+
+<div class="cf-studio" data-cf-theme={theme} bind:this={root}>
+	<div class="cf-studio__header">
+		<svelte:element this={headingTag} class="cf-studio__title">{title}</svelte:element>
+		<div class="cf-studio__tools" role="group" aria-label={m.toolbar}>
+			<button type="button" class="cf-studio__button" disabled={!snapshot?.canUndo} onclick={() => editor?.undo()}>{m.undo}</button>
+			<button type="button" class="cf-studio__button" disabled={!snapshot?.canRedo} onclick={() => editor?.redo()}>{m.redo}</button>
+			<button type="button" class="cf-studio__button" disabled={!editor || exporting} onclick={exportPng}>{m.exportPng}</button>
+			<button type="button" class="cf-studio__button" disabled={!editor} onclick={exportJson}>{m.exportJson}</button>
+		</div>
+		<p class="cf-studio__status" role="status" aria-live="polite">{status}</p>
+		{#if actions}
+			<div class="cf-studio__actions">{@render actions()}</div>
+		{/if}
+	</div>
+	{#if editor}
+		<EditorProvider {editor}>
+			<div class="cf-studio__main">
+				<Stage {editor} {messages} />
+			</div>
+			<div class="cf-studio__footer">
+				<PlaybackBar {editor} {messages} />
+				<SceneStrip {editor} {messages} />
+			</div>
+		</EditorProvider>
+	{:else if loadError}
+		<p class="cf-studio__message" role="alert">{loadError}</p>
+	{:else}
+		<p class="cf-studio__message" role="status">{m.loading}</p>
+	{/if}
+</div>
+
+<style>
+	/* Defaults live in :where() (zero specificity), so a host rule such as
+	   `.cf-studio { --cf-accent: … }` overrides them. */
+	:where(.cf-studio) {
+		--cf-bg: #f4f5f7;
+		--cf-panel: #ffffff;
+		--cf-ink: #1b1d22;
+		--cf-muted: #575d6b;
+		--cf-accent: #3446c7;
+		--cf-on-accent: #ffffff;
+		--cf-border: #c9cdd6;
+		--cf-focus: #1a5fd1;
+		--cf-stage: #e9ebef;
+		--cf-checker: #dde0e6;
+		color-scheme: light;
+	}
+
+	:where(.cf-studio[data-cf-theme='dark']) {
+		--cf-bg: #14161b;
+		--cf-panel: #1e2128;
+		--cf-ink: #eceef3;
+		--cf-muted: #a6acba;
+		--cf-accent: #9aa6ff;
+		--cf-on-accent: #10121a;
+		--cf-border: #3a3f4b;
+		--cf-focus: #8cc0ff;
+		--cf-stage: #0d0f13;
+		--cf-checker: #171a20;
+		color-scheme: dark;
+	}
+
+	@media (prefers-color-scheme: dark) {
+		:where(.cf-studio[data-cf-theme='auto']) {
+			--cf-bg: #14161b;
+			--cf-panel: #1e2128;
+			--cf-ink: #eceef3;
+			--cf-muted: #a6acba;
+			--cf-accent: #9aa6ff;
+			--cf-on-accent: #10121a;
+			--cf-border: #3a3f4b;
+			--cf-focus: #8cc0ff;
+			--cf-stage: #0d0f13;
+			--cf-checker: #171a20;
+			color-scheme: dark;
+		}
+	}
+
+	.cf-studio {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+		min-height: 0;
+		background: var(--cf-bg);
+		color: var(--cf-ink);
+		font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+		font-size: 14px;
+		line-height: 1.4;
+	}
+
+	.cf-studio__header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 16px;
+		padding: 10px 16px;
+		border-bottom: 1px solid var(--cf-border);
+		background: var(--cf-panel);
+	}
+
+	.cf-studio__title {
+		flex: 1 1 12em;
+		min-width: 0;
+		margin: 0;
+		overflow: hidden;
+		font-size: 1rem;
+		font-weight: 600;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.cf-studio__tools,
+	.cf-studio__actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.cf-studio__button {
+		min-height: 32px;
+		padding: 4px 12px;
+		border: 1px solid var(--cf-border);
+		border-radius: 6px;
+		background: var(--cf-panel);
+		color: var(--cf-ink);
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.cf-studio__button:hover:not(:disabled) {
+		border-color: var(--cf-accent);
+	}
+
+	.cf-studio__button:disabled {
+		color: var(--cf-muted);
+		cursor: not-allowed;
+		opacity: 0.6;
+	}
+
+	.cf-studio__button:focus-visible {
+		outline: 3px solid var(--cf-focus);
+		outline-offset: 2px;
+	}
+
+	.cf-studio__main {
+		display: flex;
+		flex: 1 1 auto;
+		min-height: 0;
+	}
+
+	.cf-studio__footer {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		padding: 10px 16px 12px;
+		border-top: 1px solid var(--cf-border);
+		background: var(--cf-panel);
+	}
+
+	.cf-studio__message {
+		flex: 1 1 auto;
+		margin: 0;
+		padding: 24px 16px;
+		color: var(--cf-muted);
+	}
+
+	.cf-studio__status {
+		margin: 0;
+		color: var(--cf-muted);
+	}
+</style>

@@ -1,0 +1,414 @@
+import { formatTimecode, type CFDocument, type Editor } from '@canvasforge/editor';
+import { flushSync, mount, unmount } from 'svelte';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { page, userEvent } from 'vitest/browser';
+import { Studio, en, ja, locales, ptBR, resolveMessages, formatMessage } from '../src/index.js';
+import Harness from './Harness.svelte';
+import StateHarness from './StateHarness.svelte';
+import { manualScheduler, noAssets, noFonts, twoScenes } from './fixtures.js';
+
+let host: HTMLElement;
+let component: ReturnType<typeof mount> | undefined;
+let consoleErrors: unknown[][];
+let pageErrors: unknown[];
+const onError = (event: ErrorEvent): void => {
+	pageErrors.push(event.error ?? event.message);
+};
+const onRejection = (event: PromiseRejectionEvent): void => {
+	pageErrors.push(event.reason);
+};
+
+beforeEach(() => {
+	consoleErrors = [];
+	pageErrors = [];
+	vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+		consoleErrors.push(args);
+	});
+	window.addEventListener('error', onError);
+	window.addEventListener('unhandledrejection', onRejection);
+	host = document.createElement('div');
+	host.style.height = '600px';
+	document.body.appendChild(host);
+});
+
+afterEach(() => {
+	if (component) unmount(component);
+	component = undefined;
+	host.remove();
+	window.removeEventListener('error', onError);
+	window.removeEventListener('unhandledrejection', onRejection);
+	vi.restoreAllMocks();
+});
+
+/** Mount `<Studio>` on the two-scene fixture and wait for its editor. */
+async function renderStudio(extra: { onchange?: (doc: CFDocument) => void; pageShortcuts?: boolean } = {}) {
+	const scheduler = manualScheduler();
+	const box: { editor: Editor | undefined } = { editor: undefined };
+	component = mount(Harness, {
+		target: host,
+		props: {
+			document: twoScenes(),
+			assets: noAssets,
+			fonts: noFonts,
+			options: { resolution: 1, scheduler },
+			onready: (editor: Editor) => {
+				box.editor = editor;
+			},
+			...extra
+		}
+	});
+	await vi.waitFor(() => expect(box.editor).toBeDefined());
+	flushSync();
+	await box.editor!.whenIdle();
+	return { editor: box.editor as Editor, scheduler };
+}
+
+function sceneButtons(): HTMLButtonElement[] {
+	return [...host.querySelectorAll<HTMLButtonElement>('.cf-strip__scene')];
+}
+
+function currentIndex(): number {
+	return sceneButtons().findIndex((button) => button.getAttribute('aria-current') === 'true');
+}
+
+describe('<Studio>', () => {
+	it('renders the stage, strip and playback bar, and edits through the strip', async () => {
+		const changes: CFDocument[] = [];
+		const { editor } = await renderStudio({ onchange: (doc) => changes.push(doc) });
+
+		// A heading of level 2 by default and no page landmarks, so it fits a host layout.
+		expect(host.querySelector('h2')?.textContent).toBe('Two scenes');
+		expect(host.querySelectorAll('h1, header, main, footer, [role="banner"], [role="main"], [role="contentinfo"]')).toHaveLength(0);
+		expect(editor.canvas.isConnected).toBe(true);
+		const stage = page.getByRole('img', { name: 'Canvas preview: Red' });
+		await expect.element(stage).toBeVisible();
+		expect(sceneButtons()).toHaveLength(2);
+		expect(currentIndex()).toBe(0);
+		expect(sceneButtons()[1]?.getAttribute('aria-label')).toBe('Scene 2: Blue, 00:01.0, Crossfade');
+		expect(sceneButtons()[0]?.getAttribute('aria-label')).toBe('Scene 1: Red, 00:01.0, Cut');
+
+		// Select the next scene in the strip.
+		await userEvent.click(page.getByRole('button', { name: /^Scene 2: Blue/ }));
+		expect(currentIndex()).toBe(1);
+		expect(editor.getState().activeSceneId).toBe('blue');
+		await expect.element(page.getByRole('img', { name: 'Canvas preview: Blue' })).toBeVisible();
+
+		// Add a scene after the active one; Undo restores the two scenes.
+		const undo = page.getByRole('button', { name: 'Undo', exact: true });
+		await expect.element(undo).toBeDisabled();
+		await userEvent.click(page.getByRole('button', { name: 'Add scene' }));
+		expect(sceneButtons()).toHaveLength(3);
+		expect(currentIndex()).toBe(2);
+		expect(changes).toHaveLength(1);
+		expect(changes[0]?.scenes).toHaveLength(3);
+		await expect.element(undo).toBeEnabled();
+		await userEvent.click(undo);
+		expect(sceneButtons()).toHaveLength(2);
+		expect(editor.getState().activeSceneId).toBe('blue');
+		expect(changes).toHaveLength(2);
+		await expect.element(page.getByRole('button', { name: 'Redo', exact: true })).toBeEnabled();
+
+		// Delete is disabled on the last scene only; Move left/right follow the active index.
+		await expect.element(page.getByRole('button', { name: 'Move scene right' })).toBeDisabled();
+		await userEvent.click(page.getByRole('button', { name: 'Move scene left' }));
+		expect(editor.getState().document.scenes.map((s) => s.id)).toEqual(['blue', 'red']);
+		expect(currentIndex()).toBe(0);
+		await userEvent.click(page.getByRole('button', { name: 'Delete', exact: true }));
+		expect(sceneButtons()).toHaveLength(1);
+		await expect.element(page.getByRole('button', { name: 'Delete', exact: true })).toBeDisabled();
+		// The used button disabled itself: focus went to the active scene, not to the body.
+		await vi.waitFor(() => expect(document.activeElement).toBe(sceneButtons()[0]));
+
+		expect(consoleErrors).toEqual([]);
+		expect(pageErrors).toEqual([]);
+	});
+
+	it('toggles playback from the button and the Space shortcut, and seeks with the slider', async () => {
+		const { editor, scheduler } = await renderStudio();
+
+		await userEvent.click(page.getByRole('button', { name: 'Play' }));
+		expect(editor.getState().playing).toBe(true);
+		await expect.element(page.getByRole('button', { name: 'Pause' })).toBeVisible();
+		scheduler.frame(0);
+		scheduler.frame(1500);
+		flushSync();
+		expect(editor.getState()).toMatchObject({ activeSceneId: 'blue', timeMs: 1500 });
+		expect(currentIndex()).toBe(1);
+		await userEvent.click(page.getByRole('button', { name: 'Pause' }));
+		expect(editor.getState().playing).toBe(false);
+
+		// Space on the page (focus on the body) toggles; on a button it only activates the button.
+		(document.activeElement as HTMLElement | null)?.blur();
+		await userEvent.keyboard(' ');
+		expect(editor.getState().playing).toBe(true);
+		(document.activeElement as HTMLElement | null)?.blur();
+		await userEvent.keyboard(' ');
+		expect(editor.getState().playing).toBe(false);
+
+		const slider = host.querySelector<HTMLInputElement>('input[type="range"]');
+		expect(slider?.getAttribute('aria-label')).toBe('Playhead');
+		expect(Number(slider?.max)).toBe(2000);
+		expect(Number(slider?.step)).toBeCloseTo(1000 / 30);
+		slider!.value = '500';
+		slider!.dispatchEvent(new Event('input', { bubbles: true }));
+		flushSync();
+		expect(editor.getState()).toMatchObject({ activeSceneId: 'red' });
+		expect(editor.getState().timeMs).toBeCloseTo(500, 0);
+		expect(slider?.getAttribute('aria-valuetext')).toBe(`${formatTimecode(editor.getState().timeMs, 'clock', 30)} of 00:02.0`);
+
+		expect(consoleErrors).toEqual([]);
+		expect(pageErrors).toEqual([]);
+	});
+
+	it('handles undo/redo and scene shortcuts, but not inside text fields', async () => {
+		const { editor } = await renderStudio();
+		// Body keys belong to the Studio the user last interacted with.
+		await userEvent.click(page.getByRole('img', { name: 'Canvas preview: Red' }));
+		(document.activeElement as HTMLElement | null)?.blur();
+
+		await userEvent.keyboard('{PageDown}');
+		expect(editor.getState().activeSceneId).toBe('blue');
+		await userEvent.keyboard('{PageUp}');
+		expect(editor.getState().activeSceneId).toBe('red');
+
+		editor.commands.addScene();
+		expect(editor.getState().document.scenes).toHaveLength(3);
+		await userEvent.keyboard('{Control>}z{/Control}');
+		expect(editor.getState().document.scenes).toHaveLength(2);
+		await userEvent.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
+		expect(editor.getState().document.scenes).toHaveLength(3);
+		await userEvent.keyboard('{Control>}z{/Control}');
+		await userEvent.keyboard('{Control>}y{/Control}');
+		expect(editor.getState().document.scenes).toHaveLength(3);
+
+		const field = document.createElement('input');
+		host.querySelector('.cf-studio__header')?.appendChild(field);
+		field.focus();
+		await userEvent.keyboard('{Control>}z{/Control} {PageDown}');
+		expect(editor.getState().document.scenes).toHaveLength(3);
+		expect(editor.getState().playing).toBe(false);
+		field.remove();
+
+		expect(consoleErrors).toEqual([]);
+		expect(pageErrors).toEqual([]);
+	});
+
+	it('leaves body keys to the page until the Studio is used, and after a click elsewhere', async () => {
+		const { editor } = await renderStudio();
+		const outside = document.createElement('p');
+		outside.textContent = 'Page text';
+		document.body.appendChild(outside);
+		try {
+			const keys: { key: string; prevented: boolean }[] = [];
+			const record = (event: KeyboardEvent): void => {
+				keys.push({ key: event.key, prevented: event.defaultPrevented });
+			};
+			// Not engaged yet: Space and Page Down reach the page untouched.
+			await userEvent.keyboard(' ');
+			await userEvent.keyboard('{PageDown}');
+			expect(editor.getState()).toMatchObject({ playing: false, activeSceneId: 'red' });
+			// Engaged by a click inside the Studio.
+			await userEvent.click(page.getByRole('img', { name: 'Canvas preview: Red' }));
+			await userEvent.keyboard('{PageDown}');
+			expect(editor.getState().activeSceneId).toBe('blue');
+			// A click on page text hands the keys back.
+			await userEvent.click(page.getByText('Page text'));
+			window.addEventListener('keydown', record);
+			await userEvent.keyboard('{PageUp}');
+			window.removeEventListener('keydown', record);
+			expect(editor.getState().activeSceneId).toBe('blue');
+			expect(keys).toEqual([{ key: 'PageUp', prevented: false }]);
+		} finally {
+			outside.remove();
+		}
+		expect(consoleErrors).toEqual([]);
+		expect(pageErrors).toEqual([]);
+	});
+
+	it('with two Studios only the last-used one reacts to body keys; pageShortcuts engages before any use', async () => {
+		const first = await renderStudio({ pageShortcuts: true });
+		const secondHost = document.createElement('div');
+		secondHost.style.height = '600px';
+		document.body.appendChild(secondHost);
+		const box: { editor: Editor | undefined } = { editor: undefined };
+		const second = mount(Harness, {
+			target: secondHost,
+			props: { document: twoScenes(), assets: noAssets, fonts: noFonts, options: { resolution: 1, scheduler: manualScheduler() }, onready: (e: Editor) => (box.editor = e) }
+		});
+		try {
+			await vi.waitFor(() => expect(box.editor).toBeDefined());
+			(document.activeElement as HTMLElement | null)?.blur();
+			await userEvent.keyboard('{PageDown}');
+			expect(first.editor.getState().activeSceneId).toBe('blue');
+			expect(box.editor!.getState().activeSceneId).toBe('red');
+			// Using the second Studio moves the keys to it.
+			await userEvent.click(secondHost.querySelector<HTMLElement>('.cf-stage') ?? secondHost);
+			(document.activeElement as HTMLElement | null)?.blur();
+			await userEvent.keyboard('{PageDown}');
+			expect(box.editor!.getState().activeSceneId).toBe('blue');
+			await userEvent.keyboard('{PageUp}');
+			expect(first.editor.getState().activeSceneId).toBe('blue');
+			expect(box.editor!.getState().activeSceneId).toBe('red');
+		} finally {
+			unmount(second);
+			secondHost.remove();
+		}
+		expect(consoleErrors).toEqual([]);
+		expect(pageErrors).toEqual([]);
+	});
+
+	it('leaves undo/redo shortcuts to the page when there is nothing to undo, e.g. with external history', async () => {
+		const scheduler = manualScheduler();
+		const box: { editor: Editor | undefined } = { editor: undefined };
+		component = mount(Harness, {
+			target: host,
+			props: {
+				document: twoScenes(),
+				assets: noAssets,
+				fonts: noFonts,
+				options: { resolution: 1, scheduler, history: 'external' },
+				pageShortcuts: true,
+				onready: (e: Editor) => (box.editor = e)
+			}
+		});
+		await vi.waitFor(() => expect(box.editor).toBeDefined());
+		(document.activeElement as HTMLElement | null)?.blur();
+		const seen: boolean[] = [];
+		const record = (event: KeyboardEvent): void => {
+			if (event.key.toLowerCase() === 'z' || event.key.toLowerCase() === 'y') seen.push(event.defaultPrevented);
+		};
+		window.addEventListener('keydown', record);
+		try {
+			box.editor!.commands.addScene();
+			await userEvent.keyboard('{Control>}z{/Control}');
+			await userEvent.keyboard('{Control>}{Shift>}z{/Shift}{/Control}');
+			await userEvent.keyboard('{Control>}y{/Control}');
+		} finally {
+			window.removeEventListener('keydown', record);
+		}
+		expect(seen).toEqual([false, false, false]);
+		expect(box.editor!.getState().document.scenes).toHaveLength(3);
+		expect(consoleErrors).toEqual([]);
+		expect(pageErrors).toEqual([]);
+	});
+
+	it('accepts a deep $state document, keeps history across onchange round trips and reports refused replacements', async () => {
+		const warnings: unknown[][] = [];
+		vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+			warnings.push(args);
+		});
+		const initial = twoScenes();
+		const box: { editor: Editor | undefined; set: ((next: CFDocument) => void) | undefined } = { editor: undefined, set: undefined };
+		const hostDocs: CFDocument[] = [];
+		component = mount(StateHarness, {
+			target: host,
+			props: {
+				initial,
+				assets: noAssets,
+				fonts: noFonts,
+				options: { resolution: 1, scheduler: manualScheduler() },
+				onready: (editor: Editor, set: (next: CFDocument) => void) => {
+					box.editor = editor;
+					box.set = set;
+				},
+				onhostchange: (doc: CFDocument) => hostDocs.push(doc)
+			}
+		});
+		await vi.waitFor(() => expect(box.editor).toBeDefined());
+		const editor = box.editor!;
+		flushSync();
+		// Freezing the proxy would have thrown (state_descriptors_fixed) and shown the load alert.
+		expect(host.querySelector('[role="alert"]')).toBeNull();
+
+		// An edit goes out through onchange and comes back as a $state proxy: not a replacement.
+		await userEvent.click(page.getByRole('button', { name: 'Add scene' }));
+		flushSync();
+		expect(hostDocs).toHaveLength(1);
+		expect(editor.getState()).toMatchObject({ canUndo: true });
+		expect(editor.getState().document.scenes).toHaveLength(3);
+		await expect.element(page.getByRole('button', { name: 'Undo', exact: true })).toBeEnabled();
+
+		// A new document from the host replaces the editor's document (history reset).
+		const next = twoScenes();
+		next.title = 'Replaced';
+		box.set!(next);
+		flushSync();
+		expect(editor.getState().document.title).toBe('Replaced');
+		expect(editor.getState().canUndo).toBe(false);
+		// `$state` wrapped `next` itself; the editor froze its own copy, never the host's object.
+		expect(Object.isFrozen(next)).toBe(false);
+
+		// A document the editor refuses is reported in the status line; the editor keeps its document.
+		box.set!({ ...twoScenes(), scenes: [] });
+		flushSync();
+		expect(editor.getState().document.title).toBe('Replaced');
+		expect(host.querySelector('.cf-studio__status')?.textContent).toBe('The new document could not be opened: replaceDocument: the document needs at least one scene');
+		// No dev warning about comparing a $state proxy with its target.
+		expect(warnings).toEqual([]);
+		expect(consoleErrors).toEqual([]);
+		expect(pageErrors).toEqual([]);
+	});
+
+	it('moves focus through the strip with the arrow keys (roving tabindex)', async () => {
+		const { editor } = await renderStudio();
+		const [first, second] = sceneButtons();
+		expect([first?.tabIndex, second?.tabIndex]).toEqual([0, -1]);
+		first?.focus();
+		await userEvent.keyboard('{ArrowRight}');
+		expect(document.activeElement).toBe(second);
+		expect([first?.tabIndex, second?.tabIndex]).toEqual([-1, 0]);
+		expect(editor.getState().activeSceneId).toBe('red');
+		await userEvent.keyboard('{Enter}');
+		expect(editor.getState().activeSceneId).toBe('blue');
+		await userEvent.keyboard('{Home}');
+		expect(document.activeElement).toBe(first);
+		expect(consoleErrors).toEqual([]);
+	});
+
+	it('destroys the editor and removes the canvas on unmount', async () => {
+		const { editor } = await renderStudio();
+		const canvas = editor.canvas;
+		expect(canvas.isConnected).toBe(true);
+		unmount(component!);
+		component = undefined;
+		expect(canvas.isConnected).toBe(false);
+		expect(host.childElementCount).toBe(0);
+		expect(() => editor.play()).toThrow('editor destroyed');
+		expect(consoleErrors).toEqual([]);
+		expect(pageErrors).toEqual([]);
+	});
+
+	it('uses message overrides and shipped translations', async () => {
+		component = mount(Studio, {
+			target: host,
+			props: { document: twoScenes(), assets: noAssets, fonts: noFonts, options: { resolution: 1, scheduler: manualScheduler() }, messages: ja, theme: 'dark' }
+		});
+		await expect.element(page.getByRole('button', { name: 'シーンを追加' })).toBeVisible();
+		expect(host.querySelector('.cf-studio')?.getAttribute('data-cf-theme')).toBe('dark');
+		expect(getComputedStyle(host.querySelector('.cf-studio')!).getPropertyValue('--cf-bg').trim()).toBe('#14161b');
+	});
+});
+
+describe('messages', () => {
+	it('ship every key in every locale', () => {
+		const keys = (messages: object) => Object.keys(messages).sort();
+		for (const dictionary of [ja, ptBR]) {
+			expect(keys(dictionary)).toEqual(keys(en));
+			expect(keys(dictionary.transitions)).toEqual(keys(en.transitions));
+			for (const value of [...Object.values(dictionary).filter((v) => typeof v === 'string'), ...Object.values(dictionary.transitions)]) {
+				expect(value).not.toBe('');
+			}
+		}
+		expect(locales['pt-BR']).toBe(ptBR);
+	});
+
+	it('merge overrides (transitions key by key) and fill placeholders', () => {
+		const merged = resolveMessages({ play: 'Go', transitions: { wipe: 'Sweep' } });
+		expect(merged.play).toBe('Go');
+		expect(merged.pause).toBe('Pause');
+		expect(merged.transitions.wipe).toBe('Sweep');
+		expect(merged.transitions.slide).toBe('Slide');
+		expect(resolveMessages(undefined)).toBe(en);
+		expect(formatMessage('{a} of {b} {c}', { a: 1, b: 'two' })).toBe('1 of two {c}');
+	});
+});

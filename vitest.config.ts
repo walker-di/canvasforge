@@ -1,23 +1,32 @@
+import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { playwright } from '@vitest/browser-playwright';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 
 const coreSource = fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url));
+const rendererPixiSource = fileURLToPath(new URL('./packages/renderer-pixi/src/index.ts', import.meta.url));
+const editorSource = fileURLToPath(new URL('./packages/editor/src/index.ts', import.meta.url));
+// Tests run against package sources, not the (possibly stale) dist builds.
+const alias = { '@canvasforge/core': coreSource, '@canvasforge/renderer-pixi': rendererPixiSource, '@canvasforge/editor': editorSource };
+/** Headless Chromium with software WebGL (SwiftShader), one provider per browser project. */
+const browserProvider = () =>
+	playwright({ launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } });
 
 export default defineConfig({
-	resolve: { alias: { '@canvasforge/core': coreSource } },
+	resolve: { alias },
 	test: {
 		expect: { requireAssertions: true },
 		projects: [
 			{
 				test: {
 					name: 'core',
-					include: ['packages/core/test/**/*.test.ts', 'packages/exporter-svg/test/**/*.test.ts'],
+					include: ['packages/core/test/**/*.test.ts', 'packages/exporter-svg/test/**/*.test.ts', 'packages/editor/test/**/*.test.ts'],
+					exclude: [...configDefaults.exclude, '**/*.browser.test.ts'],
 					environment: 'node'
 				}
 			},
 			{
-				resolve: { alias: { '@canvasforge/core': coreSource } },
+				resolve: { alias },
 				// Browser tests cannot read process.env. Goldens use these to fail on a missing baseline in CI and to
 				// keep text baselines per platform (font rasterisation and sub-pixel advances differ by OS).
 				define: { __CF_CI__: JSON.stringify(Boolean(process.env.CI)), __CF_PLATFORM__: JSON.stringify(process.platform) },
@@ -27,9 +36,39 @@ export default defineConfig({
 					browser: {
 						enabled: true,
 						headless: true,
-						provider: playwright({ launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } }),
+						provider: browserProvider(),
 						instances: [{ browser: 'chromium' }],
 						viewport: { width: 800, height: 600 }
+					}
+				}
+			},
+			{
+				resolve: { alias },
+				test: {
+					name: 'editor',
+					include: ['packages/editor/test/**/*.browser.test.ts'],
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: browserProvider(),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 800, height: 600 }
+					}
+				}
+			},
+			{
+				// Svelte components, compiled by vite-plugin-svelte and driven in headless Chromium.
+				plugins: [svelte({ configFile: false })],
+				resolve: { alias },
+				test: {
+					name: 'svelte',
+					include: ['packages/svelte/test/**/*.test.ts'],
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: browserProvider(),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 1024, height: 720 }
 					}
 				}
 			}

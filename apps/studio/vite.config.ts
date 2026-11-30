@@ -1,0 +1,25 @@
+import adapter from '@sveltejs/adapter-static';
+import { sveltekit } from '@sveltejs/kit/vite';
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vite';
+
+const source = (pkg: string): string => fileURLToPath(new URL(`../../packages/${pkg}/src/index.ts`, import.meta.url));
+
+// BASE_PATH serves the build from a sub-path, e.g. `/canvasforge` for GitHub Pages (CF-503).
+// It must start with `/` and not end with one; empty (the default) serves from the root.
+const base = process.env.BASE_PATH ?? '';
+if (base !== '' && (!base.startsWith('/') || base.endsWith('/'))) throw new Error(`BASE_PATH must start with "/" and not end with one, got "${base}"`);
+
+export default defineConfig({
+	plugins: [sveltekit({ adapter: adapter(), paths: { base: base as '' | `/${string}` } })],
+	resolve: {
+		// Build the workspace packages from source, so `dev` and `build` need no prior package build
+		// (the same aliases as the repository's vitest.config.ts).
+		alias: [
+			{ find: /^@canvasforge\/core$/, replacement: source('core') },
+			{ find: /^@canvasforge\/renderer-pixi$/, replacement: source('renderer-pixi') },
+			{ find: /^@canvasforge\/editor$/, replacement: source('editor') },
+			{ find: /^@canvasforge\/svelte$/, replacement: source('svelte') }
+		]
+	}
+});

@@ -8,10 +8,15 @@
  *   `scripts/check-deps.ts` imports the same table for the CI graph check, so
  *   the two can never disagree.
  *
+ * - eslint-plugin-svelte `recommended` for `.svelte` components, with the
+ *   TypeScript parser for `<script lang="ts">`. Type errors in components are
+ *   svelte-check's job (`bun run check:svelte`), not ESLint's.
+ *
  * Conventions encoded here: unused variables, parameters and caught errors are
  * allowed when their name starts with `_`.
  */
 import { defineConfig } from 'eslint/config';
+import svelte from 'eslint-plugin-svelte';
 import tseslint from 'typescript-eslint';
 
 /**
@@ -43,7 +48,8 @@ export const RENDERER_PACKAGES = Object.freeze(['pixi.js', 'pixi-*', '@pixi/*', 
  *
  * Deliberate choices (deterministic, safest reading of the plan):
  * - Node built-ins are allowed only in `render-server` (the one Node-only package).
- * - `svelte` / `react` get exactly `editor` + `storyboard`, as written; widen here on purpose.
+ * - `svelte` / `react` get exactly `editor` + `storyboard`, as written, plus only their own
+ *   framework from third parties (a UI binding never drives the renderer directly); widen here on purpose.
  * - `editor` may import `renderer-3d` (the plan's optional lazy edge).
  * - `core` keeps a deny-list rather than an allow-list for third-party code,
  *   because its declared dependencies (zod, immer, fflate) are already
@@ -61,8 +67,8 @@ export const DEPENDENCY_GRAPH = Object.freeze({
 	'exporter-hyperframes': { workspace: ['core'], node: false },
 	storyboard: { workspace: ['core'], node: false },
 	editor: { workspace: ['core', 'renderer-pixi', 'interaction', 'video', 'renderer-3d'], node: false },
-	svelte: { workspace: ['editor', 'storyboard'], node: false },
-	react: { workspace: ['editor', 'storyboard'], node: false },
+	svelte: { workspace: ['editor', 'storyboard'], node: false, externals: ['svelte'] },
+	react: { workspace: ['editor', 'storyboard'], node: false, externals: ['react', 'react-dom'] },
 	'render-server': { workspace: ['core', 'exporter-svg', 'exporter-hyperframes'], node: true }
 });
 
@@ -152,11 +158,26 @@ function restrictedImportsFor(name, rule) {
 
 export default defineConfig(
 	{
-		ignores: ['**/dist/**', '**/node_modules/**', 'docs/schema/**', '**/__screenshots__/**', '**/coverage/**', '.vitest-attachments/**', '**/*.tsbuildinfo']
+		ignores: [
+			'**/dist/**',
+			'**/node_modules/**',
+			'docs/schema/**',
+			'**/__screenshots__/**',
+			'**/coverage/**',
+			'.vitest-attachments/**',
+			'**/*.tsbuildinfo',
+			'**/.svelte-kit/**',
+			'apps/*/build/**'
+		]
 	},
 	tseslint.configs.recommended,
+	svelte.configs.recommended,
 	{
-		files: ['**/*.{ts,tsx,mts,cts,js,mjs,cjs}'],
+		files: ['**/*.svelte', '**/*.svelte.ts'],
+		languageOptions: { parserOptions: { parser: tseslint.parser, extraFileExtensions: ['.svelte'] } }
+	},
+	{
+		files: ['**/*.{ts,tsx,mts,cts,js,mjs,cjs,svelte}'],
 		rules: {
 			'@typescript-eslint/no-unused-vars': [
 				'error',
@@ -167,7 +188,7 @@ export default defineConfig(
 	},
 	...Object.entries(DEPENDENCY_GRAPH).map(([name, rule]) => ({
 		name: `canvasforge/graph/${name}`,
-		files: [`packages/${name}/src/**/*.{ts,tsx,mts,cts,js,mjs}`],
+		files: [`packages/${name}/src/**/*.{ts,tsx,mts,cts,js,mjs,svelte}`],
 		rules: { 'no-restricted-imports': /** @type {import('eslint').Linter.RuleEntry} */ (['error', restrictedImportsFor(name, rule)]) }
 	}))
 );

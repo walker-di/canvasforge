@@ -1,0 +1,847 @@
+import {
+	CommandError,
+	addScene as coreAddScene,
+	createStore,
+	createTimelineClock,
+	duplicateScene as coreDuplicateScene,
+	moveScene as coreMoveScene,
+	removeScene as coreRemoveScene,
+	resolveFrame,
+	totalDurationMs,
+	updateScene,
+	type CFDocument,
+	type CFPatch,
+	type DocumentStore,
+	type FrameScheduler,
+	type PatchSource,
+	type Scene,
+	type TextMeasurer,
+	type TimelineClock
+} from '@canvasforge/core';
+import { createRenderer, type AssetLoader, type FontLoader, type Renderer, type RendererOptions } from '@canvasforge/renderer-pixi';
+
+/** Smallest zoom {@link Editor.setZoom} accepts; smaller numbers are clamped up to it. */
+export const MIN_ZOOM = 0.1;
+/** Largest zoom {@link Editor.setZoom} accepts; larger numbers are clamped down to it. */
+export const MAX_ZOOM = 8;
+/** Duration (ms) of a scene created by {@link SceneCommands.addScene}. */
+export const NEW_SCENE_DURATION_MS = 3000;
+
+/** `edit`: the active scene is drawn alone at its local time. `play`: the clock runs and the timeline is drawn with transitions. */
+export type EditorMode = 'edit' | 'play';
+
+/** A zoom factor (CSS px per scene px) or `'fit'` (fit the mount element). */
+export type EditorZoom = number | 'fit';
+
+/** Creates the renderer. Injected in tests; the default is renderer-pixi's `createRenderer`. */
+export type RendererFactory = (options: RendererOptions) => Promise<Renderer>;
+
+/** Snapshot of everything a UI binding shows. A new object is published on every change (compare `revision`). */
+export interface EditorState {
+	/** Current document (deeply frozen; never mutate it). */
+	readonly document: CFDocument;
+	/** Id of the scene on the stage. */
+	readonly activeSceneId: string;
+	/** Index of the active scene in `document.scenes`. */
+	readonly activeSceneIndex: number;
+	/** `play` exactly while the clock is playing. */
+	readonly mode: EditorMode;
+	/** Playhead in document time (ms), within `[0, durationMs]`. */
+	readonly timeMs: number;
+	/** Playhead inside the active scene (ms), `timeMs` minus the scene's start. */
+	readonly sceneLocalMs: number;
+	/** Zoom as set: a number in `[MIN_ZOOM, MAX_ZOOM]` or `'fit'`. */
+	readonly zoom: EditorZoom;
+	/** Effective CSS scale of the canvas (scene px to CSS px); equals `zoom` unless `zoom` is `'fit'`. Not in the CF-107 spec; added for bindings. */
+	readonly displayScale: number;
+	/** Whether {@link Editor.undo} would do something (always `false` with external history). */
+	readonly canUndo: boolean;
+	/** Whether {@link Editor.redo} would do something (always `false` with external history). */
+	readonly canRedo: boolean;
+	/** Whether the clock is playing. */
+	readonly playing: boolean;
+	/** Total document duration (ms), core `totalDurationMs`. */
+	readonly durationMs: number;
+	/** Increments by one each time a new state is published. Starts at 0. */
+	readonly revision: number;
+}
+
+/** Listener signatures of {@link Editor.on}. */
+export interface EditorEvents {
+	/** After each store change (transact, undo, redo, replace), with the store's frozen patches. */
+	change: (document: CFDocument, patches: readonly CFPatch[], source: PatchSource) => void;
+	/** When the active scene changes (selection, playhead crossing a boundary, removal). */
+	scene: (sceneId: string, index: number) => void;
+	/** When the playhead moves (document time, ms). */
+	time: (timeMs: number) => void;
+	/** Render, patch-sync and listener errors. Without any `error` listener they go to `console.error`. */
+	error: (error: unknown) => void;
+}
+
+/** Options of {@link createEditor}. */
+export interface EditorOptions {
+	/** Initial document. It is deep-frozen in place by the store (pass a copy to keep mutating yours). Needs at least one scene. */
+	document: CFDocument;
+	/** Element to append the canvas to. See {@link Editor.mount}. */
+	mount?: HTMLElement;
+	/** Source of asset bytes. */
+	assets: AssetLoader;
+	/** Font loader; default renderer-pixi's browser loader (`createBrowserFontLoader`). */
+	fonts?: FontLoader;
+	/** Text measurer; default renderer-pixi's canvas measurer. */
+	measurer?: TextMeasurer;
+	/** `internal` (default): the store keeps undo/redo. `external`: the host owns history; `undo`/`redo` return `false`. */
+	history?: 'internal' | 'external';
+	/** Device px per scene px of the canvas. Finite and `> 0`. Default `globalThis.devicePixelRatio` or 1. */
+	resolution?: number;
+	/** Renderer factory (tests). Default renderer-pixi `createRenderer`. */
+	renderer?: RendererFactory;
+	/** Frame source of the realtime clock (tests). Default `requestAnimationFrame`. */
+	scheduler?: FrameScheduler;
+}
+
+/** Options of {@link EditorExport.png}. */
+export interface PngExportOptions {
+	/** Scene to export; default the active scene. */
+	sceneId?: string;
+	/** Output px per scene px. Default 1 (the scene's own size, whatever the editor resolution). */
+	scale?: number;
+	/** Default `'png'`. */
+	format?: 'png' | 'jpeg' | 'webp';
+}
+
+/** Export helpers of {@link Editor.export}. */
+export interface EditorExport {
+	/**
+	 * Draw one scene (the active one at its current local time, any other at
+	 * local time 0; guide layers hidden) and encode it. Runs in the render
+	 * queue, then the stage view is drawn again.
+	 * @throws CommandError `not_found` (rejects) for an unknown `sceneId`; Error for an invalid `scale`.
+	 */
+	png(opts?: PngExportOptions): Promise<Blob>;
+	/** The current document as JSON, indented with 2 spaces. */
+	json(): string;
+}
+
+/** Scene-strip commands. Each edits the document through one store transaction labelled by core. */
+export interface SceneCommands {
+	/**
+	 * Insert a scene after the active one (core `addScene`, label `add-scene`):
+	 * name `Scene N`, {@link NEW_SCENE_DURATION_MS}, one empty content layer,
+	 * no explicit size (it inherits the document size). Selects it.
+	 * @returns The new scene id.
+	 */
+	addScene(): string;
+	/**
+	 * Duplicate a scene right after it (core `duplicateScene`, label `duplicate-scene`) and select the copy.
+	 * @param sceneId Default the active scene.
+	 * @returns The new scene id.
+	 * @throws CommandError `not_found`.
+	 */
+	duplicateScene(sceneId?: string): string;
+	/**
+	 * Remove a scene (core `removeScene`, label `remove-scene`). Refusing the
+	 * last scene is a no-op that returns `false` (no CommandError).
+	 * @param sceneId Default the active scene.
+	 * @returns `true` when removed.
+	 * @throws CommandError `not_found`.
+	 */
+	removeScene(sceneId?: string): boolean;
+	/**
+	 * Move a scene to `toIndex` in the resulting order (core `moveScene`, label `move-scene`).
+	 * @throws CommandError `not_found` or `invalid` (index not an integer in range).
+	 */
+	moveScene(sceneId: string, toIndex: number): void;
+	/**
+	 * Rename a scene (core `updateScene`, label `update-scene`, target the scene id, so typing coalesces).
+	 * @throws CommandError `not_found`, or `invalid` when `name` is not a string.
+	 */
+	renameScene(sceneId: string, name: string): void;
+	/**
+	 * Set a scene's duration (core `updateScene`, label `update-scene`).
+	 * @throws CommandError `not_found`, or `invalid` outside the schema range (integer 200..600000 ms).
+	 */
+	setSceneDuration(sceneId: string, durationMs: number): void;
+	/** Same as {@link Editor.undo}. */
+	undo(): boolean;
+	/** Same as {@link Editor.redo}. */
+	redo(): boolean;
+}
+
+/** The editor controller. See {@link createEditor}. */
+export interface Editor {
+	/** The document store (core `createStore`). Edits made directly on it are picked up like commands. */
+	readonly store: DocumentStore;
+	/** Realtime timeline clock; its duration follows the document. Prefer {@link Editor.seek} / {@link Editor.play} over driving it directly. */
+	readonly clock: TimelineClock;
+	/** The renderer drawing into {@link Editor.canvas}. */
+	readonly renderer: Renderer;
+	/** The canvas: `width`/`height` attributes are the scene size times `resolution`; its CSS size is the scene size times the zoom. */
+	readonly canvas: HTMLCanvasElement;
+	/** Scene-strip commands. */
+	readonly commands: SceneCommands;
+	/** Export helpers. */
+	readonly export: EditorExport;
+	/** Current state (the same object until something changes). */
+	getState(): EditorState;
+	/**
+	 * Svelte store contract: calls `fn` immediately with the current state,
+	 * then with each new state. Returns an idempotent unsubscribe.
+	 */
+	subscribe(fn: (state: EditorState) => void): () => void;
+	/** Listen for an event (see {@link EditorEvents}). Returns an idempotent unsubscribe. */
+	on<K extends keyof EditorEvents>(event: K, fn: EditorEvents[K]): () => void;
+	/**
+	 * Make `sceneId` active and move the playhead to its start. Called from a
+	 * `change` listener (or any store subscriber) while a newer store change is
+	 * still queued, the selection applies when the editor receives that change.
+	 * @throws CommandError `not_found` (checked against the store's latest document).
+	 */
+	selectScene(sceneId: string): void;
+	/** Select the next scene. Returns `false` (no-op) on the last scene. */
+	nextScene(): boolean;
+	/** Select the previous scene. Returns `false` (no-op) on the first scene. */
+	previousScene(): boolean;
+	/** Set the zoom; numbers are clamped to `[MIN_ZOOM, MAX_ZOOM]`. @throws RangeError for a non-finite or non-positive number. */
+	setZoom(zoom: EditorZoom): void;
+	/** Move the playhead to document time `ms` (clamped to the document). The active scene follows. @throws RangeError when not finite. */
+	seek(ms: number): void;
+	/** Start playback (from 0 when at the end). No-op while playing. */
+	play(): void;
+	/** Stop playback, keeping the playhead. No-op while paused. */
+	pause(): void;
+	/** {@link Editor.play} or {@link Editor.pause}. */
+	togglePlay(): void;
+	/** Undo the latest store entry. Returns `false` when there is nothing to undo, always with external history. */
+	undo(): boolean;
+	/** Redo the latest undone entry. Returns `false` when there is nothing to redo, always with external history. */
+	redo(): boolean;
+	/** Replace the whole document (store `replace`, history reset, renderer `setDocument`). Keeps the active scene by id, else by index clamped. */
+	replaceDocument(document: CFDocument): void;
+	/** Append the canvas to `element` (moving it from any previous mount) and fit to it when zoom is `'fit'`. */
+	mount(element: HTMLElement): void;
+	/** Remove the canvas from its mount and stop observing the mount size. Idempotent. */
+	unmount(): void;
+	/** Resolves once no render or export is queued or running (not in the CF-107 spec; useful for tests and screenshots). */
+	whenIdle(): Promise<void>;
+	/** Stop the clock, unsubscribe from the store, disconnect observers, destroy the renderer and remove the canvas. Idempotent. */
+	destroy(): void;
+}
+
+type Listeners = { [K in keyof EditorEvents]: Set<EditorEvents[K]> };
+
+function sceneSize(doc: CFDocument, scene: Scene): { width: number; height: number } {
+	return { width: scene.width ?? doc.width, height: scene.height ?? doc.height };
+}
+
+function sceneStartMs(doc: CFDocument, index: number): number {
+	let start = 0;
+	for (let i = 0; i < index; i++) start += (doc.scenes[i] as Scene).durationMs;
+	return start;
+}
+
+function clampZoom(zoom: number): number {
+	return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom));
+}
+
+function requireSceneIndex(doc: CFDocument, sceneId: string): number {
+	const index = doc.scenes.findIndex((scene) => scene.id === sceneId);
+	if (index < 0) throw new CommandError('not_found', `scene "${sceneId}" not found`);
+	return index;
+}
+
+function defaultResolution(): number {
+	const ratio = (globalThis as { devicePixelRatio?: number }).devicePixelRatio;
+	return typeof ratio === 'number' && Number.isFinite(ratio) && ratio > 0 ? ratio : 1;
+}
+
+/** Horizontal and vertical padding of an element (0 without `getComputedStyle`). */
+function paddingOf(element: HTMLElement): { x: number; y: number } {
+	if (typeof getComputedStyle !== 'function') return { x: 0, y: 0 };
+	const style = getComputedStyle(element);
+	const read = (value: string): number => Number.parseFloat(value) || 0;
+	return { x: read(style.paddingLeft) + read(style.paddingRight), y: read(style.paddingTop) + read(style.paddingBottom) };
+}
+
+/**
+ * Create an editor controller (plan §2.11, CF-107): a document store, a
+ * realtime timeline clock and a renderer wired together, plus scene-strip
+ * commands and export. Framework-free; UI bindings use
+ * {@link Editor.subscribe} (Svelte store contract, also fits React's
+ * `useSyncExternalStore`).
+ *
+ * Rendering: store patches go to `renderer.applyPatches` (`replace` to
+ * `setDocument`). While playing, each clock tick draws `renderer.renderAt(t)`
+ * (guides hidden); otherwise the active scene is drawn with
+ * `renderer.renderScene(activeSceneId, sceneLocalMs)` (guides shown). Renders
+ * are coalesced: at most one runs and one more waits, and the waiting one
+ * draws whatever is current when it starts. Render errors never reject
+ * anywhere: they go to `error` listeners (or `console.error` without one).
+ *
+ * The renderer is sized to the active scene (`scene.width ?? document.width`
+ * by `scene.height ?? document.height`) and resized when the active scene's
+ * size differs; during playback a transition between scenes of different
+ * sizes is drawn at the active (outgoing) scene's size.
+ *
+ * Active scene rules: the playhead decides the active scene (core
+ * `resolveFrame`: a boundary belongs to the scene starting there). When the
+ * document changes, the active scene keeps its id and its local time (clamped
+ * into its new duration) and the playhead moves with it. When the active
+ * scene disappears through a transact, undo or redo, the scene before it
+ * becomes active (the first scene when it was first), at local time 0; through
+ * {@link Editor.replaceDocument}, the scene at the same index (clamped).
+ *
+ * @throws Error (rejects) when the document has no scene or `resolution` is invalid; renderer creation errors propagate.
+ */
+export async function createEditor(options: EditorOptions): Promise<Editor> {
+	if (options.document.scenes.length === 0) throw new Error('createEditor: the document needs at least one scene');
+	const resolution = options.resolution ?? defaultResolution();
+	if (!Number.isFinite(resolution) || resolution <= 0) throw new Error(`createEditor: resolution must be a finite number > 0, got ${resolution}`);
+
+	const store = createStore(options.document, { history: options.history ?? 'internal' });
+	let doc = store.get();
+	const firstScene = doc.scenes[0] as Scene;
+	let rendererSize = sceneSize(doc, firstScene);
+	const factory = options.renderer ?? createRenderer;
+	const renderer = await factory({
+		width: rendererSize.width,
+		height: rendererSize.height,
+		resolution,
+		assets: options.assets,
+		...(options.fonts ? { fonts: options.fonts } : {}),
+		...(options.measurer ? { measurer: options.measurer } : {})
+	});
+	try {
+		renderer.setDocument(doc);
+	} catch (error) {
+		renderer.destroy();
+		throw error;
+	}
+	const canvas = renderer.canvas;
+	const clock = createTimelineClock({
+		durationMs: totalDurationMs(doc),
+		mode: 'realtime',
+		...(options.scheduler ? { scheduler: options.scheduler } : {})
+	});
+
+	let activeSceneId = firstScene.id;
+	let activeSceneIndex = 0;
+	let sceneLocalMs = 0;
+	let zoom: EditorZoom = 'fit';
+	let displayScale = 1;
+	let destroyed = false;
+	let mountElement: HTMLElement | undefined;
+	let observer: ResizeObserver | undefined;
+	/** True while the editor moves the clock itself; ticks then keep the active scene instead of deriving it. */
+	let syncing = false;
+	/**
+	 * Scene selected while a store notification is still queued (a command run
+	 * from a `change` listener or another store subscriber): selected when the
+	 * editor receives the document that contains it.
+	 */
+	let pendingSelectId: string | undefined;
+
+	const listeners: Listeners = { change: new Set(), scene: new Set(), time: new Set(), error: new Set() };
+	const stateListeners = new Set<{ fn: (state: EditorState) => void }>();
+
+	// ---------------------------------------------------------------------
+	// Errors and events
+
+	function report(error: unknown): void {
+		if (listeners.error.size === 0) {
+			console.error('[@canvasforge/editor]', error);
+			return;
+		}
+		for (const fn of [...listeners.error]) {
+			try {
+				fn(error);
+			} catch (inner) {
+				console.error('[@canvasforge/editor] error listener threw', inner);
+			}
+		}
+	}
+
+	function emit<K extends Exclude<keyof EditorEvents, 'error'>>(event: K, ...args: Parameters<EditorEvents[K]>): void {
+		for (const fn of [...listeners[event]] as ((...a: Parameters<EditorEvents[K]>) => void)[]) {
+			try {
+				fn(...args);
+			} catch (error) {
+				report(error);
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------------
+	// State publication (batched so one change publishes once)
+
+	let revision = 0;
+	let batchDepth = 0;
+	let stateDirty = false;
+
+	function snapshot(): EditorState {
+		const playing = clock.playing;
+		return Object.freeze({
+			document: doc,
+			activeSceneId,
+			activeSceneIndex,
+			mode: playing ? 'play' : 'edit',
+			timeMs: clock.timeMs,
+			sceneLocalMs,
+			zoom,
+			displayScale,
+			canUndo: store.canUndo(),
+			canRedo: store.canRedo(),
+			playing,
+			durationMs: clock.durationMs,
+			revision
+		});
+	}
+
+	let state = snapshot();
+
+	function publish(): void {
+		stateDirty = false;
+		revision++;
+		state = snapshot();
+		for (const entry of [...stateListeners]) {
+			if (!stateListeners.has(entry)) continue;
+			try {
+				entry.fn(state);
+			} catch (error) {
+				report(error);
+			}
+		}
+	}
+
+	function changed(): void {
+		if (destroyed) return;
+		stateDirty = true;
+		if (batchDepth === 0) publish();
+	}
+
+	function batch<T>(fn: () => T): T {
+		batchDepth++;
+		try {
+			return fn();
+		} finally {
+			batchDepth--;
+			if (batchDepth === 0 && stateDirty && !destroyed) publish();
+		}
+	}
+
+	// ---------------------------------------------------------------------
+	// Render queue: one task runs, at most one draw waits; exports queue behind.
+
+	let tail: Promise<void> = Promise.resolve();
+	let drawQueued = false;
+	let drawDirty = false;
+
+	function resizeRenderer(size: { width: number; height: number }): void {
+		if (size.width === rendererSize.width && size.height === rendererSize.height) return;
+		renderer.resize(size.width, size.height);
+		rendererSize = size;
+	}
+
+	async function drawCurrent(): Promise<void> {
+		const scene = doc.scenes[activeSceneIndex] as Scene;
+		resizeRenderer(sceneSize(doc, scene));
+		if (clock.playing) await renderer.renderAt(clock.timeMs, { hideGuides: true });
+		else await renderer.renderScene(activeSceneId, sceneLocalMs);
+	}
+
+	function requestRender(): void {
+		if (destroyed) return;
+		drawDirty = true;
+		if (drawQueued) return;
+		drawQueued = true;
+		tail = tail.then(async () => {
+			drawQueued = false;
+			if (destroyed || !drawDirty) return;
+			drawDirty = false;
+			try {
+				await drawCurrent();
+			} catch (error) {
+				if (!destroyed) report(error);
+			}
+		});
+	}
+
+	function exclusive<T>(task: () => Promise<T>): Promise<T> {
+		const run = tail.then(task);
+		tail = run.then(
+			() => undefined,
+			() => undefined
+		);
+		return run;
+	}
+
+	// ---------------------------------------------------------------------
+	// Layout
+
+	function fitScale(size: { width: number; height: number }): number {
+		if (!mountElement) return 1;
+		const padding = paddingOf(mountElement);
+		const width = mountElement.clientWidth - padding.x;
+		const height = mountElement.clientHeight - padding.y;
+		if (!(width > 0 && height > 0)) return displayScale;
+		return clampZoom(Math.min(width / size.width, height / size.height));
+	}
+
+	function layout(): void {
+		if (destroyed) return;
+		const size = sceneSize(doc, doc.scenes[activeSceneIndex] as Scene);
+		const scale = zoom === 'fit' ? fitScale(size) : zoom;
+		if (scale !== displayScale) {
+			displayScale = scale;
+			changed();
+		}
+		canvas.style.width = `${size.width * scale}px`;
+		canvas.style.height = `${size.height * scale}px`;
+	}
+
+	// ---------------------------------------------------------------------
+	// Active scene and playhead
+
+	function setActive(index: number, localMs: number): void {
+		const scene = doc.scenes[index] as Scene;
+		const sceneChanged = scene.id !== activeSceneId;
+		if (sceneChanged || index !== activeSceneIndex || localMs !== sceneLocalMs) changed();
+		activeSceneId = scene.id;
+		activeSceneIndex = index;
+		sceneLocalMs = localMs;
+		if (sceneChanged) {
+			// The new scene may have another size (canvas CSS size and fit scale follow it).
+			layout();
+			emit('scene', scene.id, index);
+		}
+	}
+
+	/** Local time clamped into scene `index`, strictly before its end unless it is the last scene. */
+	function clampLocal(index: number, localMs: number): number {
+		const scene = doc.scenes[index] as Scene;
+		const max = index === doc.scenes.length - 1 ? scene.durationMs : scene.durationMs - 1;
+		return Math.min(Math.max(localMs, 0), Math.max(0, max));
+	}
+
+	/** Make scene `index` active at `localMs` and move the clock there without re-deriving the scene. */
+	function place(index: number, localMs: number): void {
+		const local = clampLocal(index, localMs);
+		setActive(index, local);
+		syncing = true;
+		try {
+			if (clock.durationMs !== totalDurationMs(doc)) clock.setDuration(totalDurationMs(doc));
+			clock.seek(sceneStartMs(doc, index) + local);
+			// A playing clock parked exactly on its (new) end would stop on the next
+			// frame without a tick, leaving the published state at `playing: true`.
+			if (clock.playing && clock.timeMs >= clock.durationMs) clock.pause();
+		} finally {
+			syncing = false;
+		}
+	}
+
+	clock.onTick((timeMs) => {
+		if (destroyed) return;
+		batch(() => {
+			if (!syncing) {
+				const frame = resolveFrame(doc, timeMs);
+				setActive(frame.sceneIndex, frame.localMs);
+			}
+			changed();
+			emit('time', timeMs);
+			requestRender();
+		});
+	});
+
+	// ---------------------------------------------------------------------
+	// Store sync
+
+	function reconcile(previousIndex: number, source: PatchSource): void {
+		if (pendingSelectId !== undefined) {
+			const pending = doc.scenes.findIndex((scene) => scene.id === pendingSelectId);
+			if (pending >= 0 || doc === store.get()) pendingSelectId = undefined;
+			if (pending >= 0) {
+				place(pending, 0);
+				layout();
+				return;
+			}
+		}
+		let index = doc.scenes.findIndex((scene) => scene.id === activeSceneId);
+		let local = sceneLocalMs;
+		if (index < 0) {
+			const last = doc.scenes.length - 1;
+			index = source === 'replace' ? Math.min(previousIndex, last) : Math.max(0, Math.min(previousIndex - 1, last));
+			local = 0;
+		}
+		place(index, local);
+		layout();
+	}
+
+	const unsubscribeStore = store.subscribe((next, patches, source) => {
+		if (destroyed) return;
+		batch(() => {
+			doc = next;
+			try {
+				if (source === 'replace') renderer.setDocument(next);
+				else renderer.applyPatches(next, patches);
+			} catch (error) {
+				report(error);
+			}
+			reconcile(activeSceneIndex, source);
+			changed();
+			emit('change', next, patches, source);
+			requestRender();
+		});
+	});
+
+	// ---------------------------------------------------------------------
+	// Public API
+
+	function assertAlive(): void {
+		if (destroyed) throw new Error('editor destroyed');
+	}
+
+	function selectScene(sceneId: string): void {
+		assertAlive();
+		const latest = store.get();
+		if (latest !== doc) {
+			// The store committed a change whose notification is still queued (we are
+			// inside a store listener): select once the editor sees that document.
+			requireSceneIndex(latest, sceneId);
+			pendingSelectId = sceneId;
+			return;
+		}
+		pendingSelectId = undefined;
+		const index = requireSceneIndex(doc, sceneId);
+		batch(() => {
+			place(index, 0);
+			changed();
+			requestRender();
+		});
+	}
+
+	function selectIndex(index: number): boolean {
+		const scene = doc.scenes[index];
+		if (!scene) return false;
+		selectScene(scene.id);
+		return true;
+	}
+
+	function seek(ms: number): void {
+		assertAlive();
+		if (!Number.isFinite(ms)) throw new RangeError(`seek: time must be a finite number of ms, got ${ms}`);
+		batch(() => {
+			clock.seek(ms);
+			// A playhead parked on the very end while playing would stop silently on the next frame.
+			if (clock.playing && clock.timeMs >= clock.durationMs) clock.pause();
+			changed();
+			requestRender();
+		});
+	}
+
+	function undo(): boolean {
+		assertAlive();
+		return store.undo();
+	}
+
+	function redo(): boolean {
+		assertAlive();
+		return store.redo();
+	}
+
+	const commands: SceneCommands = {
+		addScene() {
+			assertAlive();
+			// The store may be ahead of `doc` when called from a store listener.
+			const latest = store.get();
+			const activeId = pendingSelectId ?? activeSceneId;
+			const at = latest.scenes.findIndex((scene) => scene.id === activeId);
+			const id = coreAddScene(store, { durationMs: NEW_SCENE_DURATION_MS }, at < 0 ? latest.scenes.length : at + 1);
+			selectScene(id);
+			return id;
+		},
+		duplicateScene(sceneId = pendingSelectId ?? activeSceneId) {
+			assertAlive();
+			const id = coreDuplicateScene(store, sceneId);
+			selectScene(id);
+			return id;
+		},
+		removeScene(sceneId = pendingSelectId ?? activeSceneId) {
+			assertAlive();
+			const latest = store.get();
+			requireSceneIndex(latest, sceneId);
+			if (latest.scenes.length <= 1) return false;
+			coreRemoveScene(store, sceneId);
+			return true;
+		},
+		moveScene(sceneId, toIndex) {
+			assertAlive();
+			coreMoveScene(store, sceneId, toIndex);
+		},
+		renameScene(sceneId, name) {
+			assertAlive();
+			if (typeof name !== 'string') throw new CommandError('invalid', 'scene name must be a string');
+			updateScene(store, sceneId, { name });
+		},
+		setSceneDuration(sceneId, durationMs) {
+			assertAlive();
+			updateScene(store, sceneId, { durationMs });
+		},
+		undo,
+		redo
+	};
+
+	const exporter: EditorExport = {
+		png(opts = {}) {
+			if (destroyed) return Promise.reject(new Error('editor destroyed'));
+			const scale = opts.scale ?? 1;
+			if (!Number.isFinite(scale) || scale <= 0) return Promise.reject(new Error(`export.png: scale must be a finite number > 0, got ${scale}`));
+			const sceneId = opts.sceneId ?? activeSceneId;
+			try {
+				requireSceneIndex(doc, sceneId);
+			} catch (error) {
+				return Promise.reject(error);
+			}
+			const result = exclusive(async () => {
+				if (destroyed) throw new Error('editor destroyed');
+				const index = requireSceneIndex(doc, sceneId);
+				const scene = doc.scenes[index] as Scene;
+				resizeRenderer(sceneSize(doc, scene));
+				const localMs = scene.id === activeSceneId ? sceneLocalMs : 0;
+				await renderer.renderScene(scene.id, localMs, { hideGuides: true });
+				return renderer.extract({ format: opts.format ?? 'png', scale: scale / resolution });
+			});
+			// Draw the stage view again afterwards (the export replaced the canvas content).
+			result.then(requestRender, requestRender);
+			return result;
+		},
+		json: () => JSON.stringify(store.get(), null, 2)
+	};
+
+	const editor: Editor = {
+		store,
+		clock,
+		renderer,
+		canvas,
+		commands,
+		export: exporter,
+		getState: () => state,
+		subscribe(fn) {
+			const entry = { fn };
+			stateListeners.add(entry);
+			try {
+				fn(state);
+			} catch (error) {
+				stateListeners.delete(entry);
+				throw error;
+			}
+			return () => {
+				stateListeners.delete(entry);
+			};
+		},
+		on(event, fn) {
+			const set = listeners[event] as Set<typeof fn>;
+			// Wrap so the same function added twice is two listeners, each removed by its own unsubscribe.
+			const entry: typeof fn = ((...args: unknown[]) => (fn as (...a: unknown[]) => void)(...args)) as typeof fn;
+			set.add(entry);
+			return () => {
+				set.delete(entry);
+			};
+		},
+		selectScene,
+		nextScene: () => {
+			assertAlive();
+			return selectIndex(activeSceneIndex + 1);
+		},
+		previousScene: () => {
+			assertAlive();
+			return activeSceneIndex > 0 && selectIndex(activeSceneIndex - 1);
+		},
+		setZoom(next) {
+			assertAlive();
+			if (next !== 'fit' && (typeof next !== 'number' || !Number.isFinite(next) || next <= 0)) {
+				throw new RangeError(`setZoom: zoom must be 'fit' or a finite number > 0, got ${String(next)}`);
+			}
+			batch(() => {
+				const value = next === 'fit' ? next : clampZoom(next);
+				if (value !== zoom) {
+					zoom = value;
+					changed();
+				}
+				layout();
+			});
+		},
+		seek,
+		play() {
+			assertAlive();
+			if (clock.playing) return;
+			batch(() => {
+				clock.play();
+				changed();
+				requestRender();
+			});
+		},
+		pause() {
+			assertAlive();
+			if (!clock.playing) return;
+			batch(() => {
+				clock.pause();
+				changed();
+				requestRender();
+			});
+		},
+		togglePlay() {
+			if (clock.playing) editor.pause();
+			else editor.play();
+		},
+		undo,
+		redo,
+		replaceDocument(next) {
+			assertAlive();
+			if (next.scenes.length === 0) throw new Error('replaceDocument: the document needs at least one scene');
+			store.replace(next);
+		},
+		mount(element) {
+			assertAlive();
+			editor.unmount();
+			mountElement = element;
+			element.appendChild(canvas);
+			if (typeof ResizeObserver === 'function') {
+				observer = new ResizeObserver(() => {
+					if (!destroyed && zoom === 'fit') layout();
+				});
+				observer.observe(element);
+			}
+			layout();
+		},
+		unmount() {
+			observer?.disconnect();
+			observer = undefined;
+			mountElement = undefined;
+			canvas.remove();
+		},
+		async whenIdle() {
+			for (;;) {
+				const current = tail;
+				await current;
+				if (current === tail) return;
+			}
+		},
+		destroy() {
+			if (destroyed) return;
+			editor.unmount();
+			destroyed = true;
+			clock.destroy();
+			unsubscribeStore();
+			stateListeners.clear();
+			for (const set of Object.values(listeners)) set.clear();
+			renderer.destroy();
+		}
+	};
+
+	canvas.style.display = 'block';
+	if (options.mount) editor.mount(options.mount);
+	else layout();
+	state = snapshot();
+	requestRender();
+	return editor;
+}

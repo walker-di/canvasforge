@@ -39,6 +39,17 @@ jobs:
       - name: Guard script tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run test:scripts
+      # svelte-check reads the editor's declaration files, which `tsc -b` writes.
+      - name: Type-check Svelte components (svelte-check)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run check:svelte
+      # The published shape of @canvasforge/svelte (exports -> dist/), as `prepack` builds it.
+      - name: Package @canvasforge/svelte (svelte-package)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run build:svelte
+      - name: Build apps/studio (SvelteKit static)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run build:studio
       - name: Install Playwright Chromium
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bunx playwright install --with-deps chromium

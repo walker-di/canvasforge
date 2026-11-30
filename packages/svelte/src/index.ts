@@ -1,0 +1,10 @@
+// Public API of @canvasforge/svelte (plan section 2.11, CF-107). UI bindings may import only
+// @canvasforge/editor and @canvasforge/storyboard (plan section 2.1).
+export { default as EditorProvider } from './EditorProvider.svelte';
+export { default as PlaybackBar } from './PlaybackBar.svelte';
+export { default as SceneStrip } from './SceneStrip.svelte';
+export { default as Stage } from './Stage.svelte';
+export { default as Studio } from './Studio.svelte';
+export { editorState, setEditorContext, useEditor } from './context.js';
+export { en, formatMessage, ja, locales, ptBR, resolveMessages, type MessageOverrides, type Messages, type TransitionKind } from './messages.js';
+export type { StudioEditorOptions, StudioTheme } from './types.js';

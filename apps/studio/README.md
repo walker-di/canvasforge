@@ -1,0 +1,36 @@
+# CanvasForge Studio (example app)
+
+A minimal SvelteKit app (static build, not published) whose one page renders `<Studio>` from [`@canvasforge/svelte`](../../packages/svelte/README.md) on a built-in three-scene demo document (shapes and text; a cut, a crossfade and a slide). Text uses Inter from `@fontsource/inter` (SIL OFL).
+
+The workspace packages are built from source through Vite aliases (`vite.config.ts`), so the app needs no package build first.
+
+## Run it
+
+From the repository root:
+
+```sh
+bun install
+bun run dev:studio
+```
+
+Then open the URL Vite prints (by default `http://localhost:5173/`).
+
+## Build
+
+```sh
+bun run build:studio
+```
+
+This runs `vite build` here (prerendering the page); adapter-static writes the site to `apps/studio/build/`. Preview it with `bun run --cwd apps/studio preview`.
+
+To serve from a sub-path (for example GitHub Pages under `/canvasforge`), set `BASE_PATH` when building:
+
+```sh
+BASE_PATH=/canvasforge bun run build:studio
+```
+
+`BASE_PATH` must start with `/` and must not end with one. The Pages deployment itself is CF-503.
+
+## Type-check
+
+`bun run --cwd apps/studio check` runs `svelte-kit sync` and `svelte-check`. The root `bun run check:svelte` runs it together with the package check.
