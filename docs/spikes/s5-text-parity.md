@@ -107,6 +107,12 @@ The test proves this fix without touching the source. `S5 proposed fix: fontKern
 - The layout baseline depends on the platform: it holds this Chromium's sub-pixel advances, which differ between macOS and Linux (kerning-72 line 1 is 951.71 px on macOS and wider on Linux CI). Each platform therefore has its own baseline file; line breaks and the ≤ 1 px ink drift are checked on every platform. The plan already makes export run in the same engine as preview.
 - A missing baseline is written on a local run. In CI it is never written: the test fails and the actual layout is uploaded in the `golden-actuals` workflow artifact, to be reviewed and committed.
 
+## Cross-platform finding (CI, Linux)
+
+Linux headless Chromium rounds every measured advance to a whole pixel (no sub-pixel text positioning), while macOS Chromium keeps fractions. Inter loads on both: kerning-72 line 1 is 958 px on Linux and 951.71 px on macOS, and display-96 is 1095 vs 1095.47 px. At small sizes the rounding adds up and moves line breaks: latin-24-left breaks after offsets 49/104/155 on Linux and 54/108/162 on macOS, and latin-36-center after 46 vs 53. Within one platform the renderer and SVG still agree (the ≤ 1 px ink check passes on both).
+
+Consequence: a document laid out in a Mac browser and rendered again on a Linux server (plan §2.12) can break lines differently. Before CF-404 ships, one of these must hold: the server uses the client's measured layout (carried in the bundle), or every target measures with the platform-independent OpenType measurer from `@canvasforge/exporter-svg`. Recorded as a risk in the implementation plan.
+
 ## Follow-ups
 
 1. Renderer: apply the `fontKerning = 'normal'` fix above (measurer and Pixi text contexts), then flip `kerning-72` and regenerate the layout baselines.
