@@ -246,6 +246,50 @@ export class AssetCache {
 		return entry.slot.state === 'ready' ? entry.slot.value : 'error';
 	}
 
+	/**
+	 * Release every loaded asset whose id is not in `keep` (the renderer passes
+	 * the ids used by its retained display trees, i.e. assets whose reference
+	 * count is above zero): ready image textures and SVG raster textures are
+	 * destroyed, and cached bytes and SVG markup are forgotten, so the next
+	 * `request*()` loads them again from the {@link AssetLoader}. Loads still
+	 * pending and recorded failures are kept (a failed asset is not retried
+	 * until {@link AssetCache.sync}). Call only when no live display uses the
+	 * released textures. `release(new Set())` releases everything loaded.
+	 * @returns The number of textures destroyed.
+	 */
+	release(keep: ReadonlySet<string>): number {
+		let destroyed = 0;
+		for (const [id, slot] of [...this.images]) {
+			if (keep.has(id) || slot.state !== 'ready') continue;
+			slot.value.destroy(true);
+			this.images.delete(id);
+			destroyed++;
+		}
+		for (const [key, entry] of [...this.rasters]) {
+			if (keep.has(entry.assetId) || entry.slot.state !== 'ready') continue;
+			entry.slot.value.destroy(true);
+			this.rasters.delete(key);
+			destroyed++;
+		}
+		for (const [id, slot] of [...this.svgs]) if (!keep.has(id) && slot.state === 'ready') this.svgs.delete(id);
+		for (const id of [...this.bytes.keys()]) {
+			if (keep.has(id)) continue;
+			const pendingImage = this.images.get(id)?.state === 'pending';
+			const pendingSvg = this.svgs.get(id)?.state === 'pending';
+			const pendingRaster = [...this.rasters.values()].some((entry) => entry.assetId === id && entry.slot.state === 'pending');
+			if (!pendingImage && !pendingSvg && !pendingRaster) this.bytes.delete(id);
+		}
+		return destroyed;
+	}
+
+	/** Number of decoded textures this cache owns right now (ready images plus ready SVG rasters). */
+	liveTextureCount(): number {
+		let count = 0;
+		for (const slot of this.images.values()) if (slot.state === 'ready') count++;
+		for (const entry of this.rasters.values()) if (entry.slot.state === 'ready') count++;
+		return count;
+	}
+
 	/** Destroy every texture. The cache must not be used afterwards. */
 	destroy(): void {
 		this.generation++;

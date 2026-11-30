@@ -1,0 +1,15 @@
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		"composite": false,
+		"declaration": false,
+		"declarationMap": false,
+		"sourceMap": false,
+		"noEmit": true,
+		"allowJs": true,
+		"checkJs": true,
+		"allowImportingTsExtensions": true,
+		"types": ["bun"]
+	},
+	"include": ["../check-deps.ts", "../check-determinism.ts", "./*.ts", "../../eslint.config.js"]
+}

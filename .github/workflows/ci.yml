@@ -13,7 +13,35 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.2
-      - run: bun install --frozen-lockfile
-      - run: bun run check
-      - run: bunx playwright install --with-deps chromium
-      - run: bun run test:all
+      - id: install
+        run: bun install --frozen-lockfile
+      # Each gate is its own step and runs even when an earlier gate failed,
+      # so one CI run reports every failing gate (`bun run check` runs them all
+      # locally, stopping at the first failure).
+      - name: Type-check packages (tsc -b)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bunx tsc -b
+      - name: Type-check guard scripts and ESLint config
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run typecheck:scripts
+      - name: Schema freshness
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run schema:check
+      - name: Lint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run lint
+      - name: Dependency graph
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run check:deps
+      - name: Determinism guard
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run check:determinism
+      - name: Guard script tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run test:scripts
+      - name: Install Playwright Chromium
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bunx playwright install --with-deps chromium
+      - name: Unit and browser tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run test:all

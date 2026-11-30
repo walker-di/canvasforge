@@ -2,6 +2,7 @@ export {
 	BUNDLE_DOCUMENT_ENTRY,
 	BUNDLE_LIMITS,
 	BundleError,
+	assertSelfContained,
 	assetPathFromSrc,
 	packBundle,
 	selfContainedIssues,

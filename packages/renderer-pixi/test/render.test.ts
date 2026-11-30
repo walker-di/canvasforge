@@ -533,6 +533,17 @@ describe('renderer: camera and transitions', () => {
 		expectPixel(await renderer.readPixels(), 32, 32, [0, 128, 128, 255]);
 	});
 
+	it('both kinds show only the outgoing scene at progress 0 and only the incoming scene at progress 1', async () => {
+		for (const kind of ['crossfade', 'fade_color'] as const) {
+			const renderer = await transition(kind);
+			// The 200 ms window covers 800..1000 ms of scene a; 800 is progress 0, 1000 is scene b at local 0.
+			await renderer.renderAt(800);
+			expectPixel(await renderer.readPixels(), 32, 32, [255, 0, 0, 255]);
+			await renderer.renderAt(1000);
+			expectPixel(await renderer.readPixels(), 32, 32, [0, 0, 255, 255]);
+		}
+	});
+
 	it('other timed kinds fall back to a crossfade', async () => {
 		const renderer = await transition('zoom');
 		await renderer.renderAt(900);

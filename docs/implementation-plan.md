@@ -123,7 +123,7 @@ renderer-pixi   → core, pixi.js(peer), pixi-filters
 renderer-3d     → core, renderer-pixi, three(peer)
 interaction     → core, renderer-pixi
 video           → core, renderer-pixi, mediabunny(peer)
-exporter-svg    → core, opentype.js
+exporter-svg    → core, opentype.js, fflate
 exporter-pdf    → core, exporter-svg, jspdf, svg2pdf.js
 exporter-hyperframes → core
 storyboard      → core
@@ -136,7 +136,7 @@ Pinned versions at start: `pixi.js ^8.23.0`, `pixi-filters ^6.1.5`, `three >=0.1
 
 ### 2.2 `@canvasforge/core` — the canonical document
 
-All types are zod schemas first (`z.discriminatedUnion("type", …)`, recursion via getters); TypeScript types are inferred. `docs/schema/*.json` is generated in CI and must be up to date.
+TypeScript types are written by hand in `types.ts` (they carry the JSDoc users read) and the zod schema is declared as `z.ZodType<CFDocument>`, so the compiler rejects a schema whose output drifts from the types. `docs/schema/*.json` is generated from the zod schema in CI and must be up to date. (Decision taken in milestone 1; the original "zod first, types inferred" approach produced unreadable recursive types.)
 
 ```ts
 type Id = string;                 // nanoid-style, unique within the document
@@ -269,15 +269,21 @@ Module map and public API of `core`:
 | Module | Exports | Notes |
 |---|---|---|
 | `schema/` | zod schemas, `parseDocument(raw): Result<CFDocument>`, `migrate(raw)` | Unknown `schemaVersion` → error; migrations are pure functions keyed by version |
-| `store/` | `createStore(doc, opts)` → `{ get(), subscribe(fn), transact(label, recipe), undo(), redo(), canUndo, canRedo, onPatches(fn) }` | immer `produceWithPatches`; history holds `{label, patches, inverse}`; coalesces consecutive transacts with the same `label` + target inside 500 ms; cap 200 entries; `history: 'external'` disables internal undo for hosts that own it (the host app) |
+| `store/` | `createStore(doc, opts)` → `{ get(), subscribe(fn(doc, patches, source)), transact(label, recipe, { target }), replace(doc), undo(), redo(), canUndo, canRedo, clearHistory(), history() }`; commands such as `addNode`, `setNodeProps`, `groupNodes`, `setKeyframe` | immer `produceWithPatches`; history holds `{label, patches, inverse}`; coalesces consecutive transacts with the same `label` + target inside 500 ms; cap 200 entries; `history: 'external'` disables internal undo for hosts that own it (the host app) |
 | `commands/` | `addNode, removeNodes, reorder, group, ungroup, setProps, setKeyframe, addScene, duplicateScene, moveScene, …` | Thin recipes over `transact`; the only way UI code mutates |
-| `time/` | `TimelineClock` (`mode: 'realtime' \| 'manual'`, `seek(ms)`, `play()`, `pause()`, `onTick`), `resolveTimeline(doc)` → segments, `resolveFrame(doc, ms)` → `{ sceneIndex, localMs, transition?: { kind, progress, fromSceneIndex } }` | Port of `animatic.ts` semantics (D6). Realtime mode is the only place `requestAnimationFrame` may appear |
+| `time/`, `clock` | `createTimelineClock(options)` → `{ mode, playing, timeMs, durationMs, loop, rate, setMode, setDuration, setLoop, setRate, seek(ms), play(), pause(), onTick(fn), destroy() }` with an injectable `FrameScheduler`; `resolveTimeline(doc)` → segments, `resolveFrame(doc, ms)` → `{ sceneIndex, localMs, transition?: { kind, progress, fromSceneIndex } }`, `formatTimecode` | Port of the Storyboard animatic's timing (D6). `requestAnimationFrame` appears only in the default realtime scheduler. Known differences from the animatic are listed below the table |
 | `animate/` | `sample<T>(a: Animatable<T>, localMs)`, easing functions, `evalEffects(node, localMs, sceneDurationMs)` → transform/opacity deltas, `typewriterCount(...)` | Pure; cubic-bezier solved by Newton + bisection |
 | `random/` | `mulberry32(seed)` | The only PRNG allowed in render paths |
 | `text/` | `layoutText(node, measurer): TextLayout` (lines → runs → x, y, width, glyph advances), `TextMeasurer` interface | Line breaking: UAX #14 subset via `Intl.Segmenter` (`granularity: 'word'`, falls back to grapheme for CJK); kinsoku rule list for Japanese |
-| `templates/` | `applyVariables(doc, values)`, `listVariables(doc)` | Replaces `{{name}}` in text and `{var}` asset refs |
+| `templates/` | `applyTemplateVariables(doc, values)`, `listTemplateVariables(doc)` | Replaces `{{name}}` in text and `{var}` asset refs |
 | `bundle/` | `packBundle(doc, loadAsset): Uint8Array`, `unpackBundle(bytes)`, `assertSelfContained(doc)` | `.cfz` = stored zip, `document.json` + `assets/<sha256>.<ext>`; limits: 2,000 entries, 150 MB expanded; path traversal, zip64 and encrypted archives rejected |
-| `geometry/` | matrices, bounds, hit-test helpers, snapping maths | Shared by interaction and exporters |
+| `scene/` | `resolveNodeState`, `evalEffects`, matrices (`localMatrix`, `multiplyMatrix`), bounds, SVG path parsing; snapping maths arrive with interaction | Shared by interaction and exporters |
+
+Known timing differences from the Storyboard animatic (`packages/core/test/animatic-parity.test.ts` keeps each one as an `it.fails` row):
+
+- **End fade.** The animatic can fade out of the last panel; in CanvasForge a transition belongs to the incoming scene, so the last scene cannot fade out. The bridge (AML-201) must turn an end fade into a closing scene or an opacity effect. **Needs an owner decision before AML-201.**
+- **Non-finite time.** The animatic treats NaN and +Infinity as 0; `resolveFrame` expects a finite time (+Infinity clamps to the end). Callers pass finite times.
+- **Bad durations and empty timelines.** The animatic treats a non-finite or ≤ 0 panel duration as 200 ms and allows an empty timeline; the CanvasForge schema rejects both, so the bridge must clamp durations to 200 ms and never produce zero scenes.
 
 Tests (Vitest, node): schema accept/reject table; every command has apply → undo → redo equality; `sample` and easing against hand-computed values; `resolveFrame` table copied from `animatic.spec.ts` cases; `layoutText` snapshots; bundle round-trip and malicious-zip rejection; JSON Schema file freshness.
 
@@ -289,7 +295,7 @@ createRenderer(opts: { canvas?: HTMLCanvasElement | OffscreenCanvas; width: numb
                        fonts: FontLoader; model3d?: Model3dBridge }): Promise<Renderer>
 interface Renderer {
   setDocument(doc: CFDocument): void;            // full sync
-  applyPatches(patches: Patch[]): void;          // incremental sync from store.onPatches
+  applyPatches(doc: CFDocument, patches: CFPatch[]): void;   // incremental sync from store.subscribe
   renderAt(ms: number, o?: { hideGuides?: boolean }): Promise<void>;   // resolves when the frame is fully drawn
   renderScene(sceneId: Id, localMs: number, o?): Promise<void>;        // editor view: one scene, no transition
   extract(o?: { format: 'png' | 'jpeg' | 'webp'; quality?: number; scale?: number }): Promise<Blob>;

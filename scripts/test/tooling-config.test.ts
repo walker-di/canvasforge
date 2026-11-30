@@ -1,0 +1,55 @@
+import { describe, expect, test } from 'bun:test';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { REPO_ROOT } from './fixture.ts';
+
+const json = async (path: string) => JSON.parse(await readFile(join(REPO_ROOT, path), 'utf8')) as Record<string, unknown>;
+
+describe('changesets config', () => {
+	test('matches CF-001: base branch, access, internal bumps, private packages', async () => {
+		const config = await json('.changeset/config.json');
+		expect(config.baseBranch).toBe('main');
+		expect(config.access).toBe('public');
+		expect(config.updateInternalDependencies).toBe('patch');
+		expect((config.privatePackages as Record<string, unknown>).version).toBe(false);
+	});
+
+	test('exporter-svg is ignored, so a core release cannot bump it past 0.0.0', async () => {
+		const config = await json('.changeset/config.json');
+		expect(config.ignore).toEqual(['@canvasforge/exporter-svg']);
+		expect((await json('packages/exporter-svg/package.json')).version).toBe('0.0.0');
+	});
+
+	test('core and renderer-pixi are at 0.1.0', async () => {
+		expect((await json('packages/core/package.json')).version).toBe('0.1.0');
+		expect((await json('packages/renderer-pixi/package.json')).version).toBe('0.1.0');
+	});
+});
+
+describe('CI workflow', () => {
+	test('runs every gate as its own step that still runs after an earlier gate fails', async () => {
+		const ci = await readFile(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
+		const steps = ci.split(/\n\s+- /).slice(1);
+		for (const command of [
+			'bunx tsc -b',
+			'bun run typecheck:scripts',
+			'bun run schema:check',
+			'bun run lint',
+			'bun run check:deps',
+			'bun run check:determinism',
+			'bun run test:scripts',
+			'bunx playwright install --with-deps chromium',
+			'bun run test:all'
+		]) {
+			const step = steps.find((s) => s.includes(`run: ${command}\n`) || s.trimEnd().endsWith(`run: ${command}`));
+			expect(step, command).toBeDefined();
+			expect(step).toContain("!cancelled() && steps.install.outcome == 'success'");
+		}
+	});
+
+	test('the root check script runs every gate, including the script type-check', async () => {
+		const scripts = (await json('package.json')).scripts as Record<string, string>;
+		expect(scripts.check).toBe('tsc -b && bun run typecheck:scripts && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint');
+		expect(scripts['typecheck:scripts']).toBe('tsc -p scripts/test/tsconfig.json');
+	});
+});

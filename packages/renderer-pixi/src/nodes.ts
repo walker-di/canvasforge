@@ -102,6 +102,12 @@ export interface NodeEntry {
 	owned: Disposable[];
 	/** Every Pixi `Text` under this node (not under child entries), for resolution changes. */
 	texts: Set<Text>;
+	/**
+	 * Asset this node's own content draws (image or svg node), set even when it
+	 * drew a placeholder. The renderer counts these over its retained scenes to
+	 * decide which cached textures may be released.
+	 */
+	assetId?: string;
 }
 
 /** What node builders need from the renderer. */
@@ -109,7 +115,7 @@ export interface BuildContext {
 	doc: CFDocument;
 	assets: AssetCache;
 	measurer: TextMeasurer;
-	/** Renderer resolution (device px per canvas px); sizes SVG rasters. */
+	/** Resolution SVG texture rasters are sized at (device px per canvas px; `resolution * scale` during a scaled export). */
 	resolution: number;
 	/** Rasterisation resolution of new Pixi `Text` objects (higher during scaled exports). */
 	textResolution: number;
@@ -342,6 +348,7 @@ function updateText(entry: NodeEntry, visibleChars: number | undefined): void {
 
 function buildImage(node: ImageNode, entry: NodeEntry, context: BuildContext): void {
 	const assetId = resolveImageAssetId(context.doc, node);
+	if (assetId !== undefined) entry.assetId = assetId;
 	const texture = assetId === undefined ? 'error' : context.assets.getImage(assetId);
 	if (texture === undefined || texture === 'error') {
 		entry.container.addChild(placeholder(node.width, node.height));
@@ -361,6 +368,7 @@ function buildImage(node: ImageNode, entry: NodeEntry, context: BuildContext): v
 }
 
 function buildSvg(node: SvgNode, entry: NodeEntry, context: BuildContext): void {
+	entry.assetId = node.assetId;
 	const xml = context.assets.getSvg(node.assetId);
 	if (xml === undefined || xml === 'error') {
 		entry.container.addChild(placeholder(node.width, node.height));

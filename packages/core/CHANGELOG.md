@@ -1,0 +1,20 @@
+# @canvasforge/core
+
+## 0.1.0
+
+### Minor Changes
+
+Milestone 1 — foundation (CF-101 to CF-104). First release of the canonical document package. No DOM, no renderer: it runs in browsers, Node, Bun and Workers.
+
+- **Document schema (CF-101).** Hand-written TypeScript types (`CFDocument`, scenes, layers, every node type, animatable values, filters, paints, text runs, audio tracks) backed by a zod schema typed as `z.ZodType<CFDocument>`. `parseDocument(raw)` returns a result with path-addressed issues instead of throwing and enforces the documented limits (`MAX_SCENES`, `MAX_NODE_DEPTH`, `MAX_CANVAS_SIDE`, scene duration between `MIN_SCENE_DURATION_MS` and `MAX_SCENE_DURATION_MS`). `documentJsonSchema()` generates `docs/schema/canvasforge-document-1.0.json`, which CI keeps up to date. `migrate` / `parseAnyVersion` bring older schema versions up to date through a registry of pure migrations (empty for `1.0`, the first version).
+- **Store, commands and undo/redo (CF-102).** `createStore(doc, options)` built on immer patches: `transact`, `subscribe` (document, patches, source), `replace`, `undo`, `redo`, a history capped at 200 entries, coalescing of consecutive transacts with the same label and target inside 500 ms, and `history: 'external'` for hosts that own undo. Commands for scenes (`addScene`, `duplicateScene`, `removeScene`, `moveScene`, `updateScene`), layers (`addLayer`, `removeLayer`, `moveLayer`, `updateLayer`), nodes (`addNode`, `removeNodes`, `setNodeProps`, `moveNode`, `reorderNode`, `bringToFront`, `sendToBack`, `bringForward`, `sendBackward`, `groupNodes`, `ungroup`) and keyframes (`setKeyframe`, `removeKeyframe`); each one round-trips apply → undo → redo. Lookup helpers `findScene`, `findLayer`, `findNode`, `iterateNodes`; `createId` and `cloneNodeWithNewIds`.
+- **Time, animation and effects (CF-103).** `resolveTimeline`, `resolveFrame` (scene index, scene-local time, transition progress), `totalDurationMs`, `frameCount`, `frameToMs`, `formatTimecode`. `createTimelineClock` with `manual` mode (seek only, used for export) and `realtime` mode driven by an injectable frame scheduler. Keyframe sampling (`sample`, `sampleNumber`, `sampleNormRect`), easings including cubic-bezier (`ease`, `cubicBezier`), preset effects (`evalEffects`, `typewriterCount`) and `resolveNodeState` for a node at a scene time, clip windows included. `mulberry32(seed)` is the only random source for render paths.
+- **Scene maths.** 2D affine matrices (`localMatrix`, `multiplyMatrix`, `invertMatrix`, `applyMatrix`), bounds (`nodeBounds`, `transformRectBounds`, `unionRects`, `nodeIntrinsicSize`) and SVG path data parsing (`parsePathData`, `pathBounds`).
+- **Text layout (CF-104).** `layoutText(node, measurer)` resolves styled runs into lines with per-run positions and advances: word breaks via `Intl.Segmenter`, CJK breaks between characters with Japanese kinsoku rules, hanging trailing whitespace, explicit newlines, alignment (justify included) and line height. `truncateLayout` and `textBoxHeight` for fixed-height boxes. Measuring is pluggable through the `TextMeasurer` interface; `createFixedMeasurer` gives deterministic metrics for tests.
+- **Bundles.** `packBundle` / `unpackBundle` for self-contained `.cfz` render bundles (a stored zip of `document.json` plus content-addressed `assets/<sha256>.<ext>`, byte-identical for the same input). Unpacking is a security boundary: entry count and expanded-size limits, path traversal, zip64 and encrypted archives are rejected, and sizes and CRC-32 are re-verified. `assertSelfContained` / `selfContainedIssues` check that every asset is bundle-local.
+- **Templates.** `listTemplateVariables` and `applyTemplateVariables` replace `{{name}}` placeholders in text and `{ var }` asset references.
+
+### Known limitations
+
+- The schema accepts every node type and transition kind of the plan, but `@canvasforge/renderer-pixi` 0.1.0 does not draw all of them yet (see its changelog).
+- Only schema version `1.0` exists, so the migration registry is empty.

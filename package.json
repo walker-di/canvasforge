@@ -8,18 +8,27 @@
   ],
   "scripts": {
     "build": "tsc -b",
-    "check": "tsc -b && bun run schema:check",
+    "check": "tsc -b && bun run typecheck:scripts && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint",
     "test": "vitest run --project core",
     "schema:gen": "bun scripts/gen-schema.ts",
     "schema:check": "bun scripts/gen-schema.ts --check",
     "test:browser": "vitest run --project renderer-pixi",
-    "test:all": "vitest run"
+    "test:all": "vitest run",
+    "lint": "eslint .",
+    "check:deps": "bun scripts/check-deps.ts",
+    "check:determinism": "bun scripts/check-determinism.ts",
+    "test:scripts": "bun test ./scripts/test",
+    "typecheck:scripts": "tsc -p scripts/test/tsconfig.json",
+    "changeset": "changeset"
   },
   "devDependencies": {
+    "@changesets/cli": "^3.1.0",
     "@types/bun": "^1.3.0",
-    "typescript": "^6.0.3",
-    "vitest": "^4.1.8",
     "@vitest/browser-playwright": "^4.1.12",
-    "playwright": "1.62.1"
+    "eslint": "^10.16.0",
+    "playwright": "1.62.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vitest": "^4.1.8"
   }
 }

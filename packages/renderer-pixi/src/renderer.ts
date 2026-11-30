@@ -76,10 +76,47 @@ export interface PixelData {
 	pixels: Uint8ClampedArray;
 }
 
-/** Draws CanvasForge documents with PixiJS v8. Every frame is an explicit, awaited render. */
+/** Resource counters of a renderer (see {@link Renderer.stats}). */
+export interface RendererStats {
+	/** Scenes whose display tree is currently built (at most the rendered scenes and their neighbours). */
+	scenesRetained: number;
+	/** Decoded asset textures the renderer's cache owns (raster images plus rasterised SVGs). */
+	texturesLive: number;
+	/**
+	 * Texture sources currently uploaded to the GPU and tracked by Pixi (the
+	 * non-null entries of `app.renderer.texture.managedTextures`): asset
+	 * textures, gradients, text textures, render targets and pooled filter
+	 * textures together.
+	 */
+	managedTextures: number;
+}
+
+/**
+ * Draws CanvasForge documents with PixiJS v8. Every frame is an explicit, awaited render.
+ *
+ * Asset lifecycle (plan 2.3): after every drawn frame, only the display trees
+ * of scenes within one index of a rendered scene (the active scene and, during
+ * a transition, the incoming one) are kept; the others are destroyed. Asset
+ * textures are reference counted by the image / svg nodes of those retained
+ * trees and destroyed when the count drops to zero, so a long document keeps
+ * at most about three scenes' textures alive. Rendering an evicted scene again
+ * rebuilds it and loads its assets again (same pixels).
+ *
+ * WebGL context loss: while the context is lost ({@link Renderer.contextLost}),
+ * `renderAt` / `renderScene` resolve without drawing but remember the request,
+ * and `extract` / `readPixels` reject with an Error mentioning "context lost".
+ * When the browser restores the context, every display and asset texture is
+ * rebuilt from the current document and the last requested frame is drawn
+ * again (queued like a render; `whenReady()` waits for it).
+ */
 export interface Renderer {
 	/** The canvas drawn into. */
 	readonly canvas: HTMLCanvasElement;
+	/**
+	 * `true` from the moment the WebGL context is lost until the renderer has
+	 * handled `webglcontextrestored`. Always `false` with WebGPU.
+	 */
+	readonly contextLost: boolean;
 	/** Full sync: drop every display, release assets the new document no longer references. */
 	setDocument(doc: CFDocument): void;
 	/**
@@ -105,13 +142,19 @@ export interface Renderer {
 	renderScene(sceneId: string, localMs: number, opts?: RenderOptions): Promise<void>;
 	/**
 	 * Encode the last rendered frame. `scale` other than 1 re-renders that
-	 * frame at `resolution * scale` (text re-rasterised at that resolution).
-	 * @throws Error (rejects) before the first render.
+	 * frame at `resolution * scale` (text and texture-mode SVGs re-rasterised
+	 * at that resolution, so the result matches a renderer created with that
+	 * resolution).
+	 * @throws Error (rejects) while the WebGL context is lost ("context lost", checked first), or
+	 * before the first render and after a restore whose re-render failed ("nothing rendered yet").
 	 */
 	extract(opts?: ExtractOptions): Promise<Blob>;
-	/** RGBA of the last rendered frame at full canvas size (device px). Rejects before the first render. */
+	/**
+	 * RGBA of the last rendered frame at full canvas size (device px). Rejects
+	 * before the first render and while the WebGL context is lost ("context lost").
+	 */
 	readPixels(): Promise<PixelData>;
-	/** Container of a node, once its scene has been rendered at least once; `undefined` otherwise. */
+	/** Container of a node while its scene's display tree is built (rendered and still retained); `undefined` otherwise. */
 	nodeDisplay(id: string): Container | undefined;
 	/** Resolves when queued renders and every pending font / texture load have settled. */
 	whenReady(): Promise<void>;
@@ -119,6 +162,8 @@ export interface Renderer {
 	resize(width: number, height: number): void;
 	/** Asset loads that failed (those nodes draw as placeholders). Cleared by `setDocument`. */
 	getErrors(): ReadonlyArray<AssetError>;
+	/** Current resource counters, e.g. to check that textures do not leak. Valid until `destroy`. */
+	stats(): RendererStats;
 	/** Release the GPU context, every display and every texture. The renderer is unusable afterwards. */
 	destroy(): void;
 }
@@ -196,6 +241,24 @@ function unpremultiply(pixels: Uint8ClampedArray): Uint8ClampedArray {
 	return out;
 }
 
+/** Message of the Error that `extract` / `readPixels` reject with while the WebGL context is lost. */
+const CONTEXT_LOST_MESSAGE = 'WebGL context lost: the frame cannot be read until the browser restores it';
+
+/**
+ * Number of texture sources the WebGL / WebGPU texture system currently
+ * manages (0 for any other backend). Pixi 8.23 `managedTextures` is
+ * `Object.values` of a hash whose released slots are set to `null` rather
+ * than deleted (until its GC compacts it), so the raw `.length` also counts
+ * textures that were already destroyed; only live entries are counted here.
+ */
+function managedTextureCount(app: Application): number {
+	const system: object = app.renderer.texture;
+	if (!('managedTextures' in system)) return 0;
+	let count = 0;
+	for (const source of system.managedTextures as readonly unknown[]) if (source) count++;
+	return count;
+}
+
 const MIME: Readonly<Record<NonNullable<ExtractOptions['format']>, string>> = {
 	png: 'image/png',
 	jpeg: 'image/jpeg',
@@ -231,6 +294,19 @@ class PixiRenderer implements Renderer {
 	private lastRequest: Request | undefined;
 	private chain: Promise<unknown> = Promise.resolve();
 	private textResolution: number;
+	/** Resolution SVG texture rasters are made at: `resolution`, or `resolution * scale` during a scaled export. */
+	private rasterResolution: number;
+	private lost = false;
+	private readonly onContextLost = (event: Event): void => {
+		// Without preventDefault the browser never restores the context.
+		event.preventDefault();
+		if (!this.destroyed) this.lost = true;
+	};
+	private readonly onContextRestored = (): void => {
+		if (this.destroyed) return;
+		this.lost = false;
+		this.rebuildAfterRestore();
+	};
 
 	constructor(
 		private readonly app: Application,
@@ -240,16 +316,58 @@ class PixiRenderer implements Renderer {
 		this.height = options.height;
 		this.resolution = options.resolution ?? 1;
 		this.textResolution = this.resolution;
+		this.rasterResolution = this.resolution;
 		this.assets = new AssetCache(options.assets);
 		this.measurer = options.measurer ?? createCanvasMeasurer();
 		this.fontLoader = options.fonts;
 		this.targets = this.createTargets(this.resolution);
 		this.presentRoot.addChild(this.presentSprite);
 		this.compositeRoot.addChild(this.compositeA, this.compositeColor, this.compositeB);
+		// Pixi's own GL context system listened first, so on restore it has already re-created its
+		// GPU state (contextChange runner) by the time our handler rebuilds the document.
+		app.canvas.addEventListener('webglcontextlost', this.onContextLost, false);
+		app.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false);
 	}
 
 	get canvas(): HTMLCanvasElement {
 		return this.app.canvas;
+	}
+
+	get contextLost(): boolean {
+		if (this.lost || this.destroyed) return this.lost;
+		// The lost event may be dispatched after the context is already unusable.
+		const gl = (this.app.renderer as { gl?: WebGLRenderingContext | WebGL2RenderingContext }).gl;
+		if (gl?.isContextLost()) this.lost = true;
+		return this.lost;
+	}
+
+	/**
+	 * Handle `webglcontextrestored`: Pixi has re-initialised its systems on the
+	 * same context (textures re-upload from their sources on next use). Drop
+	 * every display tree, asset texture and render target, as `setDocument`
+	 * would, so the next frame is built entirely on the new context, then draw
+	 * the last requested frame again.
+	 */
+	private rebuildAfterRestore(): void {
+		this.version++;
+		for (const id of [...this.scenes.keys()]) this.destroyScene(id);
+		this.dirtyScenes.clear();
+		this.dirtyLayers.clear();
+		this.dirtyNodes.clear();
+		this.assets.release(new Set());
+		this.destroyTargets(this.targets);
+		this.targets = this.createTargets(this.resolution);
+		// The new targets hold nothing yet: until the re-render succeeds (drawRequest records the
+		// request again) reads reject with "nothing rendered yet" instead of returning a blank frame.
+		const request = this.lastRequest;
+		this.lastRequest = undefined;
+		if (!request || !this.doc) return;
+		void this.enqueue(() => this.drawRequest(request)).catch((error: unknown) => {
+			// Every failed restore is reported (not once per page): each one leaves the canvas empty.
+			console.warn(
+				`[canvasforge/renderer-pixi] re-render after WebGL context restore failed: ${error instanceof Error ? error.message : String(error)}`
+			);
+		});
 	}
 
 	private assertAlive(): void {
@@ -364,7 +482,7 @@ class PixiRenderer implements Renderer {
 			doc,
 			assets: this.assets,
 			measurer: this.measurer,
-			resolution: this.resolution,
+			resolution: this.rasterResolution,
 			textResolution: this.textResolution,
 			register: (entry) => {
 				this.entries.set(entry.node.id, entry);
@@ -563,8 +681,8 @@ class PixiRenderer implements Renderer {
 		for (const node of svgNodes) {
 			const xml = this.assets.getSvg(node.assetId);
 			if (xml === undefined || xml === 'error' || !svgUsesTexture(node, xml)) continue;
-			const size = svgRasterSize(node, this.resolution);
-			rasters.push(this.assets.requestSvgRaster(node.assetId, size.width, size.height, this.resolution, node.recolor));
+			const size = svgRasterSize(node, this.rasterResolution);
+			rasters.push(this.assets.requestSvgRaster(node.assetId, size.width, size.height, this.rasterResolution, node.recolor));
 		}
 		await Promise.allSettled(rasters);
 		// The current loader now holds every face this frame needs; release the replaced ones.
@@ -643,33 +761,76 @@ class PixiRenderer implements Renderer {
 		this.app.renderer.render({ container: this.compositeRoot, target: targets.frame, clear: true, clearColor: [0, 0, 0, 0] });
 	}
 
-	/** Load what `request` needs, then draw it into `targets.frame`. Re-prepares if the document changed meanwhile. */
-	private async draw(request: Request, targets: Targets): Promise<void> {
+	/**
+	 * Load what `request` needs, then draw it into `targets.frame` (the
+	 * renderer's own targets, read after loading, when `targets` is omitted).
+	 * Re-prepares if the document changed meanwhile. Afterwards evicts scenes
+	 * and textures outside the retained window (see {@link PixiRenderer.evict}).
+	 * @returns `false`, without drawing anything, while the WebGL context is lost.
+	 */
+	private async draw(request: Request, targets?: Targets): Promise<boolean> {
 		for (;;) {
 			const doc = this.requireDoc();
 			const version = this.version;
 			const scenes = this.scenesFor(doc, request);
+			if (this.contextLost) return false;
 			await this.prepare(doc, scenes);
 			this.assertAlive();
 			if (version !== this.version) continue;
+			if (this.contextLost) return false;
+			const into = targets ?? this.targets;
 			if (request.kind === 'scene') {
-				this.drawScene(doc, scenes[0] as Scene, request.localMs, FULL_NORM_RECT, request.hideGuides, targets.frame);
-				return;
+				const scene = scenes[0] as Scene;
+				this.drawScene(doc, scene, request.localMs, FULL_NORM_RECT, request.hideGuides, into.frame);
+				this.evict(doc, [doc.scenes.indexOf(scene)]);
+				return true;
 			}
 			const frame = resolveFrame(doc, request.ms);
 			const outgoing = doc.scenes[frame.sceneIndex] as Scene;
 			if (!frame.transition) {
-				this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, targets.frame);
-				return;
+				this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, into.frame);
+				this.evict(doc, [frame.sceneIndex]);
+				return true;
 			}
 			const incoming = doc.scenes[frame.transition.toSceneIndex] as Scene;
 			const incomingRect = incoming.camera ? sampleNormRect(incoming.camera.rect, 0) : FULL_NORM_RECT;
-			this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, targets.a);
-			this.drawScene(doc, incoming, 0, incomingRect, request.hideGuides, targets.b);
+			this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, into.a);
+			this.drawScene(doc, incoming, 0, incomingRect, request.hideGuides, into.b);
 			const transition = frame.transition.transition;
-			this.composite(targets, transition.kind, frame.transition.progress, transition.kind === 'fade_color' ? transition.color : undefined);
-			return;
+			this.composite(into, transition.kind, frame.transition.progress, transition.kind === 'fade_color' ? transition.color : undefined);
+			this.evict(doc, [frame.sceneIndex, frame.transition.toSceneIndex]);
+			return true;
 		}
+	}
+
+	/**
+	 * Asset lifecycle (plan 2.3). Keep the display trees of scenes whose index
+	 * is within 1 of a scene just drawn (`rendered`), destroy every other
+	 * scene's tree, then release cached asset textures that no image / svg node
+	 * of a retained tree uses (reference count zero). Neighbours that were never
+	 * built stay unbuilt; nothing is preloaded.
+	 */
+	private evict(doc: CFDocument, rendered: readonly number[]): void {
+		const retained = new Set<string>();
+		doc.scenes.forEach((scene, index) => {
+			if (rendered.some((drawn) => Math.abs(drawn - index) <= 1)) retained.add(scene.id);
+		});
+		for (const id of [...this.scenes.keys()]) if (!retained.has(id)) this.destroyScene(id);
+		const used = new Set<string>();
+		for (const entry of this.scenes.values()) {
+			for (const layer of entry.layers.values()) {
+				for (const top of layer.nodes.values()) for (const item of walkEntries(top)) if (item.assetId !== undefined) used.add(item.assetId);
+			}
+		}
+		this.assets.release(used);
+	}
+
+	/** Render task of `renderAt` / `renderScene`: draw, remember the request, present when drawn. */
+	private async drawRequest(request: Request): Promise<void> {
+		this.assertAlive();
+		const drawn = await this.draw(request);
+		this.lastRequest = request;
+		if (drawn) this.present();
 	}
 
 	private scenesFor(doc: CFDocument, request: Request): Scene[] {
@@ -699,12 +860,7 @@ class PixiRenderer implements Renderer {
 		this.assertAlive();
 		if (!Number.isFinite(ms)) return Promise.reject(new Error(`renderAt: time must be a finite number of ms, got ${ms}`));
 		const request: Request = { kind: 'at', ms, hideGuides: opts.hideGuides ?? false };
-		return this.enqueue(async () => {
-			this.assertAlive();
-			await this.draw(request, this.targets);
-			this.lastRequest = request;
-			this.present();
-		});
+		return this.enqueue(() => this.drawRequest(request));
 	}
 
 	renderScene(sceneId: string, localMs: number, opts: RenderOptions = {}): Promise<void> {
@@ -713,12 +869,7 @@ class PixiRenderer implements Renderer {
 			return Promise.reject(new Error(`renderScene: time must be a finite number of ms, got ${localMs}`));
 		}
 		const request: Request = { kind: 'scene', sceneId, localMs, hideGuides: opts.hideGuides ?? false };
-		return this.enqueue(async () => {
-			this.assertAlive();
-			await this.draw(request, this.targets);
-			this.lastRequest = request;
-			this.present();
-		});
+		return this.enqueue(() => this.drawRequest(request));
 	}
 
 	private setAllTextResolution(resolution: number): void {
@@ -730,6 +881,8 @@ class PixiRenderer implements Renderer {
 
 	/** Pixels of the frame (rendered again at `scale` when it is not 1). */
 	private async framePixels(scale: number): Promise<PixelData> {
+		// Loss is reported first: no read can succeed until the context is back, whatever was rendered.
+		if (this.contextLost) throw new Error(CONTEXT_LOST_MESSAGE);
 		const request = this.lastRequest;
 		if (!request) throw new Error('nothing rendered yet: call renderAt() or renderScene() first');
 		if (scale === 1) {
@@ -739,13 +892,38 @@ class PixiRenderer implements Renderer {
 		if (!(scale > 0) || !Number.isFinite(scale)) throw new Error(`invalid extract scale ${scale}`);
 		const targets = this.createTargets(this.resolution * scale);
 		this.setAllTextResolution(this.resolution * scale);
+		this.setRasterResolution(this.resolution * scale);
 		try {
-			await this.draw(request, targets);
+			if (!(await this.draw(request, targets))) throw new Error(CONTEXT_LOST_MESSAGE);
 			const { pixels, width, height } = this.app.renderer.extract.pixels(targets.frame);
 			return { width, height, pixels: unpremultiply(pixels) };
 		} finally {
 			this.setAllTextResolution(this.resolution);
+			this.setRasterResolution(this.resolution);
 			this.destroyTargets(targets);
+		}
+	}
+
+	/**
+	 * Set the device-px resolution SVG texture rasters are made at (higher
+	 * during a scaled export) and mark every top-level node containing an svg
+	 * node dirty, so the next draw rebuilds those displays from a raster of
+	 * the new size instead of stretching the old one.
+	 */
+	private setRasterResolution(resolution: number): void {
+		if (resolution === this.rasterResolution) return;
+		this.rasterResolution = resolution;
+		for (const scene of this.scenes.values()) {
+			for (const layer of scene.layers.values()) {
+				for (const [id, top] of layer.nodes) {
+					for (const item of walkEntries(top)) {
+						if (item.node.type === 'svg') {
+							this.dirtyNodes.add(id);
+							break;
+						}
+					}
+				}
+			}
 		}
 	}
 
@@ -798,9 +976,20 @@ class PixiRenderer implements Renderer {
 		return this.assets.getErrors();
 	}
 
+	stats(): RendererStats {
+		this.assertAlive();
+		return {
+			scenesRetained: this.scenes.size,
+			texturesLive: this.assets.liveTextureCount(),
+			managedTextures: managedTextureCount(this.app)
+		};
+	}
+
 	destroy(): void {
 		if (this.destroyed) return;
 		this.destroyed = true;
+		this.app.canvas.removeEventListener('webglcontextlost', this.onContextLost, false);
+		this.app.canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false);
 		for (const id of [...this.scenes.keys()]) this.destroyScene(id);
 		this.presentSprite.texture = null as never;
 		this.compositeA.texture = null as never;

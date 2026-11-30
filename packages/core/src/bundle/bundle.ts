@@ -209,6 +209,19 @@ export function selfContainedIssues(doc: CFDocument): ValidationIssue[] {
 }
 
 /**
+ * Throw unless every asset of `doc` lives inside the bundle.
+ *
+ * Throws `BundleError` with code `not_self_contained` and `issues` equal to
+ * `selfContainedIssues(doc)` (sorted asset-id order) when that list is not
+ * empty; returns normally otherwise, including for a document with no
+ * assets. The document is not validated or mutated.
+ */
+export function assertSelfContained(doc: CFDocument): void {
+	const issues = selfContainedIssues(doc);
+	if (issues.length > 0) throw new BundleError('not_self_contained', 'bundle references assets outside itself', issues);
+}
+
+/**
  * Pack a document and its assets into a deterministic `.cfz` zip.
  *
  * - The document is validated with `parseDocument` first (`invalid_document`,
@@ -541,8 +554,7 @@ export async function unpackBundle(
 	}
 	const document = parseDocumentSafely(json, `${BUNDLE_DOCUMENT_ENTRY} failed validation`);
 
-	const notLocal = selfContainedIssues(document);
-	if (notLocal.length > 0) throw new BundleError('not_self_contained', 'bundle references assets outside itself', notLocal);
+	assertSelfContained(document);
 
 	const missing: ValidationIssue[] = [];
 	const mismatched: ValidationIssue[] = [];

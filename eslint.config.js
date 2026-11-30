@@ -1,0 +1,173 @@
+// @ts-check
+/**
+ * ESLint flat config for the CanvasForge monorepo.
+ *
+ * - typescript-eslint `recommended` (not type-checked: keeps `bun run lint` fast).
+ * - One `no-restricted-imports` block per package, generated from
+ *   {@link DEPENDENCY_GRAPH}, so editors flag a forbidden import as it is typed.
+ *   `scripts/check-deps.ts` imports the same table for the CI graph check, so
+ *   the two can never disagree.
+ *
+ * Conventions encoded here: unused variables, parameters and caught errors are
+ * allowed when their name starts with `_`.
+ */
+import { defineConfig } from 'eslint/config';
+import tseslint from 'typescript-eslint';
+
+/**
+ * @typedef {object} PackageRule
+ * @property {readonly string[]} workspace Workspace package short names (the part after `@canvasforge/`) this package may import. Empty = none.
+ * @property {boolean} node Whether Node built-ins (`node:*` or bare `fs`, `path`, …) may be imported from `src/`.
+ * @property {readonly string[]} [externals] When present, the exhaustive list of third-party packages `src/` may import (in addition to the package.json check). Absent = anything declared in package.json.
+ * @property {readonly string[]} [forbidden] Third-party packages `src/` must never import, even when declared. An entry ending in `*` is a prefix (`@pixi/*`, `three-*`); see {@link matchesPackage}.
+ */
+
+/**
+ * Packages that only make sense with a DOM or a UI framework; the canonical
+ * document package must stay usable in Node, Workers and the render server.
+ * @type {readonly string[]}
+ */
+export const DOM_ONLY_PACKAGES = Object.freeze(['jsdom', 'happy-dom', 'linkedom', 'svelte', 'react', 'react-dom', '@testing-library/*']);
+
+/**
+ * Renderer / media ecosystems core must stay free of, with their scoped and
+ * sister packages (`@pixi/core`, `pixi-filters`, `three-stdlib`, `@mediabunny/mp3-encoder`).
+ * @type {readonly string[]}
+ */
+export const RENDERER_PACKAGES = Object.freeze(['pixi.js', 'pixi-*', '@pixi/*', 'three', 'three-*', '@three/*', 'mediabunny', '@mediabunny/*']);
+
+/**
+ * The full package dependency graph from docs/implementation-plan.md §2.1,
+ * including packages that do not exist yet. Keys are short names; the npm
+ * name is `@canvasforge/<key>`.
+ *
+ * Deliberate choices (deterministic, safest reading of the plan):
+ * - Node built-ins are allowed only in `render-server` (the one Node-only package).
+ * - `svelte` / `react` get exactly `editor` + `storyboard`, as written; widen here on purpose.
+ * - `editor` may import `renderer-3d` (the plan's optional lazy edge).
+ * - `core` keeps a deny-list rather than an allow-list for third-party code,
+ *   because its declared dependencies (zod, immer, fflate) are already
+ *   policed by the package.json check.
+ * @type {Readonly<Record<string, PackageRule>>}
+ */
+export const DEPENDENCY_GRAPH = Object.freeze({
+	core: { workspace: [], node: false, forbidden: [...RENDERER_PACKAGES, ...DOM_ONLY_PACKAGES] },
+	'renderer-pixi': { workspace: ['core'], node: false, externals: ['pixi.js', 'pixi-filters'] },
+	'renderer-3d': { workspace: ['core', 'renderer-pixi'], node: false },
+	interaction: { workspace: ['core', 'renderer-pixi'], node: false },
+	video: { workspace: ['core', 'renderer-pixi'], node: false },
+	'exporter-svg': { workspace: ['core'], node: false, externals: ['opentype.js', 'fflate'] },
+	'exporter-pdf': { workspace: ['core', 'exporter-svg'], node: false },
+	'exporter-hyperframes': { workspace: ['core'], node: false },
+	storyboard: { workspace: ['core'], node: false },
+	editor: { workspace: ['core', 'renderer-pixi', 'interaction', 'video', 'renderer-3d'], node: false },
+	svelte: { workspace: ['editor', 'storyboard'], node: false },
+	react: { workspace: ['editor', 'storyboard'], node: false },
+	'render-server': { workspace: ['core', 'exporter-svg', 'exporter-hyperframes'], node: true }
+});
+
+/** npm scope shared by every workspace package. */
+export const WORKSPACE_SCOPE = '@canvasforge/';
+
+/**
+ * Bare Node built-in module names (`fs`, `path`, …) without the `node:` prefix
+ * or internal `_` modules: Node 24's `require('node:module').builtinModules`,
+ * hard-coded so the list does not depend on the runtime that loads this file
+ * (Bun's own list adds `bun`, `ws` and `undici`, which are not Node built-ins).
+ * Modules that exist only with the prefix (`node:test`, `node:sqlite`, `node:sea`)
+ * are covered by the `node:` rule instead.
+ * @type {readonly string[]}
+ */
+export const NODE_BUILTINS = Object.freeze([
+	'assert', 'assert/strict', 'async_hooks', 'buffer', 'child_process', 'cluster', 'console', 'constants', 'crypto', 'dgram',
+	'diagnostics_channel', 'dns', 'dns/promises', 'domain', 'events', 'fs', 'fs/promises', 'http', 'http2', 'https', 'inspector',
+	'inspector/promises', 'module', 'net', 'os', 'path', 'path/posix', 'path/win32', 'perf_hooks', 'process', 'punycode',
+	'querystring', 'readline', 'readline/promises', 'repl', 'stream', 'stream/consumers', 'stream/promises', 'stream/web',
+	'string_decoder', 'sys', 'timers', 'timers/promises', 'tls', 'trace_events', 'tty', 'url', 'util', 'util/types', 'v8', 'vm',
+	'wasi', 'worker_threads', 'zlib'
+]);
+
+/**
+ * Whether package `name` matches a {@link PackageRule.forbidden} entry: equal
+ * to it, or, for an entry ending in `*`, starting with the text before the `*`.
+ * @param {string} name npm package name (`@scope/name` or `name`).
+ * @param {string} pattern Exact name or `prefix*`.
+ * @returns {boolean}
+ */
+export function matchesPackage(name, pattern) {
+	return pattern.endsWith('*') ? name.startsWith(pattern.slice(0, -1)) : name === pattern;
+}
+
+/**
+ * Regex source matching a specifier with a URL-like scheme other than `node:`
+ * (`https:`, `data:`, `npm:`, `jsr:`, `bun:`, …). Such imports bypass the
+ * package.json check, so every package rejects them.
+ */
+export const URL_SPECIFIER_SOURCE = '^(?!node:)[a-zA-Z][a-zA-Z0-9+.-]*:';
+
+/** Regex source matching the Bun runtime modules (`bun`, `bun:*`), which are not available under Node or in browsers. */
+export const BUN_RUNTIME_SOURCE = '^bun(?::|$)';
+
+/** @param {string} text */
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Build the `no-restricted-imports` options for one package of the graph.
+ * Relative specifiers are never restricted.
+ * @param {string} name Short package name (a key of {@link DEPENDENCY_GRAPH}).
+ * @param {PackageRule} rule
+ */
+function restrictedImportsFor(name, rule) {
+	const allowedWorkspace = rule.workspace.map((short) => WORKSPACE_SCOPE + short);
+	/** @type {{ regex: string, message: string }[]} */
+	const patterns = [];
+	// Any @canvasforge/* package outside the allowed edges (subpaths included).
+	const workspaceAllow = allowedWorkspace.length ? `(?!(?:${allowedWorkspace.map(escapeRegExp).join('|')})(?:/|$))` : '';
+	patterns.push({
+		regex: `^${workspaceAllow}${escapeRegExp(WORKSPACE_SCOPE)}`,
+		message: `@canvasforge/${name} may import only: ${allowedWorkspace.join(', ') || 'no workspace packages'} (docs/implementation-plan.md §2.1).`
+	});
+	patterns.push({ regex: BUN_RUNTIME_SOURCE, message: `@canvasforge/${name} must not import Bun runtime modules.` });
+	patterns.push({ regex: `^(?!bun:)${URL_SPECIFIER_SOURCE.slice(1)}`, message: `@canvasforge/${name} must not import URL or protocol specifiers; declare the package instead.` });
+	const nodeBuiltins = `node:|(?:${NODE_BUILTINS.map(escapeRegExp).join('|')})(?:/|$)`;
+	if (!rule.node) {
+		patterns.push({ regex: `^(?:${nodeBuiltins})`, message: `@canvasforge/${name} runs outside Node: no Node built-ins.` });
+	}
+	if (rule.externals) {
+		const allowed = [...rule.externals, ...allowedWorkspace].map(escapeRegExp).join('|');
+		patterns.push({
+			// Bare specifiers that are neither relative, Node built-ins / workspace (each handled above) nor allowed.
+			regex: `^(?!\\.|${nodeBuiltins}|${escapeRegExp(WORKSPACE_SCOPE)}|(?:${allowed})(?:/|$))`,
+			message: `@canvasforge/${name} may import only: ${[...allowedWorkspace, ...rule.externals].join(', ')} (docs/implementation-plan.md §2.1).`
+		});
+	}
+	if (rule.forbidden?.length) {
+		patterns.push({
+			regex: `^(?:${rule.forbidden.map((f) => (f.endsWith('*') ? `${escapeRegExp(f.slice(0, -1))}[^/]*` : escapeRegExp(f))).join('|')})(?:/|$)`,
+			message: `@canvasforge/${name} must not import renderer, DOM or UI packages (docs/implementation-plan.md §2.1).`
+		});
+	}
+	return { patterns };
+}
+
+export default defineConfig(
+	{
+		ignores: ['**/dist/**', '**/node_modules/**', 'docs/schema/**', '**/__screenshots__/**', '**/coverage/**', '.vitest-attachments/**', '**/*.tsbuildinfo']
+	},
+	tseslint.configs.recommended,
+	{
+		files: ['**/*.{ts,tsx,mts,cts,js,mjs,cjs}'],
+		rules: {
+			'@typescript-eslint/no-unused-vars': [
+				'error',
+				{ argsIgnorePattern: '^_', varsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_', destructuredArrayIgnorePattern: '^_', ignoreRestSiblings: true }
+			],
+			'@typescript-eslint/consistent-type-imports': ['error', { fixStyle: 'inline-type-imports' }]
+		}
+	},
+	...Object.entries(DEPENDENCY_GRAPH).map(([name, rule]) => ({
+		name: `canvasforge/graph/${name}`,
+		files: [`packages/${name}/src/**/*.{ts,tsx,mts,cts,js,mjs}`],
+		rules: { 'no-restricted-imports': /** @type {import('eslint').Linter.RuleEntry} */ (['error', restrictedImportsFor(name, rule)]) }
+	}))
+);

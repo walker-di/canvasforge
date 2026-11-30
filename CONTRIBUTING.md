@@ -2,8 +2,92 @@
 
 Thanks for your interest. The project is at an early stage, so please open an issue before starting anything large.
 
-- Run `bun run check` and `bun run test` before opening a pull request.
-- Every behaviour change needs a test.
-- `@canvasforge/core` must stay free of DOM, PixiJS and Three.js imports.
-- Render paths must be deterministic: no wall-clock time, no `requestAnimationFrame`, no unseeded randomness. Time comes from the frame number only.
-- After changing the schema, run `bun run schema:gen` and commit the result.
+## Setup
+
+The repository is a Bun workspace (`packages/*`, `apps/*`), TypeScript strict ESM, tested with Vitest.
+
+```sh
+bun install
+```
+
+## Before opening a pull request
+
+```sh
+bun run check          # tsc -b, guard-script type-check, schema freshness, dependency graph, determinism guard, lint
+bun run test           # unit tests (Node)
+bun run test:scripts   # tests of the guard scripts (bun test)
+bun run test:browser   # renderer tests in headless Chromium (heavy, see below)
+```
+
+CI (`.github/workflows/ci.yml`) runs each gate as its own step (`tsc -b`, `typecheck:scripts`, `schema:check`, `lint`, `check:deps`, `check:determinism`, `test:scripts`, then `test:all` for unit and browser tests). A failing gate does not stop the later ones, so one run shows every failure.
+
+- Every behaviour change needs a test. Assert exact values wherever the result is deterministic.
+- Every exported function, type and constant gets JSDoc that states units and edge cases.
+- Style: tabs, single quotes, explicit export types; relative imports inside `@canvasforge/core` use the `.js` suffix.
+
+## The quality gates
+
+### Lint
+
+`bun run lint` runs ESLint (flat config in `eslint.config.js`) with typescript-eslint's recommended rules. Unused variables, parameters and caught errors are allowed when their name starts with `_`.
+
+The config also carries one `no-restricted-imports` block per package, generated from the dependency graph, so an editor flags a forbidden import as you type it.
+
+### Guard-script type-check (`bun run typecheck:scripts`)
+
+The guard scripts, their tests (`scripts/test/`) and `eslint.config.js` sit outside the `tsc -b` package graph, and Bun does not type-check what it runs. `scripts/test/tsconfig.json` type-checks them (no emit, `checkJs` for the ESLint config).
+
+### Dependency graph (`bun run check:deps`)
+
+`scripts/check-deps.ts` enforces the package graph from `docs/implementation-plan.md` §2.1. The graph itself is the `DEPENDENCY_GRAPH` table in `eslint.config.js`, shared by ESLint and the script. It reads every `packages/*/package.json` and every import in `packages/*/src` (static, `import type`, every `export … from` form including `export * as ns from`, `require()`, `import('x')` types and `import()` with a string literal; symlinked folders and `.jsx` files included) and fails when:
+
+- a package imports a third-party module that is not in its `dependencies` or `peerDependencies` (devDependencies do not count, because consumers never install them);
+- a package imports, or declares, an `@canvasforge/*` package outside its allowed edges;
+- a package imports a third-party module its graph row forbids (for example `pixi.js`, `@pixi/*`, `three-*` or `@mediabunny/*` in core) or does not allow (renderer-pixi may use only `pixi.js` and `pixi-filters`; exporter-svg only `opentype.js`);
+- browser-side code imports a Node built-in (`node:*`, `fs`, …). Only `render-server` may. The built-in list is Node's, hard-coded, so `ws` or `undici` count as ordinary packages that must be declared;
+- any package imports a Bun runtime module (`bun`, `bun:*`) or a URL or protocol specifier (`https:`, `npm:`, `jsr:`, `data:`, …);
+- a `package.json` is not valid JSON or not an object;
+- a new package has no row in the table;
+- workspace dependencies form a cycle.
+
+Adding a package or an edge means changing the table on purpose, in the same pull request, with a reason.
+
+### Determinism guard (`bun run check:determinism`)
+
+Render and evaluation code must give the same pixels for the same document and frame number (RNF-03). Time comes from the frame number only; randomness comes from `mulberry32(seed)` only. `scripts/check-determinism.ts` parses `packages/core/src` (except `store/` and `clock.ts`, which own the only allowed clocks), `packages/renderer-pixi/src` and `packages/exporter-svg/src`, and fails with `file:line:col` on `Date.now`, `Date()`, `new Date(...)` (only a single numeric epoch-milliseconds argument is accepted: the multi-argument form and offset-free strings are read in local time), `performance.now` / `timeOrigin`, `Math.random`, `crypto.randomUUID` / `getRandomValues`, `Temporal.Now`, `process.hrtime`, `requestAnimationFrame`, `requestIdleCallback`, `setTimeout`, `setInterval` and `setImmediate`. Globals are seen through `globalThis` / `window` / `self` (dotted or bracketed) and through casts. Aliasing `Date`, `Math`, `performance`, `crypto` or `Temporal` (`const M = Math`, `const { random } = Math`, `Math[key]`) is flagged too, because it would hide the uses above.
+
+If a use truly cannot affect output, add an entry to `DETERMINISM_ALLOWLIST` in the script with the file, the token and the reason. An entry that stops matching fails the check, so remove it when the code goes.
+
+### Schema freshness
+
+After changing the document schema, run `bun run schema:gen` and commit `docs/schema/canvasforge-document-1.0.json`; `bun run schema:check` fails while it is stale.
+
+## Heavy tests
+
+Browser tests (`bun run test:browser`, `bun run test:all`), full builds and benchmarks launch Chromium with software WebGL and use a lot of CPU. Run them one at a time, and on a shared machine run them through whatever job queue or lease the machine provides rather than in parallel with other heavy work. Run a single file while iterating:
+
+```sh
+bunx vitest run --project renderer-pixi packages/renderer-pixi/test/render.test.ts
+```
+
+The first run needs a browser: `bunx playwright install chromium`.
+
+## Golden images
+
+Renderer golden PNGs are compared with a small pixel tolerance. When a rendering change is intended, regenerate the affected goldens, look at every changed image before committing it, and say why it changed in the pull request. How to regenerate them (delete the file, or run with the update environment variable) is described in the comment at the top of `packages/renderer-pixi/test/golden.test.ts`.
+
+## Changesets and releases
+
+Public packages are versioned with [Changesets](https://github.com/changesets/changesets). A pull request that changes a published package's behaviour or API adds a changeset:
+
+```sh
+bun run changeset
+```
+
+Before `1.0.0`, features and breaking changes are `minor` bumps and fixes are `patch` bumps. Commit the generated `.changeset/*.md` file with your change. Versioning (`changeset version`) and publishing happen in the release workflow only; never run them by hand. `@canvasforge/exporter-svg` is in the config's `ignore` list until its first release, so a core release does not bump it. See `.changeset/README.md`.
+
+## Architecture rules
+
+- `@canvasforge/core` must stay free of DOM, PixiJS and Three.js imports; it runs in browsers, Node, Bun and Workers.
+- Render paths must be deterministic: no wall-clock time, no `requestAnimationFrame`, no unseeded randomness.
+- Package dependencies follow the graph in `docs/implementation-plan.md` §2.1.

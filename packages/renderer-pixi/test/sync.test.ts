@@ -11,7 +11,6 @@ import {
 	type DocumentStore
 } from '@canvasforge/core';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createRenderer } from '../src/index.js';
 import { cleanup, doc, expectPixel, identity, layer, makeRenderer, memoryAssets, rect, scene } from './helpers.js';
 
 afterEach(cleanup);
@@ -207,47 +206,7 @@ describe('determinism', () => {
 	});
 });
 
-describe('extract, resize and lifecycle', () => {
-	it('extracts a PNG at scale 2 with doubled dimensions', async () => {
-		const renderer = await makeRenderer();
-		renderer.setDocument(doc([scene('s', [rect('r', { width: 32, height: 64 })])]));
-		await renderer.renderAt(0);
-		const blob = await renderer.extract({ format: 'png', scale: 2 });
-		expect(blob.type).toBe('image/png');
-		const bitmap = await createImageBitmap(blob);
-		expect([bitmap.width, bitmap.height]).toEqual([128, 128]);
-		const canvas = new OffscreenCanvas(128, 128);
-		const context = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
-		context.drawImage(bitmap, 0, 0);
-		expect([...context.getImageData(32, 64, 1, 1).data]).toEqual([255, 0, 0, 255]);
-		expect([...context.getImageData(96, 64, 1, 1).data]).toEqual([0, 0, 0, 255]);
-		// The on-screen frame is untouched by the scaled export.
-		expect((await renderer.readPixels()).width).toBe(64);
-	});
-
-	it('extracts jpeg and webp at scale 1', async () => {
-		const renderer = await makeRenderer();
-		renderer.setDocument(doc([scene('s', [])]));
-		await renderer.renderAt(0);
-		const jpeg = await renderer.extract({ format: 'jpeg', quality: 0.9 });
-		expect(jpeg.type).toBe('image/jpeg');
-		const webp = await renderer.extract({ format: 'webp' });
-		expect(webp.type).toBe('image/webp');
-		const bitmap = await createImageBitmap(await renderer.extract());
-		expect([bitmap.width, bitmap.height]).toEqual([64, 64]);
-	});
-
-	it('rejects reads before the first render and renders before setDocument', async () => {
-		const renderer = await makeRenderer();
-		await expect(renderer.readPixels()).rejects.toThrow('nothing rendered yet');
-		await expect(renderer.extract()).rejects.toThrow('nothing rendered yet');
-		await expect(renderer.renderAt(0)).rejects.toThrow('call setDocument() first');
-		renderer.setDocument(doc([scene('s', [])]));
-		await expect(renderer.extract({ scale: 0 })).rejects.toThrow('nothing rendered yet');
-		await renderer.renderAt(0);
-		await expect(renderer.extract({ scale: -1 })).rejects.toThrow('invalid extract scale -1');
-	});
-
+describe('resize and lifecycle', () => {
 	it('resizes canvas and frame', async () => {
 		const renderer = await makeRenderer();
 		renderer.setDocument(doc([scene('s', [rect('r', { width: 64, height: 64 })])]));
@@ -308,24 +267,6 @@ describe('extract, resize and lifecycle', () => {
 		expect(renderer.getErrors()).toEqual([]);
 		expect(assets.calls).toEqual(['img']);
 	});
-
-	it('survives 30 create/destroy cycles', async () => {
-		const errors: unknown[] = [];
-		for (let i = 0; i < 30; i++) {
-			try {
-				const renderer = await createRenderer({ width: 64, height: 64, assets: memoryAssets(), fonts: { ensure: async () => {} } });
-				renderer.setDocument(doc([scene('s', [rect('r', { mask: { nodeId: 'm' } }), rect('m'), rect('b', { filters: [{ type: 'blur', strength: 2 }] })])]));
-				await renderer.renderAt(0);
-				if (i === 29) expectPixel(await renderer.readPixels(), 8, 8, [255, 0, 0, 255]);
-				renderer.destroy();
-				renderer.destroy();
-				expect(() => renderer.setDocument(doc([scene('s', [])]))).toThrow('renderer destroyed');
-			} catch (error) {
-				errors.push(error);
-			}
-		}
-		expect(errors).toEqual([]);
-	}, 120_000);
 });
 
 describe('review regressions: masks and time', () => {

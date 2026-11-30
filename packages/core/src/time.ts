@@ -92,9 +92,9 @@ export function frameCount(durationMs: Ms, fps: Fps): number {
 	return Math.max(1, Math.round((durationMs * fps) / 1000));
 }
 
-/** `MM:SS.d`, or `S+FF` (seconds plus frames) for animation timing sheets. */
+/** `MM:SS.d`, or `S+FF` (seconds plus frames) for animation timing sheets. A non-finite or negative time formats as zero. */
 export function formatTimecode(ms: Ms, mode: 'clock' | 'sec_frames' = 'clock', fps: Fps = 24): string {
-	const safe = Math.max(0, ms);
+	const safe = Number.isFinite(ms) ? Math.max(0, ms) : 0;
 	if (mode === 'sec_frames') {
 		const frames = Math.round((safe * fps) / 1000);
 		return `${Math.floor(frames / fps)}+${String(frames % fps).padStart(2, '0')}`;

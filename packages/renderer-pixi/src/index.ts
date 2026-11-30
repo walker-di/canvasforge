@@ -5,7 +5,8 @@ export {
 	type PixelData,
 	type RenderOptions,
 	type Renderer,
-	type RendererOptions
+	type RendererOptions,
+	type RendererStats
 } from './renderer.js';
 export { createBrowserFontLoader, fontRequestKey, type AssetLoader, type FontLoader, type FontRequest } from './fonts.js';
 export { CANVAS_MEASURER_CACHE_LIMIT, createCanvasMeasurer, cssFontString, sanitizeFontFamily } from './measure.js';

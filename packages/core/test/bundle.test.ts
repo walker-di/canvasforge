@@ -5,6 +5,7 @@ import {
 	BUNDLE_LIMITS,
 	BundleError,
 	MIME_FALLBACK_EXTENSION,
+	assertSelfContained,
 	assetPathFromSrc,
 	extensionForMime,
 	packBundle,
@@ -645,5 +646,39 @@ describe('BundleError', () => {
 		const withIssues = new BundleError('invalid_document', 'bad', [{ path: 'a', message: 'b' }]);
 		expect(withIssues.issues).toEqual([{ path: 'a', message: 'b' }]);
 		expect(withIssues).toBeInstanceOf(Error);
+	});
+});
+
+describe('assertSelfContained', () => {
+	it('returns normally for bundle-local assets and for documents without assets', () => {
+		expect(assertSelfContained(docWithAssets([asset('a', 'asset:assets/a.png')]))).toBeUndefined();
+		expect(assertSelfContained(doc([scene('s1', 1000)]))).toBeUndefined();
+	});
+
+	it('throws not_self_contained with exactly the selfContainedIssues, in sorted id order', () => {
+		const input = docWithAssets([
+			asset('z', 'https://cdn.example.com/z.png'),
+			asset('a', 'asset:assets/a.png'),
+			asset('m', 'blob:abc')
+		]);
+		let caught: unknown;
+		try {
+			assertSelfContained(input);
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(BundleError);
+		const error = caught as BundleError;
+		expect(error.code).toBe('not_self_contained');
+		expect(error.message).toBe('bundle references assets outside itself');
+		expect(error.issues).toEqual(selfContainedIssues(input));
+		expect(error.issues?.map((issue) => issue.path)).toEqual(['assets.m.src', 'assets.z.src']);
+	});
+
+	it('does not mutate the document', () => {
+		const input = docWithAssets([asset('a', 'data:image/png;base64,AA==')]);
+		const before = structuredClone(input);
+		expect(() => assertSelfContained(input)).toThrow(BundleError);
+		expect(input).toEqual(before);
 	});
 });

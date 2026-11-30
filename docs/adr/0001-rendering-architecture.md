@@ -198,3 +198,4 @@ Further differences that come from the body of the implementation plan rather th
 - **Text.** `HTMLText` is not used; one shared layout module feeds PixiJS, SVG and PDF.
 - **Interaction overlay.** The draft's `OverlayLayer` inside the PixiJS tree became a DOM/SVG overlay above the canvas.
 - **SSRF.** URL allow/deny filtering became self-contained `.cfz` bundles and a container without outbound network access.
+- **Schema source of truth.** The plan said "zod first, types inferred". Milestone 1 keeps hand-written TypeScript types (with the JSDoc users read) and declares the zod schema as `z.ZodType<CFDocument>`, so a schema whose output drifts from the types fails to compile. The published JSON Schema is still generated from zod.

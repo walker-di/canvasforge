@@ -12,12 +12,14 @@ export default defineConfig({
 			{
 				test: {
 					name: 'core',
-					include: ['packages/core/test/**/*.test.ts'],
+					include: ['packages/core/test/**/*.test.ts', 'packages/exporter-svg/test/**/*.test.ts'],
 					environment: 'node'
 				}
 			},
 			{
 				resolve: { alias: { '@canvasforge/core': coreSource } },
+				// Browser tests cannot read process.env; golden.test.ts uses this to fail on a missing baseline in CI.
+				define: { __CF_CI__: JSON.stringify(Boolean(process.env.CI)) },
 				test: {
 					name: 'renderer-pixi',
 					include: ['packages/renderer-pixi/test/**/*.test.ts'],

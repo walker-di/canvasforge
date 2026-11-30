@@ -1,6 +1,6 @@
 {
   "name": "@canvasforge/core",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "CanvasForge canonical document schema, timeline and animation maths. No DOM, no renderer.",
   "license": "MIT",
   "type": "module",

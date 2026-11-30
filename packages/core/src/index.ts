@@ -36,6 +36,21 @@ export {
 	type TimelineSegment
 } from './time.js';
 export { mulberry32 } from './random.js';
+export {
+	MAX_MIGRATION_STEPS,
+	MIGRATIONS,
+	migrate,
+	parseAnyVersion,
+	type Migration,
+	type MigrationStep
+} from './migrate.js';
+export {
+	createTimelineClock,
+	type ClockMode,
+	type FrameScheduler,
+	type TimelineClock,
+	type TimelineClockOptions
+} from './clock.js';
 export * from './store/index.js';
 export * from './scene/index.js';
 export * from './text/index.js';
