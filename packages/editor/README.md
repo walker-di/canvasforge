@@ -1,6 +1,6 @@
 # @canvasforge/editor
 
-Framework-free editor controller for CanvasForge (plan §2.11, CF-107, CF-201, CF-202). It wires a document store (`@canvasforge/core`), a realtime timeline clock, a PixiJS renderer (`@canvasforge/renderer-pixi`) and the stage's direct manipulation (`@canvasforge/interaction`: selection, handles, smart guides and snapping, marquee, grouping, keyboard commands) into one object that UI bindings (`@canvasforge/svelte`, `@canvasforge/react`) drive.
+Framework-free editor controller for CanvasForge (plan §2.11, CF-107, CF-201, CF-202, CF-203). It wires a document store (`@canvasforge/core`), a realtime timeline clock, a PixiJS renderer (`@canvasforge/renderer-pixi`) and the stage's direct manipulation (`@canvasforge/interaction`: selection, handles, smart guides and snapping, crop, marquee, grouping, keyboard commands) into one object that UI bindings (`@canvasforge/svelte`, `@canvasforge/react`) drive.
 
 `pixi.js` `^8.23.0` is a peer dependency.
 
@@ -59,6 +59,7 @@ Rejects when the document has no scene, the resolution is not a positive number,
 | `seek(ms)` | Document time, clamped. The active scene follows the playhead. `RangeError` when not finite. |
 | `play()` / `pause()` / `togglePlay()` | Play restarts from 0 at the end. Playback stops by itself at the end (no loop). |
 | `undo()` / `redo()` | Internal history only; return `false` when nothing happened. During a stage drag that edits the document (move, resize, rotate, skew) they cancel the drag instead (returning `true`, or `false` with external history); a marquee, pan or press below the drag threshold is cancelled and the undo/redo still runs. |
+| `beginCrop(id?)` / `endCrop()` / `resetCrop(id?)` | Crop mode on the stage (CF-203; see `@canvasforge/interaction`): `beginCrop` defaults to the only selected node and returns `false` without an interaction, while playing, or for a node that cannot be cropped (`cropBlocker`). `resetCrop` removes the crop of `id` (default: the node in crop mode, else the only selected node) in one `crop` transaction and works without an interaction. |
 | `replaceDocument(doc)` | `store.replace` (history reset) + `renderer.setDocument`. |
 | `mount(el)` / `unmount()` | Move the canvas (and the overlay) into `el` / take them out. With `'fit'`, a `ResizeObserver` refits on mount resize. A statically positioned `el` is made `position: relative` while mounted, so the overlay can sit exactly over the canvas. `unmount` cancels a drag and keeps the selection. |
 | `commands` | Scene-strip commands, below. |
@@ -69,7 +70,7 @@ Rejects when the document has no scene, the resolution is not a positive number,
 
 ### `EditorState`
 
-`document`, `activeSceneId`, `activeSceneIndex`, `mode` (`'play'` exactly while playing, else `'edit'`), `timeMs` (document time), `sceneLocalMs`, `zoom` (`number | 'fit'`, as set), `displayScale` (effective CSS scale, resolves `'fit'`), `canUndo`, `canRedo`, `playing`, `durationMs`, `selection` (selected node ids, empty without an interaction), `enteredGroupId`, `tool` (`'select' \| 'pan'`), `snapping` (smart-guide snapping on or off), `revision` (+1 per published state; one change publishes once). Hover does not publish a state; selection, entered group, tool and the start and end of a drag do.
+`document`, `activeSceneId`, `activeSceneIndex`, `mode` (`'play'` exactly while playing, else `'edit'`), `timeMs` (document time), `sceneLocalMs`, `zoom` (`number | 'fit'`, as set), `displayScale` (effective CSS scale, resolves `'fit'`), `canUndo`, `canRedo`, `playing`, `durationMs`, `selection` (selected node ids, empty without an interaction), `enteredGroupId`, `tool` (`'select' \| 'crop' \| 'pan'`), `cropTarget` (the node in crop mode, or `null`), `snapping` (smart-guide snapping on or off), `revision` (+1 per published state; one change publishes once). Hover does not publish a state; selection, entered group, tool and the start and end of a drag do.
 
 ### Commands
 
@@ -96,7 +97,7 @@ Each command is one store transaction with core's label; arguments are validated
 
 ## Re-exports for bindings
 
-UI bindings may import only `@canvasforge/editor` and `@canvasforge/storyboard` (plan §2.1), so this package re-exports what they need: from core `findNode`, `HistoryEntry`, `CFDocument`, `Scene`, `Layer`, `Node`, `Transition`, `CFPatch`, `PatchSource`, `DocumentStore`, `TimelineClock`, `FrameScheduler`, `TextMeasurer`, `AssetRef`, `Color`, `Id`, `Ms`, `Fps`, `TimelineSegment`, `ResolvedFrame`, `ParseResult`, `ValidationIssue`, `CommandError`, `CommandErrorCode`, `formatTimecode`, `totalDurationMs`, `resolveTimeline`, `resolveFrame`, `frameToMs`, `frameCount`, `parseDocument`, `parseAnyVersion`, `MIN_SCENE_DURATION_MS`, `MAX_SCENE_DURATION_MS`, `TIMED_TRANSITION_KINDS`, `DIRECTIONAL_TRANSITION_KINDS`; from renderer-pixi `createRenderer`, `createBrowserFontLoader`, `AssetLoader`, `FontLoader`, `FontRequest`, `Renderer`, `RendererOptions`, `RenderOptions`, `ExtractOptions`, `PixelData`, `RendererStats`; from interaction `defaultInteractionMessages`, `Interaction`, `InteractionState`, `InteractionTool`, `InteractionGestureKind`, `InteractionOptions`, `InteractionMessages`, `InteractionMessageOverrides`, `KeyCommand`, `KeyLike`, `SnapHook`, `SnapProposal`.
+UI bindings may import only `@canvasforge/editor` and `@canvasforge/storyboard` (plan §2.1), so this package re-exports what they need: from core `findNode`, `HistoryEntry`, `CFDocument`, `Scene`, `Layer`, `Node`, `Transition`, `NormRect`, `CFPatch`, `PatchSource`, `DocumentStore`, `TimelineClock`, `FrameScheduler`, `TextMeasurer`, `AssetRef`, `Color`, `Id`, `Ms`, `Fps`, `TimelineSegment`, `ResolvedFrame`, `ParseResult`, `ValidationIssue`, `CommandError`, `CommandErrorCode`, `formatTimecode`, `totalDurationMs`, `resolveTimeline`, `resolveFrame`, `frameToMs`, `frameCount`, `parseDocument`, `parseAnyVersion`, `MIN_SCENE_DURATION_MS`, `MAX_SCENE_DURATION_MS`, `TIMED_TRANSITION_KINDS`, `DIRECTIONAL_TRANSITION_KINDS`; from renderer-pixi `createRenderer`, `createBrowserFontLoader`, `AssetLoader`, `FontLoader`, `FontRequest`, `Renderer`, `RendererOptions`, `RenderOptions`, `ExtractOptions`, `PixelData`, `RendererStats`; from interaction `cropBlocker`, `CropBlocker`, `defaultInteractionMessages`, `Interaction`, `InteractionState`, `InteractionTool`, `InteractionGestureKind`, `InteractionOptions`, `InteractionMessages`, `InteractionMessageOverrides`, `KeyCommand`, `KeyLike`, `SnapHook`, `SnapProposal`.
 
 `createMemoryAssetLoader(map)` builds an `AssetLoader` from `{ [assetId]: Uint8Array | Blob | url }`.
 
@@ -107,4 +108,4 @@ UI bindings may import only `@canvasforge/editor` and `@canvasforge/storyboard` 
 
 ## Not yet
 
-Crop (CF-203), inline text editing (CF-204), panels (CF-208), clipboard, media, SVG/PDF/video export, and scene thumbnails.
+Inline text editing (CF-204), panels (CF-208), clipboard, media, SVG/PDF/video export, and scene thumbnails.

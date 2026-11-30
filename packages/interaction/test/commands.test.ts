@@ -28,6 +28,10 @@ describe('resolveKeyCommand', () => {
 	const key = (k: string, extra: Partial<KeyLike> = {}): KeyLike => ({ key: k, ...extra });
 	it.each([
 		[key('Escape'), { type: 'escape' }],
+		[key('Enter'), { type: 'enter' }],
+		[key('Enter', { shiftKey: true }), null],
+		[key('Enter', { ctrlKey: true }), null],
+		[key('Enter', { altKey: true }), null],
 		[key('Delete'), { type: 'delete' }],
 		[key('Backspace'), { type: 'delete' }],
 		[key('ArrowLeft'), { type: 'nudge', dx: -1, dy: 0 }],

@@ -1,4 +1,4 @@
-// @canvasforge/interaction: direct manipulation for CanvasForge (plan §2.5, CF-201, CF-202).
+// @canvasforge/interaction: direct manipulation for CanvasForge (plan §2.5, CF-201, CF-202, CF-203).
 // Pure modules (hit testing, selection boxes, transform maths, keyboard commands) run anywhere;
 // `createInteraction` is the DOM layer (overlay SVG, pointer and keyboard handling).
 export {
@@ -108,6 +108,35 @@ export {
 	type NudgeOptions,
 	type ReorderDirection
 } from './commands.js';
+export {
+	CROP_CORNERS,
+	CROP_DECIMALS,
+	CROP_LABEL,
+	CROP_TIDY_PX,
+	MIN_CROP_SOURCE_PX,
+	cropBlocker,
+	cropFit,
+	cropFrameOf,
+	cropFromExtent,
+	cropHistoryTarget,
+	cropLayout,
+	cropSourceSize,
+	nudgeCrop,
+	panCrop,
+	rectCorner,
+	resetCrop,
+	sameCropRect,
+	scaleCrop,
+	tidyCrop,
+	writeCrop,
+	type CropBlocker,
+	type CropCorner,
+	type CropFit,
+	type CropFrame,
+	type CropLayout,
+	type NudgeCropOptions,
+	type ScaleCropOptions
+} from './crop.js';
 export { DEFAULT_BIG_NUDGE_PX, DEFAULT_NUDGE_PX, resolveKeyCommand, type KeyCommand, type KeyLike, type KeyOptions } from './keyboard.js';
 export {
 	defaultInteractionMessages,
@@ -117,6 +146,7 @@ export {
 	type InteractionMessages
 } from './messages.js';
 export {
+	CROP_SHADE_OPACITY,
 	GUIDE_STROKE,
 	OVERLAY_HALO,
 	OVERLAY_STROKE,

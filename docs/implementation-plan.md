@@ -521,64 +521,66 @@ The first production user of the engine is the AI Maker Lab Storyboard (https://
 
 Sizes: S ≤ 2 days, M ≤ 1 week, L ≤ 2 weeks, for one engineer. Lanes can run in parallel: **K** core/exporters, **R** rendering, **E** editor/UI, **V** video, **I** infra.
 
-### Milestone 0 — set-up and spikes (week 1)
+**Progress** (updated as items land): ✅ done · 🟡 in progress · ⬜ not started. 11 of 41 items done, 3 in progress.
 
-- `CF-001` — Create repo and scaffold (S, I): workspaces, tsconfig, lint graph rule, CI skeleton, licence files; owner creates the GitHub repo and npm org.
-- `CF-002` — Import the draft (S, K): prototype HTML into `docs/prototype/` (download from the Gemini canvas "コード" tab), PRD/ADR/plan rewritten in English with the §0.4 corrections.
-- `CF-003…008` — Spikes S1–S6 (S each; R, V, I): notes in `docs/spikes/`, decisions recorded in the ADR.
+### Milestone 0 — set-up and spikes (week 1) — 1/3 done, 2 in progress
 
-### Milestone 1 — foundation (weeks 2–4) → `0.1.0`
+- ✅ `CF-001` — Create repo and scaffold (S, I): workspaces, tsconfig, lint graph rule, CI skeleton, licence files; owner creates the GitHub repo and npm org.
+- 🟡 `CF-002` — Import the draft (S, K): prototype HTML into `docs/prototype/` (download from the Gemini canvas "コード" tab), PRD/ADR/plan rewritten in English with the §0.4 corrections. Progress: PRD, ADR and plan are in `docs/`; the prototype HTML is not imported yet.
+- 🟡 `CF-003…008` — Spikes S1–S6 (S each; R, V, I): notes in `docs/spikes/`, decisions recorded in the ADR. Progress: S5 done (`docs/spikes/s5-text-parity.md`); S1–S4 and S6 not run yet.
 
-- `CF-101` — Schema + parse + JSON Schema generation (M, K). Accept: §2.2 types, reject table, generated file in CI.
-- `CF-102` — Store, commands, undo/redo (M, K). Accept: apply/undo/redo equality for every command; coalescing rule.
-- `CF-103` — Timeline, clock, keyframe sampling, effects (M, K). Accept: animatic parity table.
-- `CF-104` — Text layout module + browser and OpenType measurers (L, K). Accept: S5 fixtures snapshot.
-- `CF-105` — Pixi renderer: shapes, paths, images, text, groups, layers, patch sync (L, R). Accept: goldens, patch-sync = full-sync.
-- `CF-106` — Image export (S, R). Accept: PNG/JPEG/WebP at 1×, 2×.
-- `CF-107` — Editor controller + Svelte `Stage` + minimal Studio shell with scene strip (M, E). Status: done. Shipped `@canvasforge/editor` (`createEditor`: store, realtime clock, renderer, coalesced rendering, scene commands with undo/redo, PNG/JSON export, Svelte-store `subscribe`), `@canvasforge/svelte` (`Studio`, `Stage`, `SceneStrip`, `PlaybackBar`, `EditorProvider`, `useEditor`/`setEditorContext`/`editorState`, `en`/`ja`/`pt-BR` messages, CSS-variable theming) and a minimal `apps/studio` (SvelteKit static, three-scene demo; CI builds it, the Pages deploy stays with CF-503). `svelte-check` is part of `bun run check`; ESLint and `check:deps` read `.svelte` scripts. `Studio` is embeddable: no page landmarks, heading level via `headingLevel` (default 2), page-level shortcuts only after the user engages it unless `pageShortcuts` is set, and undo shortcuts pass through with `history: 'external'`. Deferred: scene thumbnails in the strip; selection, panels, media and the 6-cut showcase stay with their own tasks.
+### Milestone 1 — foundation (weeks 2–4) → `0.1.0` — 7/7 done
 
-### Milestone 2 — editing (weeks 5–7) → `0.2.0`
+- ✅ `CF-101` — Schema + parse + JSON Schema generation (M, K). Accept: §2.2 types, reject table, generated file in CI.
+- ✅ `CF-102` — Store, commands, undo/redo (M, K). Accept: apply/undo/redo equality for every command; coalescing rule.
+- ✅ `CF-103` — Timeline, clock, keyframe sampling, effects (M, K). Accept: animatic parity table.
+- ✅ `CF-104` — Text layout module + browser and OpenType measurers (L, K). Accept: S5 fixtures snapshot.
+- ✅ `CF-105` — Pixi renderer: shapes, paths, images, text, groups, layers, patch sync (L, R). Accept: goldens, patch-sync = full-sync.
+- ✅ `CF-106` — Image export (S, R). Accept: PNG/JPEG/WebP at 1×, 2×.
+- ✅ `CF-107` — Editor controller + Svelte `Stage` + minimal Studio shell with scene strip (M, E). Status: done. Shipped `@canvasforge/editor` (`createEditor`: store, realtime clock, renderer, coalesced rendering, scene commands with undo/redo, PNG/JSON export, Svelte-store `subscribe`), `@canvasforge/svelte` (`Studio`, `Stage`, `SceneStrip`, `PlaybackBar`, `EditorProvider`, `useEditor`/`setEditorContext`/`editorState`, `en`/`ja`/`pt-BR` messages, CSS-variable theming) and a minimal `apps/studio` (SvelteKit static, three-scene demo; CI builds it, the Pages deploy stays with CF-503). `svelte-check` is part of `bun run check`; ESLint and `check:deps` read `.svelte` scripts. `Studio` is embeddable: no page landmarks, heading level via `headingLevel` (default 2), page-level shortcuts only after the user engages it unless `pageShortcuts` is set, and undo shortcuts pass through with `history: 'external'`. Deferred: scene thumbnails in the strip; selection, panels, media and the 6-cut showcase stay with their own tasks.
 
-- `CF-201` — Selection, handles, rotate/skew, marquee, grouping (L, E). Status: done. Shipped core store gestures (`beginGesture`: live updates with patch source `gesture`, exactly one history entry on commit as a minimal diff, exact cancel, never coalesced; `transact`/`undo`/`redo`/`clearHistory` throw `StoreError` `gesture_active` during a gesture, `replace` ends it) and `@canvasforge/interaction` (depends on core only): pure hit testing (exact ellipses, oriented boxes, clip windows, hidden/locked layers, outermost-group / entered-group / Ctrl-deep levels), marquee, selection boxes, move/resize/rotate/skew maths (Shift axis lock and ratio, Alt from centre, flips for path/group/audio, 1 px clamp for sized nodes, magnetic 15° and Shift 45° rotation, ±80° skew, keyframe upsert at the stage time for animated transform fields, `snap` hook for CF-202), selection commands and the shortcut table, and `createInteraction` (SVG overlay outside the canvas, so exports never contain it; one gesture per drag; Escape, `pointercancel` and lost capture cancel; aria-live announcements; focusable viewport). `@canvasforge/editor` owns an interaction over an overlay it lays exactly over the canvas (`interactive`, `interaction`, `handleKeydown`, `EditorState.selection`/`enteredGroupId`/`tool`, a `commit` event; undo, redo and scene commands cancel a drag first). `@canvasforge/svelte`: the Studio routes keys to the editor first, has Group / Ungroup / Delete selected buttons and announces the selection in its status line (`en`/`ja`/`pt-BR`); the Stage is `role="group"`. The Studio demo has a group, a rotated node and an ellipse in scenes 1 and 2. Drags round what they write (0.01 px, 0.001°, 1e-4 scale). Deferred: smart guides and snapping (CF-202), crop (CF-203), inline text (CF-204), clipboard copy/paste, Studio tool switcher for `pan`, Playwright tests against `apps/studio` itself (the browser tests drive `<Studio>` in Vitest).
-- `CF-202` — Smart guides and snapping (M, E). Status: done. Shipped the pure `smart-guides` module in `@canvasforge/interaction` (`collectSnapTargets` once per gesture: the canvas edges and centre plus the axis-aligned bounds of every other drawn node at the stage time, excluding the selected nodes that move, their descendants and their ancestor groups; locked nodes (selected ones included) and `guide`-role layers count, since the editor shows guide layers while editing; `snapMove`, `snapResize`, `smartSnap`, `createSnapHook`) plugged into the CF-201 `snap` hook: per-axis snapping within 6 screen px (scene threshold = 6 / display scale), ties to the smaller distance, then edge-to-edge over centres, then the lower line; the Shift axis lock keeps the locked axis at exactly 0; resize snaps only the edges the handle moves (both with Alt) and only for axis-aligned boxes (multi-selection, or one node at a multiple of 90° without skew), with Shift on a corner matching the edges where the ratio puts them, snapping the closer axis and letting the ratio drive the other; an `autoHeight` text node snaps only its width edges (`SnapProposal.lockHeight`); the snap uses the box of the members that move, so a locked member of the selection never drives it (and a selection with a locked member does not snap on resize); equal spacing for moves (between two neighbours, or continuing the gap of a neighbour pair on either side; neighbours must overlap the box on the other axis; an alignment at least as close wins, and the hint is still reported when that alignment lands the box exactly at equal spacing); Ctrl/Cmd during a move or corner resize disables it; keyboard nudges never snap. `createInteraction` snaps by default (`smartGuides`, `setSnapping`, `InteractionState.snapping`; a host `snap` hook replaces the built-in guides and also follows `setSnapping`), collects targets when the drag starts and draws guide lines and equal-spacing markers in `GUIDE_STROKE` over the halo while dragging (cleared on commit and cancel, never announced, never in the canvas). At a fractional stage time an animated field's keyframe (written at the whole ms) gets the value that makes the field equal the edit at the stage time, so a snapped edge is drawn on its guide. `@canvasforge/editor`: `snapping` option, `setSnapping`, `EditorState.snapping`. `@canvasforge/svelte`: a "Snap to guides" toggle (`aria-pressed`, from the options until the editor is ready, disabled while playing, `en`/`ja`/`pt-BR`). Deferred: snapping of rotated (non-90°) boxes on resize, rotation and skew handles; equal-size hints; spacing hints for resize; guides from scene-level ruler guides (no such model yet); resize snapping of a selection that contains a locked member; the 1 px size clamp can stop an edge short of its target.
-- `CF-203` — Non-destructive crop (S, E).
-- `CF-204` — Inline rich text editing with runs and IME (L, E).
-- `CF-205` — Filters, chroma key, masks (M, R).
-- `CF-206` — SVG import (sanitise, classify, vector/texture) + recolour (M, R).
-- `CF-207` — `toSVG` exporter (L, K).
-- `CF-208` — Panels: Elements, Layers, Inspector (L, E).
-- `CF-209` — Templates and variables (S, K).
+### Milestone 2 — editing (weeks 5–7) → `0.2.0` — 3/9 done
 
-### Milestone 3 — time, video, 3D (weeks 8–11) → `0.3.0`
+- ✅ `CF-201` — Selection, handles, rotate/skew, marquee, grouping (L, E). Status: done. Shipped core store gestures (`beginGesture`: live updates with patch source `gesture`, exactly one history entry on commit as a minimal diff, exact cancel, never coalesced; `transact`/`undo`/`redo`/`clearHistory` throw `StoreError` `gesture_active` during a gesture, `replace` ends it) and `@canvasforge/interaction` (depends on core only): pure hit testing (exact ellipses, oriented boxes, clip windows, hidden/locked layers, outermost-group / entered-group / Ctrl-deep levels), marquee, selection boxes, move/resize/rotate/skew maths (Shift axis lock and ratio, Alt from centre, flips for path/group/audio, 1 px clamp for sized nodes, magnetic 15° and Shift 45° rotation, ±80° skew, keyframe upsert at the stage time for animated transform fields, `snap` hook for CF-202), selection commands and the shortcut table, and `createInteraction` (SVG overlay outside the canvas, so exports never contain it; one gesture per drag; Escape, `pointercancel` and lost capture cancel; aria-live announcements; focusable viewport). `@canvasforge/editor` owns an interaction over an overlay it lays exactly over the canvas (`interactive`, `interaction`, `handleKeydown`, `EditorState.selection`/`enteredGroupId`/`tool`, a `commit` event; undo, redo and scene commands cancel a drag first). `@canvasforge/svelte`: the Studio routes keys to the editor first, has Group / Ungroup / Delete selected buttons and announces the selection in its status line (`en`/`ja`/`pt-BR`); the Stage is `role="group"`. The Studio demo has a group, a rotated node and an ellipse in scenes 1 and 2. Drags round what they write (0.01 px, 0.001°, 1e-4 scale). Deferred: smart guides and snapping (CF-202), crop (CF-203), inline text (CF-204), clipboard copy/paste, Studio tool switcher for `pan`, Playwright tests against `apps/studio` itself (the browser tests drive `<Studio>` in Vitest).
+- ✅ `CF-202` — Smart guides and snapping (M, E). Status: done. Shipped the pure `smart-guides` module in `@canvasforge/interaction` (`collectSnapTargets` once per gesture: the canvas edges and centre plus the axis-aligned bounds of every other drawn node at the stage time, excluding the selected nodes that move, their descendants and their ancestor groups; locked nodes (selected ones included) and `guide`-role layers count, since the editor shows guide layers while editing; `snapMove`, `snapResize`, `smartSnap`, `createSnapHook`) plugged into the CF-201 `snap` hook: per-axis snapping within 6 screen px (scene threshold = 6 / display scale), ties to the smaller distance, then edge-to-edge over centres, then the lower line; the Shift axis lock keeps the locked axis at exactly 0; resize snaps only the edges the handle moves (both with Alt) and only for axis-aligned boxes (multi-selection, or one node at a multiple of 90° without skew), with Shift on a corner matching the edges where the ratio puts them, snapping the closer axis and letting the ratio drive the other; an `autoHeight` text node snaps only its width edges (`SnapProposal.lockHeight`); the snap uses the box of the members that move, so a locked member of the selection never drives it (and a selection with a locked member does not snap on resize); equal spacing for moves (between two neighbours, or continuing the gap of a neighbour pair on either side; neighbours must overlap the box on the other axis; an alignment at least as close wins, and the hint is still reported when that alignment lands the box exactly at equal spacing); Ctrl/Cmd during a move or corner resize disables it; keyboard nudges never snap. `createInteraction` snaps by default (`smartGuides`, `setSnapping`, `InteractionState.snapping`; a host `snap` hook replaces the built-in guides and also follows `setSnapping`), collects targets when the drag starts and draws guide lines and equal-spacing markers in `GUIDE_STROKE` over the halo while dragging (cleared on commit and cancel, never announced, never in the canvas). At a fractional stage time an animated field's keyframe (written at the whole ms) gets the value that makes the field equal the edit at the stage time, so a snapped edge is drawn on its guide. `@canvasforge/editor`: `snapping` option, `setSnapping`, `EditorState.snapping`. `@canvasforge/svelte`: a "Snap to guides" toggle (`aria-pressed`, from the options until the editor is ready, disabled while playing, `en`/`ja`/`pt-BR`). Deferred: snapping of rotated (non-90°) boxes on resize, rotation and skew handles; equal-size hints; spacing hints for resize; guides from scene-level ruler guides (no such model yet); resize snapping of a selection that contains a locked member; the 1 px size clamp can stop an edge short of its target.
+- ✅ `CF-203` — Non-destructive crop (S, E). Status: done. Shipped `placeImage` moved into `@canvasforge/core` (renderer-pixi re-exports it; goldens unchanged) so `@canvasforge/interaction` still depends on core only; the pure `crop` module in `@canvasforge/interaction` (node-local window and source extent consistent with `placeImage` for `fill`, `contain` letterboxing and `cover` centring; `cropFromExtent` inverse that round-trips; `panCrop` clamped so the frame never leaves the source; `scaleCrop` from a corner about the opposite corner or, with Alt, the centre, uniform so the extent keeps its aspect, never larger than the source and never below 1 source px; `cropBlocker`: image or video, unlocked (node, ancestors, layer), positive box, asset with declared `width`/`height`; video crops as `fill`; for `cover` the written crop is the visible region so the renderer's centring is a no-op; `resetCrop`, `nudgeCrop` (a press against the clamp records nothing), crop values rounded to 6 decimals or more per axis at deep zoom so rounding never moves the picture by more than 0.001 node px); crop mode in `createInteraction` (tool `crop`, `beginCrop`/`endCrop`, `InteractionState.cropTarget`, gestures `crop-pan`/`crop-scale`; entered by double-click on a selected image/video, Enter with one croppable node, `beginCrop` or `setTool('crop')`; left by Enter, Escape outside a drag, a press outside the node, another selection, a scene change, playing, `setTool('select')` or an edit that removes or locks the node, returning to the tool active before; undo/redo keep it otherwise; overlay draws the dashed source extent with its hidden part (extent minus the window, so `contain` letterboxes are handled) hatched in `OVERLAY_HALO`/`OVERLAY_STROKE` stripes at `CROP_SHADE_OPACITY` (≥ 2.5:1 between stripes over any colour; no image pixels), the frame outline and four corner handles (a corner outside the visible, clipped stage gets its handle on the extent's diagonal at the edge of the visible area, and dragging it keeps the grabbed point under the pointer), no resize/rotate handles; each drag is one `crop` gesture (a no-op drag records nothing), arrows move the image 1/10 scene px through the node's world matrix as one `crop` transaction per press (coalescing like nudges), smart guides never apply; `cropStart`/`cropEnd` announcements, `cropEnd` said together with the selection change that ended crop mode; Enter is a new key command). `@canvasforge/editor`: `beginCrop`, `endCrop`, `resetCrop` (also without an interaction), `EditorState.cropTarget`, `tool: 'crop'`, re-exported `cropBlocker`. `@canvasforge/svelte`: "Crop" toggle (`aria-pressed`; disabled unless one unlocked croppable node, and while playing; an asset without size is explained in the description, tooltip and selection status line; entering from it moves focus to the stage) and "Reset crop" (focus moves to the stage when it disables itself), status-line announcements, `en`/`ja`/`pt-BR`. The Studio demo has a cropped `cover` picture in scene 2, drawn and PNG-encoded at start-up (`apps/studio/src/lib/demo-photo.ts`). Deferred: drawing video frames (the renderer still draws a video placeholder, so a video crop shows only in the overlay), crop handles on the frame edges (crop by moving frame edges, which would change the node box), rotating the image inside the frame, snapping crop drags, keyboard scaling of the crop, animated crop, and a crop entry in the Studio's keyboard help.
+- ⬜ `CF-204` — Inline rich text editing with runs and IME (L, E).
+- ⬜ `CF-205` — Filters, chroma key, masks (M, R).
+- ⬜ `CF-206` — SVG import (sanitise, classify, vector/texture) + recolour (M, R).
+- ⬜ `CF-207` — `toSVG` exporter (L, K).
+- ⬜ `CF-208` — Panels: Elements, Layers, Inspector (L, E).
+- ⬜ `CF-209` — Templates and variables (S, K).
 
-- `CF-301` — Scene transitions, 2D shader set (M, R).
-- `CF-302` — 3D transitions (cube, flip, door) (M, R).
-- `CF-303` — Media pipeline: preview sync + exact decode (L, V).
-- `CF-304` — Audio graph, fades, document audio tracks (M, V).
-- `CF-305` — `exportVideo` MP4/WebM with loudness normalisation (L, V).
-- `CF-306` — Timeline UI: tracks, clip windows, keyframe editing, easing editor (L, E).
-- `CF-307` — Effects presets + procedural nodes (M, R).
-- `CF-308` — 3D bridge: primitives, glTF/OBJ, environment, deterministic animation, disposal (L, R).
-- `CF-309` — Camera rect + virtual camera UI (S, E).
+### Milestone 3 — time, video, 3D (weeks 8–11) → `0.3.0` — 0/9 done
 
-### Milestone 4 — output and server (weeks 12–14) → `0.4.0`
+- ⬜ `CF-301` — Scene transitions, 2D shader set (M, R).
+- ⬜ `CF-302` — 3D transitions (cube, flip, door) (M, R).
+- ⬜ `CF-303` — Media pipeline: preview sync + exact decode (L, V).
+- ⬜ `CF-304` — Audio graph, fades, document audio tracks (M, V).
+- ⬜ `CF-305` — `exportVideo` MP4/WebM with loudness normalisation (L, V).
+- ⬜ `CF-306` — Timeline UI: tracks, clip windows, keyframe editing, easing editor (L, E).
+- ⬜ `CF-307` — Effects presets + procedural nodes (M, R).
+- ⬜ `CF-308` — 3D bridge: primitives, glTF/OBJ, environment, deterministic animation, disposal (L, R).
+- ⬜ `CF-309` — Camera rect + virtual camera UI (S, E).
 
-- `CF-401` — HyperFrames mode 1 exporter + runtime bundle + determinism guard (L, K).
-- `CF-402` — HyperFrames mode 2 exporter (L, K).
-- `CF-403` — PDF exporter (M, K).
-- `CF-404` — `renderBundle` pipeline + HTTP server + Dockerfile (L, I).
-- `CF-405` — Bundle security tests and limits (M, I).
-- `CF-406` — `apps/render-worker`: DO state machine, signature, R2 streaming (L, I).
-- `CF-407` — Parity suite: 20 golden scenes, Docker baselines, SSIM gate (L, I).
+### Milestone 4 — output and server (weeks 12–14) → `0.4.0` — 0/7 done
 
-### Milestone 5 — product and release (weeks 15–16) → `1.0.0`
+- ⬜ `CF-401` — HyperFrames mode 1 exporter + runtime bundle + determinism guard (L, K).
+- ⬜ `CF-402` — HyperFrames mode 2 exporter (L, K).
+- ⬜ `CF-403` — PDF exporter (M, K).
+- ⬜ `CF-404` — `renderBundle` pipeline + HTTP server + Dockerfile (L, I).
+- ⬜ `CF-405` — Bundle security tests and limits (M, I).
+- ⬜ `CF-406` — `apps/render-worker`: DO state machine, signature, R2 streaming (L, I).
+- ⬜ `CF-407` — Parity suite: 20 golden scenes, Docker baselines, SSIM gate (L, I).
 
-- `CF-501` — Storyboard helpers + Board/Ekonte/Animatic components (M, E).
-- `CF-502` — React bindings + minimal example (M, E).
-- `CF-503` — `apps/studio` showcase project, Pages deploy, the host app links (M, E).
-- `CF-504` — Docs: API reference (typedoc), guides, Konva/Fabric migration notes, self-hosting the render server (M, K).
-- `CF-505` — Stress and KPI benches, fixes (M, R/I).
-- `CF-506` — 1.0 release via Changesets (S, I; owner approves publish).
+### Milestone 5 — product and release (weeks 15–16) → `1.0.0` — 0/6 done, 1 in progress
+
+- ⬜ `CF-501` — Storyboard helpers + Board/Ekonte/Animatic components (M, E).
+- ⬜ `CF-502` — React bindings + minimal example (M, E).
+- 🟡 `CF-503` — `apps/studio` showcase project, Pages deploy, the host app links (M, E). Progress: `apps/studio` demo with the AI Maker Lab link exists; showcase project and Pages deploy pending.
+- ⬜ `CF-504` — Docs: API reference (typedoc), guides, Konva/Fabric migration notes, self-hosting the render server (M, K).
+- ⬜ `CF-505` — Stress and KPI benches, fixes (M, R/I).
+- ⬜ `CF-506` — 1.0 release via Changesets (S, I; owner approves publish).
 
 Critical path: `CF-101 → 105 → 303 → 305 → 401 → 404 → 406`.
 

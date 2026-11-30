@@ -134,3 +134,65 @@ export function editingScenes(): CFDocument {
 		audioTracks: []
 	};
 }
+
+function photo(id: string, x: number, y: number, assetId: string, extra: Record<string, unknown> = {}): Node {
+	return {
+		id,
+		type: 'image',
+		visible: true,
+		locked: false,
+		transform: { x, y, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+		opacity: 1,
+		assetId,
+		width: 160,
+		height: 80,
+		fit: 'cover',
+		...extra
+	} as Node;
+}
+
+/**
+ * A 400×200 document for crop (CF-203). Image `p` "Photo" (40,40 160×80, cover) over a 640×160
+ * asset (its extent is 320×80: horizontal travel only), image `n` "No size" (220,40) whose asset
+ * declares no size, locked image `l` (220,120), and rect `r` (40,140 40×40).
+ */
+export function cropScenes(): CFDocument {
+	return {
+		schemaVersion: '1.0',
+		id: 'crop-doc',
+		title: 'Cropping',
+		width: 400,
+		height: 200,
+		fps: 30,
+		background: '#ffffff',
+		fonts: [],
+		assets: {
+			wide: { id: 'wide', kind: 'image', src: 'asset:wide.png', mime: 'image/png', width: 640, height: 160 },
+			unsized: { id: 'unsized', kind: 'image', src: 'asset:unsized.png', mime: 'image/png' }
+		},
+		variables: {},
+		scenes: [
+			{
+				id: 'crop',
+				name: 'Crop',
+				durationMs: 1000,
+				layers: [
+					{
+						id: 'crop-layer',
+						name: 'Content',
+						visible: true,
+						locked: false,
+						opacity: 1,
+						children: [
+							photo('p', 40, 40, 'wide', { name: 'Photo' }),
+							photo('n', 220, 40, 'unsized', { name: 'No size' }),
+							photo('l', 220, 120, 'wide', { name: 'Locked', locked: true, height: 60 }),
+							box('r', 40, 140, 40, 40, '#22c55e')
+						]
+					}
+				]
+			}
+		],
+		audioTracks: []
+	};
+}

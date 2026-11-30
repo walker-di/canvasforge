@@ -525,3 +525,41 @@ describe('stage interaction without a mount (CF-201)', () => {
 		expect(editor.redo()).toBe(false);
 	});
 });
+
+describe('crop without a mount (CF-203)', () => {
+	function photoDocument(): CFDocument {
+		const base = threeScenes();
+		const image = {
+			id: 'img',
+			type: 'image' as const,
+			visible: true,
+			locked: false,
+			transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+			opacity: 1,
+			assetId: 'photo',
+			width: 32,
+			height: 32,
+			fit: 'cover' as const,
+			crop: { x: 0.25, y: 0, w: 0.5, h: 1 }
+		};
+		return {
+			...base,
+			assets: { photo: { id: 'photo', kind: 'image', src: 'asset:photo.png', mime: 'image/png', width: 64, height: 32 } },
+			scenes: [{ ...base.scenes[0]!, layers: [{ ...base.scenes[0]!.layers[0]!, children: [image] }] }, ...base.scenes.slice(1)]
+		};
+	}
+
+	it('has no crop mode without an interaction, but resetCrop(id) still removes a crop in one "crop" entry', async () => {
+		const { editor } = await setup(photoDocument());
+		expect(editor.getState()).toMatchObject({ tool: 'select', cropTarget: null });
+		expect(editor.beginCrop('img')).toBe(false);
+		expect(editor.endCrop()).toBe(false);
+		expect(editor.resetCrop()).toBe(false);
+		expect(editor.resetCrop('img')).toBe(true);
+		expect(editor.store.history().map((entry) => entry.label)).toEqual(['crop']);
+		expect(editor.getState().canUndo).toBe(true);
+		expect(editor.resetCrop('img')).toBe(false);
+		editor.undo();
+		expect((editor.store.get().scenes[0]!.layers[0]!.children[0] as { crop?: unknown }).crop).toEqual({ x: 0.25, y: 0, w: 0.5, h: 1 });
+	});
+});

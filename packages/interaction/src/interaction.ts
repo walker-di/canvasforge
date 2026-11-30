@@ -1,4 +1,4 @@
-import { StoreError, findNode, findScene, type CFDocument, type DocumentStore, type Gesture, type HistoryEntry, type TextMeasurer } from '@canvasforge/core';
+import { StoreError, findNode, findScene, type CFDocument, type DocumentStore, type Gesture, type HistoryEntry, type Matrix, type Rect, type TextMeasurer } from '@canvasforge/core';
 import {
 	TRANSFORM_LABEL,
 	duplicateSelection,
@@ -10,7 +10,23 @@ import {
 	selectionKey,
 	ungroupSelection
 } from './commands.js';
-import { placeSceneById, type PlacedNode, type Point } from './geometry.js';
+import {
+	CROP_CORNERS,
+	CROP_LABEL,
+	cropBlocker,
+	cropFrameOf,
+	cropHistoryTarget,
+	cropLayout,
+	nudgeCrop,
+	panCrop,
+	rectCorner,
+	sameCropRect,
+	scaleCrop,
+	writeCrop,
+	type CropCorner,
+	type CropFrame
+} from './crop.js';
+import { mapPoint, placeSceneById, unmapPoint, type PlacedNode, type Point } from './geometry.js';
 import { hitTest, marqueeHits, normalizeRect, selectableAtLevel, worldCorners } from './hit-test.js';
 import { resolveKeyCommand, type KeyCommand, type KeyLike } from './keyboard.js';
 import { formatInteractionMessage, resolveInteractionMessages, type InteractionMessageOverrides, type InteractionMessages } from './messages.js';
@@ -30,11 +46,15 @@ export interface InteractionView {
 	enabled: boolean;
 }
 
-/** Pointer tool. `select`: pick, marquee and transform. `pan`: dragging scrolls the nearest scrollable ancestor. */
-export type InteractionTool = 'select' | 'pan';
+/**
+ * Pointer tool. `select`: pick, marquee and transform. `crop`: crop mode on
+ * one image or video node (CF-203; see {@link Interaction.beginCrop}).
+ * `pan`: dragging scrolls the nearest scrollable ancestor.
+ */
+export type InteractionTool = 'select' | 'crop' | 'pan';
 
-/** The drag in progress, if any. */
-export type InteractionGestureKind = 'move' | 'resize' | 'rotate' | 'skew' | 'marquee' | 'pan';
+/** The drag in progress, if any. `crop-pan` / `crop-scale`: moving or scaling the image inside its frame in crop mode. */
+export type InteractionGestureKind = 'move' | 'resize' | 'rotate' | 'skew' | 'marquee' | 'pan' | 'crop-pan' | 'crop-scale';
 
 /** Published state of an {@link Interaction}. A new frozen object on every change. */
 export interface InteractionState {
@@ -50,6 +70,8 @@ export interface InteractionState {
 	readonly gesture: InteractionGestureKind | null;
 	/** Whether moves and resizes snap (smart guides, or the host's `snap` hook). See {@link Interaction.setSnapping}. */
 	readonly snapping: boolean;
+	/** The node in crop mode (then `tool` is `crop` and it is the only selected node), or `null`. */
+	readonly cropTarget: string | null;
 }
 
 /** Tuning options of {@link createInteraction}. */
@@ -127,8 +149,34 @@ export interface Interaction {
 	selectAll(): void;
 	/** Enter a group (its children become the pick level) or leave with `null`. Unknown ids and non-groups are ignored. */
 	enterGroup(id: string | null): void;
-	/** Switch the pointer tool (cancels a drag in progress). */
+	/**
+	 * Switch the pointer tool (cancels a drag in progress). `crop` enters crop
+	 * mode on the selected node, as {@link Interaction.beginCrop} does, and is
+	 * ignored unless exactly one croppable node is selected; switching to
+	 * another tool leaves crop mode.
+	 */
 	setTool(tool: InteractionTool): void;
+	/** The node in crop mode, or `null` (see {@link InteractionState.cropTarget}). */
+	readonly cropTarget: string | null;
+	/**
+	 * Enter crop mode on node `id` (default: the only selected node): it
+	 * becomes the selection and the tool becomes `crop`. Dragging inside the
+	 * frame (or on the dimmed part of the image outside it) moves the image
+	 * under the frame, the four corner handles scale it (keeping its aspect
+	 * ratio; Alt scales from the centre), arrow keys move it by the nudge step;
+	 * each drag or key press is one undo entry labelled `crop`. Only `crop`
+	 * changes; the node box never does. Refused (returns `false`) while
+	 * disabled, for a node outside the stage's scene, and whenever
+	 * `cropBlocker` names a reason: not an image or video node, locked, an
+	 * empty box, or an asset without a declared pixel `width` and `height`
+	 * (the overlay has no decoded image, so it needs the asset's size).
+	 * Leave with Enter, Escape (when no drag is active), a press outside the
+	 * node, another selection, a scene change, {@link Interaction.endCrop} or
+	 * `setTool('select')`.
+	 */
+	beginCrop(id?: string): boolean;
+	/** Leave crop mode (a crop drag in progress is cancelled). Returns whether crop mode was on. */
+	endCrop(): boolean;
 	/** Whether moves and resizes snap (see {@link InteractionOptions.smartGuides}). */
 	readonly snapping: boolean;
 	/**
@@ -198,6 +246,23 @@ const ROTATE_OFFSET_PX = 24;
 const MIN_EDGE_HANDLES_PX = 12;
 /** Data attribute naming a handle element (`nw` … `w`, `rotate`). */
 const HANDLE_ATTR = 'data-cf-handle';
+/** Data attribute naming a crop scale handle (`nw`, `ne`, `se`, `sw` of the source extent). */
+const CROP_HANDLE_ATTR = 'data-cf-crop-handle';
+/**
+ * Opacity of each of the two alternating stripes ({@link OVERLAY_HALO} and
+ * {@link OVERLAY_STROKE}, half a period each) of the hatch that marks the
+ * hidden part of an image in crop mode (CF-203). Over any scene colour the
+ * two stripes differ by at least 2.5:1, so the area reads on light and dark
+ * scenes alike; the image pixels themselves are never drawn on the overlay.
+ */
+export const CROP_SHADE_OPACITY = 0.5;
+/** Period of the crop shade's diagonal stripes, CSS px. */
+const CROP_SHADE_PERIOD_PX = 8;
+/** A crop handle drawn inside its diagonal sits at least this fraction of the way from the opposite corner. */
+const MIN_GRIP_FRACTION = 0.05;
+const OPPOSITE_CORNER: Readonly<Record<CropCorner, CropCorner>> = Object.freeze({ nw: 'se', ne: 'sw', se: 'nw', sw: 'ne' });
+/** Distinct ids for the shade pattern of each overlay on the page. */
+let overlayCount = 0;
 
 const RESIZE_CURSORS = ['ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize'] as const;
 
@@ -210,7 +275,12 @@ export function resizeCursor(angleDeg: number): (typeof RESIZE_CURSORS)[number] 
 interface Drag {
 	pointerId: number;
 	/** What the press grabbed. */
-	mode: 'transform' | 'marquee' | 'pan';
+	mode: 'transform' | 'marquee' | 'pan' | 'crop-pan' | 'crop-scale';
+	/**
+	 * Crop drags: the crop node's frame and world matrix at the start, the grabbed corner, and
+	 * where its handle was drawn (node-local; off the corner when the corner is out of view).
+	 */
+	crop: { id: string; frame: CropFrame; matrix: Matrix; corner: CropCorner | null; grip: Point | null } | null;
 	handle: TransformHandle;
 	startClient: Point;
 	startScene: Point;
@@ -296,6 +366,23 @@ function scrollableAncestor(element: HTMLElement): HTMLElement | null {
  * entered group leaves it. While `getView().enabled` is false nothing reacts
  * and the overlay is hidden.
  *
+ * Crop mode (CF-203, tool `crop`): double-click on a selected image or video,
+ * Enter with exactly one such node selected, {@link Interaction.beginCrop} or
+ * `setTool('crop')`. The overlay then draws the whole source image's extent
+ * (dashed outline, its part outside the node's frame dimmed by a two-colour
+ * hatch; never the image pixels) with four corner scale handles (brought
+ * along the extent's diagonals into the visible part of the stage when a
+ * corner is outside it), and the frame outline; no resize or rotate handles. A drag inside the frame or on
+ * the extent moves the image under the frame, a corner drag scales it (aspect
+ * kept, Alt from the centre), arrows move it by the nudge step; each drag is
+ * one store gesture labelled `crop` (smart guides never apply), each key press
+ * one `crop` transaction. Only `crop` changes, never the node box. Enter,
+ * Escape (outside a drag), a press outside the node, another selection, a
+ * scene change, `setTool('select')` and edits that make the node uncroppable
+ * (removed, locked) leave crop mode, returning to the tool active before it.
+ * Entering and leaving are announced (leaving together with the selection
+ * change that caused it).
+ *
  * The selection is pruned whenever nodes disappear (undo, removal) and
  * cleared when `getView().sceneId` changes. Each selection change is
  * announced through a visually hidden `aria-live` region; the overlay itself
@@ -315,6 +402,14 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	let tool: InteractionTool = 'select';
 	let hoverId: string | null = null;
 	let snapping = tuning.smartGuides !== false;
+	/** Node in crop mode (CF-203), or `null`. */
+	let cropId: string | null = null;
+	/** Tool to return to when crop mode ends (the tool active when it started). */
+	let toolBeforeCrop: InteractionTool = 'select';
+	/** The `cropEnd` text of crop mode that ended in this task: a selection announcement right after it keeps it in front. */
+	let pendingCropEnd: string | null = null;
+	/** Where each crop scale handle was last drawn, overlay CSS px. */
+	const cropHandleAt = new Map<CropCorner, Point>();
 	let drag: Drag | null = null;
 	let destroyed = false;
 	let view = getView();
@@ -354,13 +449,29 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	const hoverLayer = svg('g', { 'data-cf': 'hover' });
 	const outlineLayer = svg('g', { 'data-cf': 'outlines' });
 	const guideLayer = svg('g', { 'data-cf': 'guides' });
+	const cropLayer = svg('g', { 'data-cf': 'crop' });
+	// Hatch dimming the part of an image hidden by its crop: stripes of the stroke and halo colours.
+	const shadeId = `cf-crop-shade-${++overlayCount}`;
+	const defs = svg('defs');
+	const shadePattern = svg('pattern', {
+		id: shadeId,
+		patternUnits: 'userSpaceOnUse',
+		width: CROP_SHADE_PERIOD_PX,
+		height: CROP_SHADE_PERIOD_PX,
+		patternTransform: 'rotate(45)'
+	});
+	shadePattern.append(
+		svg('rect', { x: 0, width: CROP_SHADE_PERIOD_PX / 2, height: CROP_SHADE_PERIOD_PX, fill: OVERLAY_HALO, 'fill-opacity': CROP_SHADE_OPACITY }),
+		svg('rect', { x: CROP_SHADE_PERIOD_PX / 2, width: CROP_SHADE_PERIOD_PX / 2, height: CROP_SHADE_PERIOD_PX, fill: OVERLAY_STROKE, 'fill-opacity': CROP_SHADE_OPACITY })
+	);
+	defs.append(shadePattern);
 	const handleLayer = svg('g', { 'data-cf': 'handles' });
 	const marqueeHalo = svg('rect', { 'data-cf-halo': '', fill: 'none', stroke: OVERLAY_HALO, 'stroke-width': 1 + HALO_EXTRA_PX });
 	const marqueeRect = svg('rect', { 'data-cf': 'marquee', fill: 'rgba(29,58,158,0.08)', stroke: OVERLAY_STROKE, 'stroke-width': 1, 'stroke-dasharray': '4 3' });
 	const marqueeLayer = svg('g', { 'data-cf': 'marquee-layer' });
 	marqueeLayer.append(marqueeHalo, marqueeRect);
 	marqueeLayer.style.display = 'none';
-	overlay.append(hoverLayer, outlineLayer, guideLayer, handleLayer, marqueeLayer);
+	overlay.append(defs, hoverLayer, outlineLayer, cropLayer, guideLayer, handleLayer, marqueeLayer);
 	const live = document.createElement('div');
 	live.setAttribute('role', 'status');
 	live.setAttribute('aria-live', 'polite');
@@ -371,7 +482,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	// ---------------------------------------------------------------- state
 
 	function snapshot(): InteractionState {
-		return Object.freeze({ selection, enteredGroupId, tool, hoverId, gesture: drag?.started ? drag.kind : null, snapping });
+		return Object.freeze({ selection, enteredGroupId, tool, hoverId, gesture: drag?.started ? drag.kind : null, snapping, cropTarget: cropId });
 	}
 	let state = snapshot();
 
@@ -383,7 +494,8 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			next.tool === state.tool &&
 			next.hoverId === state.hoverId &&
 			next.gesture === state.gesture &&
-			next.snapping === state.snapping
+			next.snapping === state.snapping &&
+			next.cropTarget === state.cropTarget
 		) {
 			return;
 		}
@@ -399,23 +511,95 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		return location !== undefined && scene !== undefined && location.sceneIndex === scene.index;
 	}
 
+	/** Spoken name of node `id`: its name, else its type, else the id. */
+	function nodeName(doc: CFDocument, id: string): string {
+		const node = findNode(doc, id)?.node;
+		return node?.name || (node ? messages.nodeTypes[node.type] : id);
+	}
+
+	function say(text: string): void {
+		if (tuning.announce !== false) live.textContent = text;
+	}
+
 	function announce(): void {
 		const doc = store.get();
 		let text: string;
 		if (selection.length === 0) text = messages.selectionNone;
-		else if (selection.length === 1) {
-			const node = findNode(doc, selection[0]!)?.node;
-			text = formatInteractionMessage(messages.selectionOne, { name: node?.name || (node ? messages.nodeTypes[node.type] : selection[0]!) });
-		} else text = formatInteractionMessage(messages.selectionMany, { count: selection.length });
-		if (tuning.announce !== false) live.textContent = text;
+		else if (selection.length === 1) text = formatInteractionMessage(messages.selectionOne, { name: nodeName(doc, selection[0]!) });
+		else text = formatInteractionMessage(messages.selectionMany, { count: selection.length });
+		// Crop mode ended by this same change (another selection, a press outside, a scene change):
+		// say both, or the selection text would replace the end of crop mode before it is heard.
+		if (pendingCropEnd !== null) text = `${pendingCropEnd} ${text}`;
+		pendingCropEnd = null;
+		say(text);
 	}
 
 	function select(ids: readonly string[]): void {
 		const doc = store.get();
 		const next = Object.freeze([...new Set(ids)].filter((id) => inScene(doc, id, view.sceneId)));
 		if (sameIds(next, selection)) return;
+		// Selecting anything but the cropped node alone leaves crop mode.
+		if (cropId !== null && !(next.length === 1 && next[0] === cropId)) exitCrop();
 		selection = next;
 		announce();
+	}
+
+	/** Whether node `id` can enter (or stay in) crop mode on the stage's scene of `doc`. */
+	function canCrop(doc: CFDocument, id: string): boolean {
+		return inScene(doc, id, view.sceneId) && cropBlocker(doc, id) === null;
+	}
+
+	/** Enter crop mode on `id` (see {@link Interaction.beginCrop}). */
+	function enterCrop(id: string | undefined): boolean {
+		if (id === undefined) return false;
+		const doc = store.get();
+		if (!canCrop(doc, id)) return false;
+		if (cropId === id) return true;
+		endDrag(true);
+		if (cropId !== null) exitCrop();
+		select([id]);
+		cropId = id;
+		toolBeforeCrop = tool;
+		tool = 'crop';
+		hoverId = null;
+		say(formatInteractionMessage(messages.cropStart, { name: nodeName(doc, id) }));
+		return true;
+	}
+
+	/** Leave crop mode (a crop drag in progress is cancelled). Returns whether it was on. */
+	function exitCrop(): boolean {
+		if (cropId === null) return false;
+		const id = cropId;
+		if (drag && (drag.mode === 'crop-pan' || drag.mode === 'crop-scale')) endDrag(true);
+		cropId = null;
+		if (tool === 'crop') tool = toolBeforeCrop;
+		viewport.style.cursor = tool === 'pan' ? 'grab' : '';
+		const text = formatInteractionMessage(messages.cropEnd, { name: nodeName(store.get(), id) });
+		say(text);
+		pendingCropEnd = text;
+		queueMicrotask(() => {
+			if (pendingCropEnd === text) pendingCropEnd = null;
+		});
+		return true;
+	}
+
+	/** The crop node placed at the view time, its crop frame and layout, or `null`. */
+	function cropView(doc: CFDocument, placed?: Map<string, PlacedNode>): { item: PlacedNode; frame: CropFrame; extent: Rect } | null {
+		if (cropId === null) return null;
+		const item = (placed ?? placeSceneById(doc, view.sceneId, view.localMs, { measurer: config.measurer })).get(cropId);
+		const frame = cropFrameOf(doc, cropId);
+		if (!item || !frame) return null;
+		return { item, frame, extent: cropLayout(frame).extent };
+	}
+
+	/** Whether scene point `point` is on the crop node's frame or on its (dimmed) source extent. */
+	function onCropArea(point: Point): boolean {
+		const current = cropView(store.get());
+		if (!current) return false;
+		const local = unmapPoint(current.item.worldMatrix, point);
+		if (local === null) return false;
+		const inside = (r: Rect): boolean => local.x >= r.x && local.x <= r.x + r.width && local.y >= r.y && local.y <= r.y + r.height;
+		return inside(current.extent) || inside({ x: 0, y: 0, width: current.frame.width, height: current.frame.height });
 	}
 
 	function isInsideGroup(doc: CFDocument, id: string, groupId: string): boolean {
@@ -431,6 +615,8 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		}
 		if (enteredGroupId !== null && !inScene(doc, enteredGroupId, view.sceneId)) enteredGroupId = null;
 		if (hoverId !== null && !inScene(doc, hoverId, view.sceneId)) hoverId = null;
+		// Undo, redo or another edit may remove the cropped node, lock it or drop its asset size.
+		if (cropId !== null && !canCrop(doc, cropId)) exitCrop();
 	}
 
 	// ------------------------------------------------------------- drawing
@@ -460,7 +646,8 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		}
 		overlay.style.display = '';
 		const scale = view.displayScale;
-		const placed = placeSceneById(store.get(), view.sceneId, view.localMs, { measurer: config.measurer });
+		const doc = store.get();
+		const placed = placeSceneById(doc, view.sceneId, view.localMs, { measurer: config.measurer });
 		const toScreen = (p: Point): Point => ({ x: p.x * scale, y: p.y * scale });
 
 		hoverLayer.replaceChildren();
@@ -481,6 +668,8 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		for (const item of members) {
 			const box = nodeBox(item);
 			if (!box) continue;
+			// In crop mode the crop overlay draws the node's frame instead.
+			if (item.node.id === cropId) continue;
 			boxes.push(box);
 			outlineLayer.append(...stroked('polygon', { points: points(box.corners.map(toScreen)) }, 1.5, { 'data-cf-outline': item.node.id }));
 		}
@@ -490,6 +679,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			outlineLayer.append(...stroked('polygon', { points: points(box.corners.map(toScreen)) }, 1, { 'stroke-dasharray': '4 3', 'data-cf-box': '' }));
 		}
 		if (box && showHandles) drawHandles(box, toScreen);
+		drawCrop(doc, placed, toScreen);
 		drawGuides(drag?.started ? drag.snapResult : null, scale);
 
 		if (drag?.mode === 'marquee' && drag.marquee) {
@@ -504,6 +694,137 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		} else {
 			marqueeLayer.style.display = 'none';
 		}
+	}
+
+	/**
+	 * The part of the overlay the user can see, overlay CSS px: the browser
+	 * window cut by every ancestor of the viewport that clips its overflow
+	 * (a host stage with `overflow: hidden` or a scroller). `null` when empty.
+	 */
+	function visibleArea(): Rect | null {
+		const origin = viewport.getBoundingClientRect();
+		const ox = origin.left + viewport.clientLeft;
+		const oy = origin.top + viewport.clientTop;
+		let left = 0;
+		let top = 0;
+		let right = window.innerWidth;
+		let bottom = window.innerHeight;
+		for (let element = viewport.parentElement; element; element = element.parentElement) {
+			const style = getComputedStyle(element);
+			const clipsX = style.overflowX !== 'visible';
+			const clipsY = style.overflowY !== 'visible';
+			if (!clipsX && !clipsY) continue;
+			const r = element.getBoundingClientRect();
+			const l = r.left + element.clientLeft;
+			const t = r.top + element.clientTop;
+			if (clipsX) {
+				left = Math.max(left, l);
+				right = Math.min(right, l + element.clientWidth);
+			}
+			if (clipsY) {
+				top = Math.max(top, t);
+				bottom = Math.min(bottom, t + element.clientHeight);
+			}
+		}
+		if (!(right > left && bottom > top)) return null;
+		return { x: left - ox, y: top - oy, width: right - left, height: bottom - top };
+	}
+
+	/**
+	 * Where to draw the scale handle of corner `corner` (screen point), seen
+	 * from `anchor` (the opposite corner): the corner itself when it is in
+	 * view, else the point of the diagonal nearest to it that is (a zoomed-in
+	 * or full-bleed image's corners lie outside the stage's clip, and a handle
+	 * there could not be grabbed). Dragging that point scales the image so it
+	 * follows the pointer (see `updateDrag`).
+	 */
+	function reachableCorner(corner: Point, anchor: Point, area: Rect | null): Point {
+		if (area === null) return corner;
+		const margin = HANDLE_PX;
+		const x0 = area.x + margin;
+		const y0 = area.y + margin;
+		const x1 = area.x + area.width - margin;
+		const y1 = area.y + area.height - margin;
+		if (!(x1 > x0 && y1 > y0)) return corner;
+		if (corner.x >= x0 && corner.x <= x1 && corner.y >= y0 && corner.y <= y1) return corner;
+		// Clip the segment anchor -> corner (t from 0 to 1) to the area (Liang-Barsky).
+		const dx = corner.x - anchor.x;
+		const dy = corner.y - anchor.y;
+		let lo = 0;
+		let hi = 1;
+		for (const [p, q] of [
+			[-dx, anchor.x - x0],
+			[dx, x1 - anchor.x],
+			[-dy, anchor.y - y0],
+			[dy, y1 - anchor.y]
+		] as const) {
+			if (p === 0) {
+				if (q < 0) return corner;
+				continue;
+			}
+			const r = q / p;
+			if (p < 0) lo = Math.max(lo, r);
+			else hi = Math.min(hi, r);
+		}
+		if (!(hi >= lo) || hi < MIN_GRIP_FRACTION) return corner;
+		return { x: anchor.x + dx * hi, y: anchor.y + dy * hi };
+	}
+
+	/**
+	 * Crop mode (CF-203): the whole source extent outlined (dashed), its part
+	 * outside the window (where the cropped region is drawn: the node's frame,
+	 * or the letterboxed rect for `contain`) dimmed by a two-colour hatch (no
+	 * image pixels: the renderer draws only the cropped region), the frame
+	 * outline and four corner scale handles on the extent, brought along its
+	 * diagonals into view when a corner is out of it. Cleared outside crop mode.
+	 */
+	function drawCrop(doc: CFDocument, placed: Map<string, PlacedNode>, toScreen: (p: Point) => Point): void {
+		cropLayer.replaceChildren();
+		cropHandleAt.clear();
+		const current = cropView(doc, placed);
+		if (!current) return;
+		const { item, frame, extent } = current;
+		const corners = (r: Rect): Point[] => CROP_CORNERS.map((corner) => toScreen(mapPoint(item.worldMatrix, rectCorner(r, corner))));
+		const outer = corners(extent);
+		const box = corners({ x: 0, y: 0, width: frame.width, height: frame.height });
+		const shown = corners(cropLayout(frame).window);
+		const ring = (list: Point[]): string => `M${list.map((p) => `${p.x},${p.y}`).join('L')}Z`;
+		const shade = svg('path', { d: `${ring(outer)}${ring(shown)}`, 'fill-rule': 'evenodd', fill: `url(#${shadeId})`, 'data-cf-crop-shade': item.node.id });
+		cropLayer.append(
+			shade,
+			...stroked('polygon', { points: points(outer) }, 1, { 'stroke-dasharray': '4 3', 'data-cf-crop-extent': item.node.id }),
+			...stroked('polygon', { points: points(box) }, 1.5, { 'data-cf-crop-frame': item.node.id })
+		);
+		const center = { x: (outer[0]!.x + outer[2]!.x) / 2, y: (outer[0]!.y + outer[2]!.y) / 2 };
+		const area = visibleArea();
+		CROP_CORNERS.forEach((corner, index) => {
+			const c = outer[index]!;
+			let p = reachableCorner(c, outer[(index + 2) % 4]!, area);
+			const grabbed = drag?.started && drag.crop?.corner === corner ? drag.crop : null;
+			if (grabbed?.grip) {
+				// The handle being dragged stays on the same point of the image (under the pointer).
+				const start = cropLayout(grabbed.frame).extent;
+				if (start.width > 0 && start.height > 0) {
+					const u = { x: (grabbed.grip.x - start.x) / start.width, y: (grabbed.grip.y - start.y) / start.height };
+					p = toScreen(mapPoint(item.worldMatrix, { x: extent.x + u.x * extent.width, y: extent.y + u.y * extent.height }));
+				}
+			}
+			cropHandleAt.set(corner, p);
+			const square = svg('rect', {
+				x: p.x - HANDLE_PX / 2,
+				y: p.y - HANDLE_PX / 2,
+				width: HANDLE_PX,
+				height: HANDLE_PX,
+				fill: OVERLAY_HALO,
+				stroke: OVERLAY_STROKE,
+				'stroke-width': 1.5,
+				[CROP_HANDLE_ATTR]: corner
+			});
+			square.style.pointerEvents = 'all';
+			const angle = (Math.atan2(c.y - center.y, c.x - center.x) * 180) / Math.PI;
+			square.style.cursor = resizeCursor(Number.isFinite(angle) ? angle : handleAngle(corner));
+			cropLayer.append(square);
+		});
 	}
 
 	/** Smart-guide lines and equal-spacing markers of the drag in progress (cleared when `result` is `null`). */
@@ -590,6 +911,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		}
 		if (!view.enabled) {
 			endDrag(true);
+			exitCrop();
 			hoverId = null;
 		}
 		return view.enabled;
@@ -625,6 +947,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			if (cancel && current.mode === 'marquee') select(current.base);
 			if (!cancel && !current.started && current.clickSelect !== null) select([current.clickSelect]);
 			if (current.mode === 'pan') viewport.style.cursor = tool === 'pan' ? 'grab' : '';
+			if (current.mode === 'crop-pan' || current.mode === 'crop-scale') viewport.style.cursor = '';
 			try {
 				if (viewport.hasPointerCapture(current.pointerId)) viewport.releasePointerCapture(current.pointerId);
 			} catch {
@@ -650,6 +973,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			ids: selection,
 			started: false,
 			gesture: null,
+			crop: null,
 			targets: null,
 			snapResult: null,
 			kind: null,
@@ -668,6 +992,18 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	}
 
 	function startGesture(current: Drag, e: PointerEvent): boolean {
+		if (current.mode === 'crop-pan' || current.mode === 'crop-scale') {
+			const crop = current.crop;
+			if (crop === null) return false;
+			current.kind = current.mode;
+			try {
+				current.gesture = store.beginGesture(CROP_LABEL, { target: cropHistoryTarget(crop.id) });
+			} catch (error) {
+				if (error instanceof StoreError) return false;
+				throw error;
+			}
+			return true;
+		}
 		if (current.mode !== 'transform') {
 			current.kind = current.mode;
 			return true;
@@ -724,6 +1060,41 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			drag = null;
 			return;
 		}
+		if (current.crop !== null) {
+			// Crop drags never snap. Pointer travel in node-local px of the node as it was when the drag started.
+			const { id, frame, matrix, corner } = current.crop;
+			const from = unmapPoint(matrix, current.startScene);
+			const to = unmapPoint(matrix, point);
+			if (from === null || to === null) return;
+			const delta = { x: to.x - from.x, y: to.y - from.y };
+			const startExtent = cropLayout(frame).extent;
+			let result;
+			if (corner === null) result = panCrop(frame, delta);
+			else {
+				const grabbed = rectCorner(startExtent, corner);
+				const fromCenter = e.altKey;
+				// The handle may sit inside the diagonal (its corner out of view): scale so that the
+				// grabbed point, not the corner, follows the pointer.
+				const anchor = fromCenter
+					? { x: startExtent.x + startExtent.width / 2, y: startExtent.y + startExtent.height / 2 }
+					: rectCorner(startExtent, OPPOSITE_CORNER[corner]);
+				const grip = current.crop.grip ?? grabbed;
+				const d = { x: grabbed.x - anchor.x, y: grabbed.y - anchor.y };
+				const length2 = d.x * d.x + d.y * d.y;
+				const along = length2 > 0 ? ((grip.x - anchor.x) * d.x + (grip.y - anchor.y) * d.y) / length2 : 1;
+				const pointer =
+					along >= MIN_GRIP_FRACTION
+						? { x: anchor.x + (grip.x + delta.x - anchor.x) / along, y: anchor.y + (grip.y + delta.y - anchor.y) / along }
+						: { x: grabbed.x + delta.x, y: grabbed.y + delta.y };
+				result = scaleCrop(frame, corner, pointer, { fromCenter });
+			}
+			// An edit that leaves the picture where it started (a refused shrink, a pan against a clamp)
+			// keeps the crop as it was, so it records nothing (not even an implicit crop made explicit).
+			const same = sameCropRect(result.extent, startExtent);
+			const next = same ? frame.crop : result.crop;
+			gesture.update((draft) => writeCrop(draft as CFDocument, id, next, !same));
+			return;
+		}
 		const modifiers = modifiersOf(e);
 		current.kind = transformKind(current.handle, modifiers, editableSelection(current.startDoc, current.ids).length);
 		current.snapResult = null;
@@ -756,6 +1127,28 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			beginDrag(e, { mode: 'pan', handle: 'move', scroller, startScroll: { x: scroller?.scrollLeft ?? 0, y: scroller?.scrollTop ?? 0 } });
 			viewport.style.cursor = 'grabbing';
 			return;
+		}
+		if (cropId !== null) {
+			// Crop mode: a corner handle scales, the frame or the dimmed extent pans; a press anywhere else
+			// leaves crop mode and then acts as a normal press (it may select another node).
+			const cornerElement = e.target instanceof Element ? e.target.closest(`[${CROP_HANDLE_ATTR}]`) : null;
+			const corner = cornerElement && viewport.contains(cornerElement) ? (cornerElement.getAttribute(CROP_HANDLE_ATTR) as CropCorner) : null;
+			const point = scenePoint(e);
+			if (corner !== null || onCropArea(point)) {
+				const doc = store.get();
+				const frame = cropFrameOf(doc, cropId);
+				const item = placeSceneById(doc, view.sceneId, view.localMs, { measurer: config.measurer }).get(cropId);
+				if (frame && item) {
+					const shown = corner === null ? undefined : cropHandleAt.get(corner);
+					const grip = shown === undefined ? null : unmapPoint(item.worldMatrix, { x: shown.x / (view.displayScale || 1), y: shown.y / (view.displayScale || 1) });
+					beginDrag(e, { mode: corner === null ? 'crop-pan' : 'crop-scale', handle: 'move', crop: { id: cropId, frame, matrix: item.worldMatrix, corner, grip } });
+					viewport.style.cursor = corner === null ? 'grabbing' : (cornerElement as SVGElement).style.cursor;
+					render();
+					publish();
+					return;
+				}
+			}
+			exitCrop();
 		}
 		const target = e.target instanceof Element ? e.target.closest(`[${HANDLE_ATTR}]`) : null;
 		const handle = target && viewport.contains(target) ? (target.getAttribute(HANDLE_ATTR) as TransformHandle | null) : null;
@@ -802,6 +1195,12 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		if (destroyed) return;
 		const current = drag;
 		if (!current) {
+			if (tool === 'crop' && e.buttons === 0) {
+				if (!syncView()) return;
+				const over = onCropArea(scenePoint(e));
+				viewport.style.cursor = over ? 'move' : '';
+				return;
+			}
 			if (tool !== 'select' || e.buttons !== 0) return;
 			if (!syncView()) return;
 			const hit = hitTest(store.get(), view.sceneId, view.localMs, scenePoint(e), { measurer: config.measurer, enteredGroupId });
@@ -856,7 +1255,17 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		const doc = store.get();
 		const point = scenePoint(e);
 		const hit = hitTest(doc, view.sceneId, view.localMs, point, { measurer: config.measurer, enteredGroupId });
-		if (hit === null || findNode(doc, hit)?.node.type !== 'group') return;
+		if (hit === null) return;
+		const type = findNode(doc, hit)?.node.type;
+		if (type === 'image' || type === 'video') {
+			// Double-click on a selected image or video enters crop mode (refused when it cannot be cropped).
+			if (sameIds(selection, [hit]) && enterCrop(hit)) {
+				render();
+				publish();
+			}
+			return;
+		}
+		if (type !== 'group') return;
 		enteredGroupId = hit;
 		const child = hitTest(doc, view.sceneId, view.localMs, point, { measurer: config.measurer, enteredGroupId: hit });
 		select(child !== null && isInsideGroup(doc, child, hit) ? [child] : []);
@@ -871,6 +1280,12 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	viewport.addEventListener('lostpointercapture', onPointerCancel);
 	viewport.addEventListener('pointerleave', onPointerLeave);
 	viewport.addEventListener('dblclick', onDoubleClick);
+	// Crop handles follow the visible part of the stage: redraw when it scrolls or the window resizes.
+	const onViewChanged = (): void => {
+		if (!destroyed && cropId !== null && !drag) render();
+	};
+	window.addEventListener('scroll', onViewChanged, { capture: true, passive: true });
+	window.addEventListener('resize', onViewChanged, { passive: true });
 
 	// ------------------------------------------------------------ store sync
 
@@ -915,8 +1330,23 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			return true;
 		}
 		const doc = store.get();
+		if (cropId !== null) {
+			// Crop mode: Enter and Escape leave it, arrows pan the image; any other command leaves it first.
+			if (command.type === 'enter' || command.type === 'escape') return exitCrop();
+			if (command.type === 'nudge') {
+				try {
+					nudgeCrop(store, view.sceneId, view.localMs, cropId, { x: command.dx, y: command.dy }, { measurer: config.measurer });
+				} catch (error) {
+					if (!(error instanceof StoreError && error.code === 'gesture_active')) throw error;
+				}
+				return true;
+			}
+			exitCrop();
+		}
 		try {
 			switch (command.type) {
+				case 'enter':
+					return selection.length === 1 && enterCrop(selection[0]);
 				case 'escape':
 					if (enteredGroupId !== null) {
 						const group = enteredGroupId;
@@ -1018,9 +1448,33 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			render();
 			publish();
 		},
+		get cropTarget() {
+			return cropId;
+		},
+		beginCrop(id) {
+			if (destroyed || !syncView()) return false;
+			const entered = enterCrop(id ?? (selection.length === 1 ? selection[0] : undefined));
+			render();
+			publish();
+			return entered;
+		},
+		endCrop() {
+			if (destroyed) return false;
+			const ended = exitCrop();
+			render();
+			publish();
+			return ended;
+		},
 		setTool(next) {
 			if (destroyed || next === tool) return;
+			if (next === 'crop') {
+				if (syncView() && selection.length === 1) enterCrop(selection[0]);
+				render();
+				publish();
+				return;
+			}
 			endDrag(true);
+			exitCrop();
 			tool = next;
 			hoverId = null;
 			viewport.style.cursor = next === 'pan' ? 'grab' : '';
@@ -1074,6 +1528,8 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			viewport.removeEventListener('lostpointercapture', onPointerCancel);
 			viewport.removeEventListener('pointerleave', onPointerLeave);
 			viewport.removeEventListener('dblclick', onDoubleClick);
+			window.removeEventListener('scroll', onViewChanged, { capture: true });
+			window.removeEventListener('resize', onViewChanged);
 			overlay.remove();
 			live.remove();
 			viewport.style.cursor = '';

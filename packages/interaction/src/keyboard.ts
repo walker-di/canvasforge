@@ -17,6 +17,7 @@ export interface KeyLike {
 /** A keyboard shortcut of the interaction layer (see {@link resolveKeyCommand}). */
 export type KeyCommand =
 	| { readonly type: 'escape' }
+	| { readonly type: 'enter' }
 	| { readonly type: 'delete' }
 	| { readonly type: 'nudge'; readonly dx: number; readonly dy: number }
 	| { readonly type: 'select-all' }
@@ -44,9 +45,10 @@ export const DEFAULT_BIG_NUDGE_PX = 10;
  *
  * | Keys | Command |
  * |---|---|
- * | Escape | `escape` (cancel drag, leave group, clear selection) |
+ * | Escape | `escape` (cancel drag, leave crop mode, leave group, clear selection) |
+ * | Enter (no modifiers) | `enter` (enter crop mode on one croppable node, or leave it) |
  * | Delete, Backspace (no Ctrl/Alt) | `delete` |
- * | Arrows (no Ctrl/Alt) | `nudge` by `nudge`, with Shift by `bigNudge` |
+ * | Arrows (no Ctrl/Alt) | `nudge` by `nudge`, with Shift by `bigNudge` (pans the image in crop mode) |
  * | Ctrl+A | `select-all` |
  * | Ctrl+G / Shift+Ctrl+G | `group` / `ungroup` |
  * | Ctrl+D | `duplicate` |
@@ -63,6 +65,7 @@ export function resolveKeyCommand(e: KeyLike, options: KeyOptions = {}): KeyComm
 	if (!ctrl) {
 		if (alt) return null;
 		if (e.key === 'Delete' || e.key === 'Backspace') return { type: 'delete' };
+		if (e.key === 'Enter') return shift ? null : { type: 'enter' };
 		const step = shift ? (options.bigNudge ?? DEFAULT_BIG_NUDGE_PX) : (options.nudge ?? DEFAULT_NUDGE_PX);
 		switch (e.key) {
 			case 'ArrowLeft':

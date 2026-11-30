@@ -15,6 +15,10 @@ export interface InteractionMessages {
 	selectionOne: string;
 	/** Announced when several elements are selected. Placeholder: `{count}`. */
 	selectionMany: string;
+	/** Announced when crop mode starts (CF-203). Placeholder: `{name}` (node name, or its type). */
+	cropStart: string;
+	/** Announced when crop mode ends. Placeholder: `{name}`. */
+	cropEnd: string;
 	/** Name of a group made by the `group` command (Ctrl/Cmd+G). */
 	groupName: string;
 	/** Name of each node type, used for a node without a name. */
@@ -32,6 +36,8 @@ export const defaultInteractionMessages: Readonly<InteractionMessages> = Object.
 	selectionNone: 'Selection cleared',
 	selectionOne: '1 element selected: {name}',
 	selectionMany: '{count} elements selected',
+	cropStart: 'Cropping {name}. Drag to move the image in its frame, drag a corner to scale it, arrow keys to nudge; Enter or Escape to finish.',
+	cropEnd: 'Finished cropping {name}.',
 	groupName: 'Group',
 	nodeTypes: Object.freeze({
 		group: 'group',
@@ -55,7 +61,7 @@ export const defaultInteractionMessages: Readonly<InteractionMessages> = Object.
 export function resolveInteractionMessages(overrides?: InteractionMessageOverrides, base: Readonly<InteractionMessages> = defaultInteractionMessages): InteractionMessages {
 	const out: InteractionMessages = { ...base, nodeTypes: { ...base.nodeTypes } };
 	if (!overrides) return out;
-	for (const key of ['viewport', 'selectionNone', 'selectionOne', 'selectionMany', 'groupName'] as const) {
+	for (const key of ['viewport', 'selectionNone', 'selectionOne', 'selectionMany', 'cropStart', 'cropEnd', 'groupName'] as const) {
 		const value = overrides[key];
 		if (typeof value === 'string') out[key] = value;
 	}

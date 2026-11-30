@@ -48,6 +48,7 @@ export {
 	type Layer,
 	type Ms,
 	type Node,
+	type NormRect,
 	type ParseResult,
 	type PatchSource,
 	type ResolvedFrame,
@@ -59,6 +60,7 @@ export {
 	type ValidationIssue
 } from '@canvasforge/core';
 export {
+	cropBlocker,
 	defaultInteractionMessages,
 	type Interaction,
 	type InteractionGestureKind,
@@ -67,6 +69,7 @@ export {
 	type InteractionOptions,
 	type InteractionState,
 	type InteractionTool,
+	type CropBlocker,
 	type KeyCommand,
 	type KeyLike,
 	type SnapHook,

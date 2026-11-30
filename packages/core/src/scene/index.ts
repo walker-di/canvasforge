@@ -19,4 +19,5 @@ export {
 	unionRects,
 	type Matrix
 } from './geometry.js';
+export { placeImage, type ImagePlacement } from './image.js';
 export { PathDataError, parsePathData, pathBounds, type PathCommand, type Rect } from './path.js';

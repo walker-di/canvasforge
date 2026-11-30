@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GUIDE_STROKE, OVERLAY_HALO, OVERLAY_STROKE } from '../src/index.js';
+import { CROP_SHADE_OPACITY, GUIDE_STROKE, OVERLAY_HALO, OVERLAY_STROKE } from '../src/index.js';
 
 /** WCAG relative luminance of a `#rrggbb` colour. */
 function luminance(hex: string): number {
@@ -71,5 +71,47 @@ describe('smart-guide colour (CF-202)', () => {
 
 	it('reads on its own halo', () => {
 		expect(contrast(GUIDE_STROKE, OVERLAY_HALO)).toBeGreaterThanOrEqual(4.5);
+	});
+});
+
+/** `colour` at `alpha` composited over `background` (sRGB, as browsers blend). */
+function over(colour: string, alpha: number, background: string): string {
+	const channel = (hex: string, offset: number): number => parseInt(hex.slice(offset, offset + 2), 16);
+	return hex(
+		...([1, 3, 5].map((offset) => Math.round(channel(colour, offset) * alpha + channel(background, offset) * (1 - alpha))) as [number, number, number])
+	);
+}
+
+/** Contrast between the two stripes of the crop shade over a scene colour. */
+function shadeContrast(background: string): number {
+	return contrast(over(OVERLAY_HALO, CROP_SHADE_OPACITY, background), over(OVERLAY_STROKE, CROP_SHADE_OPACITY, background));
+}
+
+describe('crop shade (CF-203)', () => {
+	it.each([
+		['white image area', '#ffffff'],
+		['black image area', '#000000'],
+		['light scene', '#f4f1ea'],
+		['dark scene', '#0d3b3a'],
+		['saturated cyan (worst case)', '#00ffff']
+	])('its stripes differ by at least 2.5:1 on a %s', (_name, background) => {
+		expect(shadeContrast(background)).toBeGreaterThanOrEqual(2.5);
+	});
+
+	it('its stripes differ by at least 2.5:1 against every colour of a 52-step-per-channel sweep', () => {
+		let worst = Infinity;
+		for (let r = 0; r <= 255; r += 5) for (let g = 0; g <= 255; g += 5) for (let b = 0; b <= 255; b += 5) worst = Math.min(worst, shadeContrast(hex(r, g, b)));
+		expect(worst).toBeGreaterThanOrEqual(2.5);
+	});
+
+	it('changes the scene colour it covers: at least one stripe has 1.5:1 against it', () => {
+		let worst = Infinity;
+		for (let r = 0; r <= 255; r += 5)
+			for (let g = 0; g <= 255; g += 5)
+				for (let b = 0; b <= 255; b += 5) {
+					const background = hex(r, g, b);
+					worst = Math.min(worst, Math.max(contrast(over(OVERLAY_HALO, CROP_SHADE_OPACITY, background), background), contrast(over(OVERLAY_STROKE, CROP_SHADE_OPACITY, background), background)));
+				}
+		expect(worst).toBeGreaterThanOrEqual(1.5);
 	});
 });

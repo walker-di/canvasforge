@@ -387,3 +387,132 @@ describe('editor smart guides (CF-202)', () => {
 		expect(off.editor.getState().snapping).toBe(false);
 	});
 });
+
+describe('editor stage: crop (CF-203)', () => {
+	/** A 160 x 80 PNG: left half red, right half blue. */
+	async function halvesPng(): Promise<Blob> {
+		const canvas = new OffscreenCanvas(160, 80);
+		const context = canvas.getContext('2d')!;
+		context.fillStyle = '#ff0000';
+		context.fillRect(0, 0, 80, 80);
+		context.fillStyle = '#0000ff';
+		context.fillRect(80, 0, 80, 80);
+		return canvas.convertToBlob({ type: 'image/png' });
+	}
+
+	/** s1 holds `img` (100, 10) 80 x 80, fit cover over the 160 x 80 PNG: it shows source x 40..120. */
+	async function setupPhoto(width = 160) {
+		const document = stageDocument();
+		const image = {
+			id: 'img',
+			type: 'image' as const,
+			name: 'Photo',
+			visible: true,
+			locked: false,
+			transform: { ...identity, x: 100, y: 10 },
+			opacity: 1,
+			assetId: 'photo',
+			width: 80,
+			height: 80,
+			fit: 'cover' as const
+		};
+		const withImage: CFDocument = {
+			...document,
+			assets: { photo: { id: 'photo', kind: 'image', src: 'asset:photo.png', mime: 'image/png', width, height: 80 } },
+			scenes: [{ ...document.scenes[0]!, layers: [{ ...document.scenes[0]!.layers[0]!, children: [image] }] }, document.scenes[1]!]
+		};
+		const result = await setup({ document: withImage, assets: createMemoryAssetLoader({ photo: await halvesPng() }) });
+		const editor = result.editor;
+		// The image decodes asynchronously: wait until the renderer drew it.
+		await expect.poll(async () => {
+			await editor.whenIdle();
+			const pixels = await editor.renderer.readPixels();
+			return pixelAt(pixels, 150, 50);
+		}).toEqual([0, 0, 255, 255]);
+		return result;
+	}
+
+	function pixelAt(pixels: PixelData, x: number, y: number): number[] {
+		const i = (y * pixels.width + x) * 4;
+		return [...pixels.pixels.slice(i, i + 4)];
+	}
+
+	const cropOf = (editor: Editor): unknown => (findNode(editor.store.get(), 'img')!.node as { crop?: unknown }).crop;
+
+	it('forwards crop mode, commits one "crop" entry per drag, and the renderer draws the new region (never the overlay)', async () => {
+		const { editor } = await setupPhoto();
+		const commits: HistoryEntry[] = [];
+		editor.on('commit', (_doc, entry) => commits.push(entry));
+		click(editor, 140, 50);
+		expect(editor.beginCrop()).toBe(true);
+		expect(editor.getState()).toMatchObject({ tool: 'crop', cropTarget: 'img', selection: ['img'] });
+		expect(editor.overlay!.querySelectorAll('[data-cf-crop-handle]')).toHaveLength(4);
+		// Drag the image 40 px right: the frame now shows source x 0..80, all red.
+		fire(editor, 'pointerdown', 140, 50);
+		fire(editor, 'pointermove', 160, 50);
+		fire(editor, 'pointermove', 180, 50);
+		fire(editor, 'pointerup', 180, 50);
+		expect(cropOf(editor)).toEqual({ x: 0, y: 0, w: 0.5, h: 1 });
+		expect(commits.map((entry) => entry.label)).toEqual(['crop']);
+		expect(editor.getState().canUndo).toBe(true);
+		const node = findNode(editor.store.get(), 'img')!.node as Node & { width: number; height: number };
+		expect([node.transform.x, node.transform.y, node.width, node.height]).toEqual([100, 10, 80, 80]);
+		await editor.whenIdle();
+		expect(pixelAt(await editor.renderer.readPixels(), 150, 50)).toEqual([255, 0, 0, 255]);
+		// The export has the image and none of the overlay's colours (stroke, hatch).
+		const png = await editor.export.png();
+		const bitmap = await createImageBitmap(png);
+		const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+		canvas.getContext('2d')!.drawImage(bitmap, 0, 0);
+		const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+		const colours = new Set<string>();
+		for (let i = 0; i < data.length; i += 4) colours.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+		expect([...colours].sort()).toEqual(['255,0,0', '255,255,255']);
+		// Undo keeps crop mode; redo too.
+		expect(editor.undo()).toBe(true);
+		expect(cropOf(editor)).toBeUndefined();
+		expect(editor.getState().cropTarget).toBe('img');
+		expect(editor.redo()).toBe(true);
+		expect(editor.getState().cropTarget).toBe('img');
+		expect(editor.endCrop()).toBe(true);
+		expect(editor.getState()).toMatchObject({ tool: 'select', cropTarget: null });
+	});
+
+	it('undo during a crop drag cancels it; resetCrop removes the crop; a scene change leaves crop mode', async () => {
+		const { editor } = await setupPhoto();
+		click(editor, 140, 50);
+		editor.beginCrop('img');
+		const start = editor.store.get();
+		fire(editor, 'pointerdown', 140, 50);
+		fire(editor, 'pointermove', 170, 50);
+		expect(cropOf(editor)).toBeDefined();
+		expect(editor.undo()).toBe(true);
+		expect(editor.store.get()).toBe(start);
+		expect(editor.getState().cropTarget).toBe('img');
+		fire(editor, 'pointerup', 170, 50);
+		expect(editor.handleKeydown(new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true }))).toBe(true);
+		expect(cropOf(editor)).toEqual({ x: 0.24375, y: 0, w: 0.5, h: 1 });
+		expect(editor.resetCrop()).toBe(true);
+		expect(cropOf(editor)).toBeUndefined();
+		expect(editor.store.history().map((entry) => entry.label)).toEqual(['crop', 'crop']);
+		expect(editor.resetCrop()).toBe(false);
+		editor.selectScene('s2');
+		expect(editor.getState()).toMatchObject({ tool: 'select', cropTarget: null, selection: [] });
+	});
+
+	it('refuses an asset without a declared size and a playing editor', async () => {
+		const { editor } = await setupPhoto();
+		click(editor, 140, 50);
+		editor.play();
+		expect(editor.beginCrop('img')).toBe(false);
+		editor.pause();
+		expect(editor.beginCrop('img')).toBe(true);
+		editor.play();
+		expect(editor.getState().cropTarget).toBeNull();
+		editor.pause();
+		editor.store.transact('drop-size', (draft) => {
+			delete (draft as CFDocument).assets.photo!.width;
+		});
+		expect(editor.beginCrop('img')).toBe(false);
+	});
+});

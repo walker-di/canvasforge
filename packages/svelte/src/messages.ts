@@ -49,6 +49,16 @@ export interface Messages {
 	deleteSelection: string;
 	/** Toggle button (`aria-pressed`): moves and resizes on the stage snap to smart guides. */
 	snapToGuides: string;
+	/** Toggle button (`aria-pressed`): crop mode for the one selected image or video (CF-203; Enter on the stage, or double-click). */
+	crop: string;
+	/** Button: remove the crop of the selected image or video (the whole picture shows again). */
+	resetCrop: string;
+	/** Description of a disabled Crop button when the selected image or video's asset has no pixel size. */
+	cropNeedsSize: string;
+	/** Status line when crop mode starts. Placeholder: `{name}`. */
+	cropStart: string;
+	/** Status line when crop mode ends. Placeholder: `{name}`. */
+	cropEnd: string;
 	/** Status line when the selection becomes empty (announced, then shown until the next change). */
 	selectionNone: string;
 	/** Status line for one selected element. Placeholder: `{name}` (the element's name, or its type from {@link Messages.nodeTypes}). */
@@ -116,6 +126,11 @@ export const en: Messages = Object.freeze({
 	ungroup: 'Ungroup',
 	deleteSelection: 'Delete selected',
 	snapToGuides: 'Snap to guides',
+	crop: 'Crop',
+	resetCrop: 'Reset crop',
+	cropNeedsSize: 'Cropping needs the image size (width and height) in its asset.',
+	cropStart: 'Cropping {name}: drag to move the image in its frame, drag a corner to resize it, Enter or Escape when done',
+	cropEnd: 'Finished cropping {name}.',
 	selectionNone: 'No elements selected',
 	selectionOne: '1 element selected: {name}',
 	selectionMany: '{count} elements selected',
@@ -181,6 +196,11 @@ export const ja: Messages = Object.freeze({
 	ungroup: 'グループ解除',
 	deleteSelection: '選択した要素を削除',
 	snapToGuides: 'ガイドにスナップ',
+	crop: 'トリミング',
+	resetCrop: 'トリミングをリセット',
+	cropNeedsSize: 'トリミングするには、アセットに画像のサイズ（幅と高さ）が必要です。',
+	cropStart: '{name} をトリミング中: ドラッグで枠内の画像を移動、角をドラッグで拡大・縮小、Enter または Esc で終了',
+	cropEnd: '{name} のトリミングを終了しました。',
 	selectionNone: '要素が選択されていません',
 	selectionOne: '1 個の要素を選択中: {name}',
 	selectionMany: '{count} 個の要素を選択中',
@@ -246,6 +266,11 @@ export const ptBR: Messages = Object.freeze({
 	ungroup: 'Desagrupar',
 	deleteSelection: 'Excluir seleção',
 	snapToGuides: 'Ajustar às guias',
+	crop: 'Recortar',
+	resetCrop: 'Remover recorte',
+	cropNeedsSize: 'Para recortar, o recurso da imagem precisa informar o tamanho (largura e altura).',
+	cropStart: 'Recortando {name}: arraste para mover a imagem dentro do quadro, arraste um canto para redimensioná-la, Enter ou Esc para concluir',
+	cropEnd: 'Recorte de {name} concluído.',
 	selectionNone: 'Nenhum elemento selecionado',
 	selectionOne: '1 elemento selecionado: {name}',
 	selectionMany: '{count} elementos selecionados',

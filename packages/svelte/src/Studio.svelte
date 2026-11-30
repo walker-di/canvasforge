@@ -1,7 +1,9 @@
 <!--
 @component
 Minimal editor shell: a header bar (title, Undo, Redo, Export PNG, Export
-JSON, then Group, Ungroup and Delete for the stage selection, a "Snap to
+JSON, then Group, Ungroup and Delete for the stage selection, a "Crop"
+toggle (`aria-pressed`, crop mode for one selected image or video, CF-203)
+and "Reset crop", a "Snap to
 guides" toggle (`aria-pressed`, smart guides on stage drags), and a status
 line with two live regions: export and document status, and the
 selection), the stage in the centre (with the
@@ -30,7 +32,7 @@ to undo/redo (always with `history: 'external'`).
 	let engagedStudio: object | undefined;
 </script>
 <script lang="ts">
-	import { createEditor, findNode, type AssetLoader, type CFDocument, type Editor, type EditorState, type FontLoader, type KeyCommand } from '@canvasforge/editor';
+	import { createEditor, cropBlocker, findNode, type AssetLoader, type CFDocument, type Editor, type EditorState, type FontLoader, type KeyCommand } from '@canvasforge/editor';
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import EditorProvider from './EditorProvider.svelte';
 	import PlaybackBar from './PlaybackBar.svelte';
@@ -106,6 +108,8 @@ to undo/redo (always with `history: 'external'`).
 	let selectionStatus = $state('');
 	/** Selection the status line describes (not reactive on purpose). */
 	let describedSelection: readonly string[] = [];
+	/** Crop target the status line last saw (not reactive on purpose). */
+	let describedCrop: string | null = null;
 	/** The document the editor and the host last agreed on (not reactive on purpose). */
 	let syncedDocument: CFDocument | undefined;
 
@@ -120,6 +124,21 @@ to undo/redo (always with `history: 'external'`).
 	const snapping = $derived(snapshot?.snapping ?? initialSnapping);
 	/** Whether the editor's stage interaction exists yet (it is created on the first mount). */
 	const hasInteraction = $derived(snapshot !== undefined && editor?.interaction != null);
+	/** Node in crop mode (CF-203), or `null`. */
+	const cropTarget = $derived(snapshot?.cropTarget ?? null);
+	/** The one selected node the crop buttons act on, or `undefined`. */
+	const cropCandidate = $derived(cropTarget ?? (selection.length === 1 ? selection[0] : undefined));
+	/** Why the candidate cannot be cropped (`null` when it can). */
+	const cropReason = $derived(snapshot !== undefined && cropCandidate !== undefined ? cropBlocker(snapshot.document, cropCandidate) : 'not-found');
+	const canCrop = $derived(canEditSelection && cropReason === null);
+	const hasCrop = $derived.by(() => {
+		if (!canCrop || snapshot === undefined || cropCandidate === undefined) return false;
+		const node = findNode(snapshot.document, cropCandidate)?.node;
+		return (node?.type === 'image' || node?.type === 'video') && node.crop !== undefined;
+	});
+	/** Id of the hidden description of a Crop button disabled for want of an asset size. */
+	const uid = $props.id();
+	const cropHintId = `${uid}-crop-hint`;
 
 	/** The interaction's strings (overlay label, announcements, type names, new group name) from the Studio's. */
 	function interactionStrings(strings: Messages) {
@@ -128,6 +147,8 @@ to undo/redo (always with `history: 'external'`).
 			selectionNone: strings.selectionNone,
 			selectionOne: strings.selectionOne,
 			selectionMany: strings.selectionMany,
+			cropStart: strings.cropStart,
+			cropEnd: strings.cropEnd,
 			groupName: strings.groupName,
 			nodeTypes: strings.nodeTypes
 		};
@@ -216,19 +237,53 @@ to undo/redo (always with `history: 'external'`).
 		if (hasInteraction) untrack(() => editor?.interaction?.setMessages(strings));
 	});
 
-	// Describe the selection in its live region whenever it changes.
+	// Describe the selection, and crop mode starting and ending, in its live region whenever they change.
 	$effect(() => {
 		const current = snapshot;
 		if (!current) return;
 		const next = current.selection;
-		if (next === describedSelection || (next.length === 0 && describedSelection.length === 0)) return;
+		const crop = current.cropTarget;
+		const previousCrop = describedCrop;
+		describedCrop = crop;
+		const name = (id: string): string => {
+			const node = findNode(current.document, id)?.node;
+			return node?.name || (node ? m.nodeTypes[node.type] : id);
+		};
+		const selectionChanged = !(next === describedSelection || (next.length === 0 && describedSelection.length === 0));
 		describedSelection = next;
-		if (next.length === 0) selectionStatus = m.selectionNone;
-		else if (next.length === 1) {
-			const node = findNode(current.document, next[0]!)?.node;
-			selectionStatus = formatMessage(m.selectionOne, { name: node?.name || (node ? m.nodeTypes[node.type] : next[0]!) });
-		} else selectionStatus = formatMessage(m.selectionMany, { count: next.length });
+		const ended = crop === null && previousCrop !== null ? formatMessage(m.cropEnd, { name: name(previousCrop) }) : null;
+		if (crop !== null && crop !== previousCrop) selectionStatus = formatMessage(m.cropStart, { name: name(crop) });
+		else if (selectionChanged) {
+			let text: string;
+			if (next.length === 0) text = m.selectionNone;
+			else if (next.length === 1) {
+				text = formatMessage(m.selectionOne, { name: name(next[0]!) });
+				// An image or video whose asset has no pixel size cannot be cropped: say why next to it.
+				if (cropBlocker(current.document, next[0]!) === 'no-source-size') text += ` ${m.cropNeedsSize}`;
+			} else text = formatMessage(m.selectionMany, { count: next.length });
+			// Crop mode ended with this selection change (a press outside, another node, a scene change): say both.
+			selectionStatus = ended === null ? text : `${ended} ${text}`;
+		} else if (ended !== null) selectionStatus = ended;
 	});
+
+	/**
+	 * Toggle crop mode from the header button. Entering moves focus to the
+	 * stage, so the keys the status line names (arrows, Enter, Escape) work
+	 * straight away.
+	 */
+	function toggleCrop(): void {
+		const current = editor;
+		if (!current) return;
+		if (cropTarget !== null) current.endCrop();
+		else if (current.beginCrop(cropCandidate) && current.overlay?.isConnected) current.overlay.focus({ preventScroll: true });
+	}
+
+	/** Remove the crop from the header button; it then disables itself, so focus moves to the stage (as in {@link runSelection}). */
+	async function resetCropFrom(event: MouseEvent): Promise<void> {
+		const current = editor;
+		current?.resetCrop(cropCandidate);
+		await keepFocusNear(event.currentTarget, current);
+	}
 
 	/**
 	 * Run a selection command from a header button (same rules as its
@@ -240,6 +295,11 @@ to undo/redo (always with `history: 'external'`).
 		const button = event.currentTarget;
 		const current = editor;
 		current?.interaction?.execute(command);
+		await keepFocusNear(button, current);
+	}
+
+	/** After a header command: when it disabled `button` (which had focus), focus the stage instead of the page body. */
+	async function keepFocusNear(button: EventTarget | null, current: Editor | undefined): Promise<void> {
 		await tick();
 		if (!(button instanceof HTMLButtonElement) || !button.disabled || !current?.overlay?.isConnected) return;
 		const active = window.document.activeElement;
@@ -361,6 +421,18 @@ to undo/redo (always with `history: 'external'`).
 			<button type="button" class="cf-studio__button" disabled={!canEditSelection || selection.length === 0} aria-keyshortcuts="Control+G Meta+G" onclick={(event) => runSelection({ type: 'group' }, event)}>{m.group}</button>
 			<button type="button" class="cf-studio__button" disabled={!canEditSelection || !canUngroup} aria-keyshortcuts="Control+Shift+G Meta+Shift+G" onclick={(event) => runSelection({ type: 'ungroup' }, event)}>{m.ungroup}</button>
 			<button type="button" class="cf-studio__button" disabled={!canEditSelection || selection.length === 0} aria-keyshortcuts="Delete Backspace" onclick={(event) => runSelection({ type: 'delete' }, event)}>{m.deleteSelection}</button>
+			<button
+				type="button"
+				class="cf-studio__button cf-studio__toggle"
+				aria-pressed={cropTarget !== null}
+				disabled={!canCrop}
+				aria-keyshortcuts="Enter"
+				aria-describedby={cropReason === 'no-source-size' ? cropHintId : undefined}
+				title={cropReason === 'no-source-size' ? m.cropNeedsSize : undefined}
+				onclick={toggleCrop}>{m.crop}</button
+			>
+			<button type="button" class="cf-studio__button" disabled={!hasCrop} onclick={resetCropFrom}>{m.resetCrop}</button>
+			<span id={cropHintId} class="cf-studio__visually-hidden">{cropReason === 'no-source-size' ? m.cropNeedsSize : ''}</span>
 		</div>
 		<div class="cf-studio__tools">
 			<button
@@ -560,6 +632,18 @@ to undo/redo (always with `history: 'external'`).
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+
+	.cf-studio__visually-hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+		border: 0;
 	}
 
 	/* Live regions stay rendered (a hidden region may not announce); only the spacing follows content. */

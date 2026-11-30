@@ -21,6 +21,7 @@ import {
 } from '@canvasforge/core';
 import {
 	createInteraction,
+	resetCrop as resetNodeCrop,
 	type Interaction,
 	type InteractionMessageOverrides,
 	type InteractionOptions,
@@ -76,8 +77,10 @@ export interface EditorState {
 	readonly selection: readonly string[];
 	/** Group the user entered on the stage (double-click), or `null`. */
 	readonly enteredGroupId: string | null;
-	/** Pointer tool of the stage: `select` (default) or `pan`. */
+	/** Pointer tool of the stage: `select` (default), `crop` (crop mode, CF-203) or `pan`. */
 	readonly tool: InteractionTool;
+	/** The image or video node in crop mode (CF-203), or `null`. See {@link Editor.beginCrop}. */
+	readonly cropTarget: string | null;
 	/** Whether stage moves and resizes snap to smart guides (CF-202). See {@link Editor.setSnapping}. */
 	readonly snapping: boolean;
 	/** Increments by one each time a new state is published. Starts at 0. */
@@ -259,6 +262,25 @@ export interface Editor {
 	 * first mount uses it). A drag in progress follows from its next pointer move.
 	 */
 	setSnapping(on: boolean): void;
+	/**
+	 * Enter crop mode on the stage (CF-203; `Interaction.beginCrop`) for node
+	 * `id`, default the only selected node: dragging moves or scales the image
+	 * inside its frame, editing `crop` only. Returns `false` without an
+	 * interaction, while playing, or when the node cannot be cropped
+	 * (`cropBlocker`: not an image or video, locked, an empty box, or an
+	 * asset without a declared pixel `width` and `height`).
+	 */
+	beginCrop(id?: string): boolean;
+	/** Leave crop mode. Returns whether it was on. */
+	endCrop(): boolean;
+	/**
+	 * Remove the crop of node `id` (default: the node in crop mode, else the
+	 * only selected node) in one transaction labelled `crop`, so the whole
+	 * source shows again; the node box does not change. Cancels a stage drag
+	 * first. Returns whether anything changed (`false` for a node without a
+	 * crop or one that cannot be cropped).
+	 */
+	resetCrop(id?: string): boolean;
 	/** Current state (the same object until something changes). */
 	getState(): EditorState;
 	/**
@@ -499,6 +521,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			selection: interactionState?.selection ?? NO_SELECTION,
 			enteredGroupId: interactionState?.enteredGroupId ?? null,
 			tool: interactionState?.tool ?? 'select',
+			cropTarget: interactionState?.cropTarget ?? null,
 			snapping,
 			revision
 		});
@@ -701,6 +724,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				previous.enteredGroupId !== next.enteredGroupId ||
 				previous.tool !== next.tool ||
 				previous.snapping !== next.snapping ||
+				previous.cropTarget !== next.cropTarget ||
 				previous.gesture !== next.gesture
 			) {
 				changed();
@@ -983,6 +1007,22 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			if (on === snapping) return;
 			snapping = on;
 			changed();
+		},
+		beginCrop(id) {
+			assertAlive();
+			return interaction?.beginCrop(id) ?? false;
+		},
+		endCrop() {
+			assertAlive();
+			return interaction?.endCrop() ?? false;
+		},
+		resetCrop(id) {
+			assertAlive();
+			cancelDrag();
+			const selection = interactionState?.selection ?? NO_SELECTION;
+			const target = id ?? interactionState?.cropTarget ?? (selection.length === 1 ? selection[0] : undefined);
+			if (target === undefined) return false;
+			return resetNodeCrop(store, target);
 		},
 		getState: () => state,
 		subscribe(fn) {
