@@ -1,0 +1,23 @@
+{
+  "name": "@canvasforge/interaction",
+  "version": "0.0.0",
+  "description": "CanvasForge direct manipulation: hit testing, selection, transform handles, marquee, grouping and keyboard commands over a DOM overlay.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/interaction"
+  },
+  "dependencies": {
+    "@canvasforge/core": "workspace:*"
+  }
+}

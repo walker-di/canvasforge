@@ -6,8 +6,14 @@ import { configDefaults, defineConfig } from 'vitest/config';
 const coreSource = fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url));
 const rendererPixiSource = fileURLToPath(new URL('./packages/renderer-pixi/src/index.ts', import.meta.url));
 const editorSource = fileURLToPath(new URL('./packages/editor/src/index.ts', import.meta.url));
+const interactionSource = fileURLToPath(new URL('./packages/interaction/src/index.ts', import.meta.url));
 // Tests run against package sources, not the (possibly stale) dist builds.
-const alias = { '@canvasforge/core': coreSource, '@canvasforge/renderer-pixi': rendererPixiSource, '@canvasforge/editor': editorSource };
+const alias = {
+	'@canvasforge/core': coreSource,
+	'@canvasforge/renderer-pixi': rendererPixiSource,
+	'@canvasforge/interaction': interactionSource,
+	'@canvasforge/editor': editorSource
+};
 /** Headless Chromium with software WebGL (SwiftShader), one provider per browser project. */
 const browserProvider = () =>
 	playwright({ launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } });
@@ -20,7 +26,12 @@ export default defineConfig({
 			{
 				test: {
 					name: 'core',
-					include: ['packages/core/test/**/*.test.ts', 'packages/exporter-svg/test/**/*.test.ts', 'packages/editor/test/**/*.test.ts'],
+					include: [
+						'packages/core/test/**/*.test.ts',
+						'packages/exporter-svg/test/**/*.test.ts',
+						'packages/interaction/test/**/*.test.ts',
+						'packages/editor/test/**/*.test.ts'
+					],
 					exclude: [...configDefaults.exclude, '**/*.browser.test.ts'],
 					environment: 'node'
 				}
@@ -33,6 +44,21 @@ export default defineConfig({
 				test: {
 					name: 'renderer-pixi',
 					include: ['packages/renderer-pixi/test/**/*.test.ts'],
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: browserProvider(),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 800, height: 600 }
+					}
+				}
+			},
+			{
+				// Interaction DOM layer (overlay, pointer and keyboard handling); no renderer needed.
+				resolve: { alias },
+				test: {
+					name: 'interaction',
+					include: ['packages/interaction/test/**/*.browser.test.ts'],
 					browser: {
 						enabled: true,
 						headless: true,

@@ -1,15 +1,22 @@
 <!--
 @component
 Minimal editor shell: a header bar (title, Undo, Redo, Export PNG, Export
-JSON), the stage in the centre, and the playback bar and scene strip at the
-bottom. It creates the editor when it mounts and destroys it when it unmounts.
+JSON, then Group, Ungroup and Delete for the stage selection, and a status
+line with two live regions: export and document status, and the
+selection), the stage in the centre (with the
+editor's selection overlay: click, Shift-click, marquee, handles), and the
+playback bar and scene strip at the bottom. It creates the editor when it mounts and destroys it when it unmounts.
 It renders no page landmarks (`header`, `main`, `footer`), so it can sit inside
 a host layout; the title is a heading of level `headingLevel` (default 2).
 
 Give it a height (it fills its parent: `height: 100%`).
 
 Keyboard (ignored while focus is in a text field, a slider or a select):
-Space plays/pauses (except on buttons and links, which Space activates),
+keys go to the editor's stage interaction first (`editor.handleKeydown`:
+Delete/Backspace, arrows, Ctrl/Cmd+A, +G, +Shift+G, +D, +], +[, Escape;
+the unmodified ones only while focus is on the stage or the page body, so
+arrows, Backspace or Escape on a header button or a scene thumbnail never
+edit the stage selection), then to the Studio's own shortcuts: Space plays/pauses (except on buttons and links, which Space activates),
 Ctrl/Cmd+Z undoes, Shift+Ctrl/Cmd+Z and Ctrl+Y redo, Page Up/Page Down select
 the previous/next scene. Keys count when focus is inside the Studio, or when
 nothing is focused (focus on the page body) and this Studio is the one the
@@ -22,13 +29,13 @@ to undo/redo (always with `history: 'external'`).
 	let engagedStudio: object | undefined;
 </script>
 <script lang="ts">
-	import { createEditor, type AssetLoader, type CFDocument, type Editor, type EditorState, type FontLoader } from '@canvasforge/editor';
-	import { onMount, untrack, type Snippet } from 'svelte';
+	import { createEditor, findNode, type AssetLoader, type CFDocument, type Editor, type EditorState, type FontLoader, type KeyCommand } from '@canvasforge/editor';
+	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import EditorProvider from './EditorProvider.svelte';
 	import PlaybackBar from './PlaybackBar.svelte';
 	import SceneStrip from './SceneStrip.svelte';
 	import Stage from './Stage.svelte';
-	import { formatMessage, resolveMessages, type MessageOverrides } from './messages.js';
+	import { formatMessage, resolveMessages, type MessageOverrides, type Messages } from './messages.js';
 	import { sameDocument } from './same-document.js';
 	import type { StudioEditorOptions, StudioTheme } from './types.js';
 
@@ -49,7 +56,11 @@ to undo/redo (always with `history: 'external'`).
 		messages?: MessageOverrides;
 		/** `'auto'` (default) follows `prefers-color-scheme`. */
 		theme?: StudioTheme;
-		/** Called with the new document after every committed change (commands, undo, redo, direct store edits). */
+		/**
+		 * Called with the new document after every committed change (commands,
+		 * undo, redo, direct store edits, and each stage drag once, when it
+		 * commits; the live updates during a drag are not reported).
+		 */
 		onchange?: (document: CFDocument) => void;
 		/** Further `createEditor` options (history, resolution, scheduler, renderer, measurer). */
 		options?: StudioEditorOptions;
@@ -90,19 +101,52 @@ to undo/redo (always with `history: 'external'`).
 	let status = $state('');
 	let exporting = $state(false);
 	let root: HTMLDivElement | undefined = $state();
+	/** Selection status line; set on each selection change after the first, so it is announced. */
+	let selectionStatus = $state('');
+	/** Selection the status line describes (not reactive on purpose). */
+	let describedSelection: readonly string[] = [];
 	/** The document the editor and the host last agreed on (not reactive on purpose). */
 	let syncedDocument: CFDocument | undefined;
 
 	const title = $derived(snapshot?.document.title || m.untitled);
 	const headingTag = $derived(`h${Math.min(6, Math.max(1, Math.round(headingLevel) || 2))}`);
+	const selection = $derived(snapshot?.selection ?? []);
+	/** The selection buttons work only with a stage interaction and while paused (playing disables it). */
+	const canEditSelection = $derived(snapshot !== undefined && !snapshot.playing && editor?.interaction != null);
+	const canUngroup = $derived(snapshot !== undefined && selection.some((id) => findNode(snapshot!.document, id)?.node.type === 'group'));
+	/** Whether the editor's stage interaction exists yet (it is created on the first mount). */
+	const hasInteraction = $derived(snapshot !== undefined && editor?.interaction != null);
+
+	/** The interaction's strings (overlay label, announcements, type names, new group name) from the Studio's. */
+	function interactionStrings(strings: Messages) {
+		return {
+			viewport: strings.canvasArea,
+			selectionNone: strings.selectionNone,
+			selectionOne: strings.selectionOne,
+			selectionMany: strings.selectionMany,
+			groupName: strings.groupName,
+			nodeTypes: strings.nodeTypes
+		};
+	}
 
 	onMount(() => {
 		let disposed = false;
 		let created: Editor | undefined;
 		let offChange: (() => void) | undefined;
+		let offCommit: (() => void) | undefined;
 		const initial = untrack(() => documentProp);
+		const editorOptions = untrack(() => options);
+		const strings = untrack(() => m);
 		if (untrack(() => pageShortcuts) && engagedStudio === undefined) engagedStudio = token;
-		createEditor({ ...untrack(() => options), document: $state.snapshot(initial) as CFDocument, assets: untrack(() => assets), fonts: untrack(() => fonts) }).then(
+		createEditor({
+			...editorOptions,
+			// The status line announces selection changes, so the overlay's own live region stays quiet.
+			interaction: { announce: false, ...editorOptions?.interaction },
+			messages: interactionStrings(strings),
+			document: $state.snapshot(initial) as CFDocument,
+			assets: untrack(() => assets),
+			fonts: untrack(() => fonts)
+		}).then(
 			(next) => {
 				if (disposed) {
 					next.destroy();
@@ -110,7 +154,13 @@ to undo/redo (always with `history: 'external'`).
 				}
 				created = next;
 				syncedDocument = initial;
-				offChange = next.on('change', (doc) => {
+				offChange = next.on('change', (doc, _patches, source) => {
+					// Live drag updates (and a cancelled drag's restore) are not committed changes.
+					if (source === 'gesture') return;
+					syncedDocument = doc;
+					onchange?.(doc);
+				});
+				offCommit = next.on('commit', (doc) => {
 					syncedDocument = doc;
 					onchange?.(doc);
 				});
@@ -124,6 +174,7 @@ to undo/redo (always with `history: 'external'`).
 			disposed = true;
 			if (engagedStudio === token) engagedStudio = undefined;
 			offChange?.();
+			offCommit?.();
 			created?.destroy();
 			editor = undefined;
 		};
@@ -154,6 +205,42 @@ to undo/redo (always with `history: 'external'`).
 			status = formatMessage(m.replaceFailed, { error: errorText(error) });
 		}
 	});
+
+	// The interaction's strings follow the `messages` prop (the overlay label, type names, group name).
+	$effect(() => {
+		const strings = interactionStrings(m);
+		if (hasInteraction) untrack(() => editor?.interaction?.setMessages(strings));
+	});
+
+	// Describe the selection in its live region whenever it changes.
+	$effect(() => {
+		const current = snapshot;
+		if (!current) return;
+		const next = current.selection;
+		if (next === describedSelection || (next.length === 0 && describedSelection.length === 0)) return;
+		describedSelection = next;
+		if (next.length === 0) selectionStatus = m.selectionNone;
+		else if (next.length === 1) {
+			const node = findNode(current.document, next[0]!)?.node;
+			selectionStatus = formatMessage(m.selectionOne, { name: node?.name || (node ? m.nodeTypes[node.type] : next[0]!) });
+		} else selectionStatus = formatMessage(m.selectionMany, { count: next.length });
+	});
+
+	/**
+	 * Run a selection command from a header button (same rules as its
+	 * shortcut). When the command disables the button that ran it (Delete
+	 * empties the selection, Ungroup may leave no group), focus moves to the
+	 * stage instead of falling back to the page body.
+	 */
+	async function runSelection(command: KeyCommand, event: MouseEvent): Promise<void> {
+		const button = event.currentTarget;
+		const current = editor;
+		current?.interaction?.execute(command);
+		await tick();
+		if (!(button instanceof HTMLButtonElement) || !button.disabled || !current?.overlay?.isConnected) return;
+		const active = window.document.activeElement;
+		if (active === button || active === null || active === window.document.body) current.overlay.focus({ preventScroll: true });
+	}
 
 	function errorText(error: unknown): string {
 		return error instanceof Error ? error.message : String(error);
@@ -229,6 +316,11 @@ to undo/redo (always with `history: 'external'`).
 		const onPage = target === window.document.body || target === window.document.documentElement;
 		const inside = target instanceof Node && (root?.contains(target) || (onPage && engagedStudio === token));
 		if (!inside || isTextEntry(target)) return;
+		// The stage interaction first (selection shortcuts); it calls preventDefault when it handles a key.
+		// Unmodified keys (arrows, Delete/Backspace, Escape) reach it only from the stage or the page
+		// body: on another Studio control they belong to that control.
+		const onStage = target instanceof Node && current.overlay !== null && current.overlay.contains(target);
+		if ((onStage || onPage || event.ctrlKey || event.metaKey) && current.handleKeydown(event)) return;
 		const mod = event.ctrlKey || event.metaKey;
 		const key = event.key.toLowerCase();
 		let handled = true;
@@ -261,7 +353,18 @@ to undo/redo (always with `history: 'external'`).
 			<button type="button" class="cf-studio__button" disabled={!editor || exporting} onclick={exportPng}>{m.exportPng}</button>
 			<button type="button" class="cf-studio__button" disabled={!editor} onclick={exportJson}>{m.exportJson}</button>
 		</div>
-		<p class="cf-studio__status" role="status" aria-live="polite">{status}</p>
+		<div class="cf-studio__tools" role="group" aria-label={m.selectionActions}>
+			<button type="button" class="cf-studio__button" disabled={!canEditSelection || selection.length === 0} aria-keyshortcuts="Control+G Meta+G" onclick={(event) => runSelection({ type: 'group' }, event)}>{m.group}</button>
+			<button type="button" class="cf-studio__button" disabled={!canEditSelection || !canUngroup} aria-keyshortcuts="Control+Shift+G Meta+Shift+G" onclick={(event) => runSelection({ type: 'ungroup' }, event)}>{m.ungroup}</button>
+			<button type="button" class="cf-studio__button" disabled={!canEditSelection || selection.length === 0} aria-keyshortcuts="Delete Backspace" onclick={(event) => runSelection({ type: 'delete' }, event)}>{m.deleteSelection}</button>
+		</div>
+		<!-- Two live regions: an export error never hides selection changes, and the end of an export
+		     does not re-announce an unchanged selection. -->
+		<div class="cf-studio__status"><span class="cf-studio__status-text" role="status" data-cf-status="document">{status}</span><span
+				class="cf-studio__status-text"
+				role="status"
+				data-cf-status="selection">{selectionStatus}</span
+			></div>
 		{#if actions}
 			<div class="cf-studio__actions">{@render actions()}</div>
 		{/if}
@@ -419,8 +522,30 @@ to undo/redo (always with `history: 'external'`).
 		color: var(--cf-muted);
 	}
 
+	/* Its own row of fixed height, last in the header: a status text appearing (a selection, an
+	   export) never re-flows the header, which would resize a fitted stage under the pointer
+	   mid-drag. */
 	.cf-studio__status {
+		display: flex;
+		flex: 1 0 100%;
+		order: 1;
+		min-width: 0;
+		min-height: 1.4em;
 		margin: 0;
+		overflow: hidden;
 		color: var(--cf-muted);
+		font-size: 0.8125rem;
+		white-space: nowrap;
+	}
+
+	.cf-studio__status-text {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	/* Live regions stay rendered (a hidden region may not announce); only the spacing follows content. */
+	.cf-studio__status-text:not(:empty) + .cf-studio__status-text {
+		margin-inline-start: 16px;
 	}
 </style>

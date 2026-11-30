@@ -64,3 +64,73 @@ export function manualScheduler(): FrameScheduler & { frame(nowMs: number): void
 		}
 	};
 }
+
+function box(id: string, x: number, y: number, width: number, height: number, color: string, extra: Record<string, unknown> = {}): Node {
+	return {
+		id,
+		type: 'shape',
+		shape: 'rect',
+		visible: true,
+		locked: false,
+		transform: { x, y, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+		opacity: 1,
+		width,
+		height,
+		fill: color,
+		...extra
+	} as Node;
+}
+
+/**
+ * A 400×200 document for stage editing. Scene "Edit": rect `a` (40,40 80×40, "Box A"),
+ * rect `b` (200,40 80×40, "Box B"), ellipse `e` (300,110 60×60) and group `g` at (40,120)
+ * holding `c1` (0,0 40×40) and `c2` (50,0 40×40). Scene "Other": rect `z`.
+ */
+export function editingScenes(): CFDocument {
+	const group: Node = {
+		id: 'g',
+		type: 'group',
+		name: 'Pair',
+		visible: true,
+		locked: false,
+		transform: { x: 40, y: 120, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+		opacity: 1,
+		children: [box('c1', 0, 0, 40, 40, '#7c3aed'), box('c2', 50, 0, 40, 40, '#db2777')]
+	};
+	return {
+		schemaVersion: '1.0',
+		id: 'edit-doc',
+		title: 'Editing',
+		width: 400,
+		height: 200,
+		fps: 30,
+		background: '#ffffff',
+		fonts: [],
+		assets: {},
+		variables: {},
+		scenes: [
+			{
+				id: 'edit',
+				name: 'Edit',
+				durationMs: 1000,
+				layers: [
+					{
+						id: 'edit-layer',
+						name: 'Content',
+						visible: true,
+						locked: false,
+						opacity: 1,
+						children: [
+							box('a', 40, 40, 80, 40, '#ef4444', { name: 'Box A' }),
+							box('b', 200, 40, 80, 40, '#22c55e', { name: 'Box B' }),
+							box('e', 300, 110, 60, 60, '#f59e0b', { shape: 'ellipse' }),
+							group
+						]
+					}
+				]
+			},
+			scene('other', 'Other', '#0000ff')
+		],
+		audioTracks: []
+	};
+}

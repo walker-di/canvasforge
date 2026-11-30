@@ -1,6 +1,6 @@
 # @canvasforge/editor
 
-Framework-free editor controller for CanvasForge (plan §2.11, CF-107). It wires a document store (`@canvasforge/core`), a realtime timeline clock and a PixiJS renderer (`@canvasforge/renderer-pixi`) into one object that UI bindings (`@canvasforge/svelte`, `@canvasforge/react`) drive.
+Framework-free editor controller for CanvasForge (plan §2.11, CF-107, CF-201). It wires a document store (`@canvasforge/core`), a realtime timeline clock, a PixiJS renderer (`@canvasforge/renderer-pixi`) and the stage's direct manipulation (`@canvasforge/interaction`: selection, handles, marquee, grouping, keyboard commands) into one object that UI bindings (`@canvasforge/svelte`, `@canvasforge/react`) drive.
 
 `pixi.js` `^8.23.0` is a peer dependency.
 
@@ -10,6 +10,9 @@ import { createEditor, createMemoryAssetLoader } from '@canvasforge/editor';
 const editor = await createEditor({ document, mount: element, assets: createMemoryAssetLoader({ logo: logoBytes }) });
 editor.subscribe((state) => render(state)); // called now and after every change
 editor.commands.addScene();
+window.addEventListener('keydown', (e) => {
+	if (!editor.handleKeydown(e)) hostShortcuts(e); // selection shortcuts first
+});
 editor.play();
 const png = await editor.export.png({ scale: 2 });
 editor.destroy();
@@ -28,6 +31,9 @@ editor.destroy();
 | `resolution` | `number` | `devicePixelRatio` or 1 | Device px per scene px of the canvas. |
 | `renderer` | `RendererFactory` | renderer-pixi `createRenderer` | Injection point for tests. |
 | `scheduler` | `FrameScheduler` | `requestAnimationFrame` | Frame source of the clock (tests drive it by hand). |
+| `interactive` | `boolean` | `true` | Stage interaction (CF-201), created on the first `mount`. `false`: the canvas is view-only and `interaction` stays `null`. |
+| `interaction` | `InteractionOptions` | none | `{ snap?, nudge?, bigNudge?, dragThreshold?, announce? }`, passed to `createInteraction` (see the [interaction README](../interaction/README.md)). |
+| `messages` | `InteractionMessageOverrides` | English | Viewport label, selection announcements, node type names and new group name of the interaction (later: `editor.interaction.setMessages`). |
 
 Rejects when the document has no scene, the resolution is not a positive number, or the renderer cannot be created.
 
@@ -41,24 +47,27 @@ Rejects when the document has no scene, the resolution is not a positive number,
 | `canvas` | The canvas. Attribute size = active scene px × `resolution`; CSS size = scene px × zoom. |
 | `getState()` | Current `EditorState` (same frozen object until something changes). |
 | `subscribe(fn)` | Svelte store contract: `fn(state)` now and on every change; returns unsubscribe. `$editor` works in Svelte; pass it to React's `useSyncExternalStore` with `getState`. |
-| `on(event, fn)` | `'change'` `(doc, patches, source)`, `'scene'` `(sceneId, index)`, `'time'` `(timeMs)`, `'error'` `(error)`. Returns unsubscribe. |
+| `on(event, fn)` | `'change'` `(doc, patches, source)`, `'scene'` `(sceneId, index)`, `'time'` `(timeMs)`, `'commit'` `(doc, entry)` (a stage drag committed its one history entry), `'error'` `(error)`. Returns unsubscribe. |
+| `interaction` | The stage `Interaction` (`selection`, `setSelection`, `selectAll`, `enterGroup`, `setTool`, `execute(command)`, `cancelGesture`, …), or `null` before the first mount, with `interactive: false` and after `destroy`. |
+| `overlay` | The element laid over the canvas (`.cf-editor-overlay`, focusable, `aria-label` from `messages`) that holds the interaction's `aria-hidden` SVG; `null` without an interaction. |
+| `handleKeydown(e)` | Routes a key to the interaction; returns whether it was handled (then `preventDefault()` was called). `false` without an interaction and while playing. |
 | `selectScene(id)` | Activates a scene and seeks to its start. `CommandError` `not_found` for an unknown id. |
 | `nextScene()` / `previousScene()` | Return `false` (no-op) at the ends. |
 | `setZoom(z)` | A number (clamped to `MIN_ZOOM` 0.1 … `MAX_ZOOM` 8) or `'fit'` (default). `RangeError` for non-positive or non-finite numbers. |
 | `seek(ms)` | Document time, clamped. The active scene follows the playhead. `RangeError` when not finite. |
 | `play()` / `pause()` / `togglePlay()` | Play restarts from 0 at the end. Playback stops by itself at the end (no loop). |
-| `undo()` / `redo()` | Internal history only; return `false` when nothing happened. |
+| `undo()` / `redo()` | Internal history only; return `false` when nothing happened. During a stage drag that edits the document (move, resize, rotate, skew) they cancel the drag instead (returning `true`, or `false` with external history); a marquee, pan or press below the drag threshold is cancelled and the undo/redo still runs. |
 | `replaceDocument(doc)` | `store.replace` (history reset) + `renderer.setDocument`. |
-| `mount(el)` / `unmount()` | Move the canvas into `el` / take it out. With `'fit'`, a `ResizeObserver` refits on mount resize. |
+| `mount(el)` / `unmount()` | Move the canvas (and the overlay) into `el` / take them out. With `'fit'`, a `ResizeObserver` refits on mount resize. A statically positioned `el` is made `position: relative` while mounted, so the overlay can sit exactly over the canvas. `unmount` cancels a drag and keeps the selection. |
 | `commands` | Scene-strip commands, below. |
 | `export.png(opts?)` | `{ sceneId?, scale?, format? }` → `Blob`. The active scene at its current local time, any other at 0, guides hidden, `scale` 1 = scene px (independent of `resolution`). |
 | `export.json()` | `JSON.stringify(document, null, 2)`. |
 | `whenIdle()` | Resolves when no render or export is queued or running. |
-| `destroy()` | Idempotent: stops the clock, unsubscribes, disconnects the observer, destroys the renderer, removes the canvas. Later calls throw `editor destroyed`. |
+| `destroy()` | Idempotent: stops the clock, unsubscribes, disconnects the observer, destroys the interaction and the renderer, removes the canvas and the overlay. Later calls throw `editor destroyed`. |
 
 ### `EditorState`
 
-`document`, `activeSceneId`, `activeSceneIndex`, `mode` (`'play'` exactly while playing, else `'edit'`), `timeMs` (document time), `sceneLocalMs`, `zoom` (`number | 'fit'`, as set), `displayScale` (effective CSS scale, resolves `'fit'`), `canUndo`, `canRedo`, `playing`, `durationMs`, `revision` (+1 per published state; one change publishes once).
+`document`, `activeSceneId`, `activeSceneIndex`, `mode` (`'play'` exactly while playing, else `'edit'`), `timeMs` (document time), `sceneLocalMs`, `zoom` (`number | 'fit'`, as set), `displayScale` (effective CSS scale, resolves `'fit'`), `canUndo`, `canRedo`, `playing`, `durationMs`, `selection` (selected node ids, empty without an interaction), `enteredGroupId`, `tool` (`'select' \| 'pan'`), `revision` (+1 per published state; one change publishes once). Hover does not publish a state; selection, entered group, tool and the start and end of a drag do.
 
 ### Commands
 
@@ -80,19 +89,20 @@ Each command is one store transaction with core's label; arguments are validated
 - **Errors.** Render, patch-sync and listener errors never reject anywhere: they go to `'error'` listeners, or to `console.error` when there is none.
 - **Active scene.** The playhead decides it (core `resolveFrame`: a boundary belongs to the scene that starts there, the very end to the last scene). When the document changes, the active scene keeps its id and local time (clamped into its new duration) and the playhead moves with it. If a transact, undo or redo removes it, the scene before it becomes active (the first scene if it was first) at local time 0, so undoing `addScene` returns to the scene that was active. `replaceDocument` keeps the scene by id, otherwise the same index clamped. Redo does not re-select the scene it restores.
 - **Size and zoom.** The renderer is sized to the active scene (`scene.width ?? document.width` × `scene.height ?? document.height`) and resized when another size becomes active; during playback a transition between scenes of different sizes is drawn at the outgoing scene's size. `'fit'` fits the mount's content box (padding excluded). Give the mount its own size (e.g. a flex child with `min-height: 0; overflow: hidden`); a mount sized by its content would grow with the canvas.
+- **Stage interaction (CF-201).** On the first mount the editor appends an overlay element after the canvas and positions it over the canvas's box (client rects, so fractional centring offsets are exact), and follows zoom, fit, mount resizes and scene size changes. It hands the interaction the view `{ sceneId: activeSceneId, localMs: sceneLocalMs, displayScale, enabled: !playing }` and refreshes it whenever one of those changes, so playing hides the overlay and cancels a drag, and a scene change clears the selection. It also refreshes the interaction on every store change before publishing, so a published `EditorState.selection` never names a node missing from its `document`. A drag is one store gesture: `change` fires with source `'gesture'` while it runs (renderer patches follow live), `commit` fires once at the end (the store does not notify on commit). Scene commands, `replaceDocument`, `undo` and `redo` cancel a drag first, so they never meet a `gesture_active` error. The measurer is `options.measurer` or a canvas measurer created on mount (same algorithm as the renderer's).
 - **Determinism.** The editor never reads the wall clock or random numbers; time comes from the clock (the package is in the `check:determinism` scope).
 
 ## Re-exports for bindings
 
-UI bindings may import only `@canvasforge/editor` and `@canvasforge/storyboard` (plan §2.1), so this package re-exports what they need: from core `CFDocument`, `Scene`, `Layer`, `Node`, `Transition`, `CFPatch`, `PatchSource`, `DocumentStore`, `TimelineClock`, `FrameScheduler`, `TextMeasurer`, `AssetRef`, `Color`, `Id`, `Ms`, `Fps`, `TimelineSegment`, `ResolvedFrame`, `ParseResult`, `ValidationIssue`, `CommandError`, `CommandErrorCode`, `formatTimecode`, `totalDurationMs`, `resolveTimeline`, `resolveFrame`, `frameToMs`, `frameCount`, `parseDocument`, `parseAnyVersion`, `MIN_SCENE_DURATION_MS`, `MAX_SCENE_DURATION_MS`, `TIMED_TRANSITION_KINDS`, `DIRECTIONAL_TRANSITION_KINDS`; from renderer-pixi `createRenderer`, `createBrowserFontLoader`, `AssetLoader`, `FontLoader`, `FontRequest`, `Renderer`, `RendererOptions`, `RenderOptions`, `ExtractOptions`, `PixelData`, `RendererStats`.
+UI bindings may import only `@canvasforge/editor` and `@canvasforge/storyboard` (plan §2.1), so this package re-exports what they need: from core `findNode`, `HistoryEntry`, `CFDocument`, `Scene`, `Layer`, `Node`, `Transition`, `CFPatch`, `PatchSource`, `DocumentStore`, `TimelineClock`, `FrameScheduler`, `TextMeasurer`, `AssetRef`, `Color`, `Id`, `Ms`, `Fps`, `TimelineSegment`, `ResolvedFrame`, `ParseResult`, `ValidationIssue`, `CommandError`, `CommandErrorCode`, `formatTimecode`, `totalDurationMs`, `resolveTimeline`, `resolveFrame`, `frameToMs`, `frameCount`, `parseDocument`, `parseAnyVersion`, `MIN_SCENE_DURATION_MS`, `MAX_SCENE_DURATION_MS`, `TIMED_TRANSITION_KINDS`, `DIRECTIONAL_TRANSITION_KINDS`; from renderer-pixi `createRenderer`, `createBrowserFontLoader`, `AssetLoader`, `FontLoader`, `FontRequest`, `Renderer`, `RendererOptions`, `RenderOptions`, `ExtractOptions`, `PixelData`, `RendererStats`; from interaction `defaultInteractionMessages`, `Interaction`, `InteractionState`, `InteractionTool`, `InteractionGestureKind`, `InteractionOptions`, `InteractionMessages`, `InteractionMessageOverrides`, `KeyCommand`, `KeyLike`, `SnapHook`, `SnapProposal`.
 
 `createMemoryAssetLoader(map)` builds an `AssetLoader` from `{ [assetId]: Uint8Array | Blob | url }`.
 
 ## Tests
 
 - Node (`bun run test`, project `core`): `test/*.test.ts` drive the controller with a fake renderer (`renderer` option) and a manual `FrameScheduler`: state machine, coalescing, scene clamping, every command's apply → undo → redo equality, export, destroy.
-- Browser (`bun run test:browser`, project `editor`): `test/*.browser.test.ts` use the real PixiJS renderer in headless Chromium.
+- Browser (`bun run test:browser`, project `editor`): `test/*.browser.test.ts` use the real PixiJS renderer in headless Chromium. `interaction.browser.test.ts` drives the overlay with PointerEvents: overlay placement at fit, zoom 0.5, 2 and 3 and after a resize, one history entry per drag, undo during a drag, keyboard commands, play/scene-change rules, external history and a PNG export with no overlay pixels.
 
-## Not in CF-107
+## Not yet
 
-Selection and handles (CF-201), inline text editing (CF-204), panels (CF-208), media, SVG/PDF/video export, and scene thumbnails.
+Smart guides and snapping (CF-202, through `interaction.snap`), crop (CF-203), inline text editing (CF-204), panels (CF-208), clipboard, media, SVG/PDF/video export, and scene thumbnails.

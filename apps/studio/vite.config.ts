@@ -18,6 +18,7 @@ export default defineConfig({
 		alias: [
 			{ find: /^@canvasforge\/core$/, replacement: source('core') },
 			{ find: /^@canvasforge\/renderer-pixi$/, replacement: source('renderer-pixi') },
+			{ find: /^@canvasforge\/interaction$/, replacement: source('interaction') },
 			{ find: /^@canvasforge\/editor$/, replacement: source('editor') },
 			{ find: /^@canvasforge\/svelte$/, replacement: source('svelte') }
 		]

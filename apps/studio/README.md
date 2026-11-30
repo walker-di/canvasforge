@@ -1,6 +1,6 @@
 # CanvasForge Studio (example app)
 
-A minimal SvelteKit app (static build, not published) whose one page renders `<Studio>` from [`@canvasforge/svelte`](../../packages/svelte/README.md) on a built-in three-scene demo document (shapes and text; a cut, a crossfade and a slide). Text uses Inter from `@fontsource/inter` (SIL OFL).
+A minimal SvelteKit app (static build, not published) whose one page renders `<Studio>` from [`@canvasforge/svelte`](../../packages/svelte/README.md) on a built-in three-scene demo document (shapes and text; a cut, a crossfade and a slide). Scenes 1 and 2 each contain a group, a rotated node and an ellipse, so selection, handles, rotation and grouping (CF-201) can be tried. Text uses Inter from `@fontsource/inter` (SIL OFL).
 
 The workspace packages are built from source through Vite aliases (`vite.config.ts`), so the app needs no package build first.
 

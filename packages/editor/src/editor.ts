@@ -13,12 +13,22 @@ import {
 	type CFPatch,
 	type DocumentStore,
 	type FrameScheduler,
+	type HistoryEntry,
 	type PatchSource,
 	type Scene,
 	type TextMeasurer,
 	type TimelineClock
 } from '@canvasforge/core';
-import { createRenderer, type AssetLoader, type FontLoader, type Renderer, type RendererOptions } from '@canvasforge/renderer-pixi';
+import {
+	createInteraction,
+	type Interaction,
+	type InteractionMessageOverrides,
+	type InteractionOptions,
+	type InteractionState,
+	type InteractionTool,
+	type KeyLike
+} from '@canvasforge/interaction';
+import { createCanvasMeasurer, createRenderer, type AssetLoader, type FontLoader, type Renderer, type RendererOptions } from '@canvasforge/renderer-pixi';
 
 /** Smallest zoom {@link Editor.setZoom} accepts; smaller numbers are clamped up to it. */
 export const MIN_ZOOM = 0.1;
@@ -62,9 +72,18 @@ export interface EditorState {
 	readonly playing: boolean;
 	/** Total document duration (ms), core `totalDurationMs`. */
 	readonly durationMs: number;
+	/** Selected node ids on the stage (CF-201), in selection order. Always empty without an {@link Editor.interaction}. */
+	readonly selection: readonly string[];
+	/** Group the user entered on the stage (double-click), or `null`. */
+	readonly enteredGroupId: string | null;
+	/** Pointer tool of the stage: `select` (default) or `pan`. */
+	readonly tool: InteractionTool;
 	/** Increments by one each time a new state is published. Starts at 0. */
 	readonly revision: number;
 }
+
+/** Shared empty selection of {@link EditorState.selection}. */
+const NO_SELECTION: readonly string[] = Object.freeze([]);
 
 /** Listener signatures of {@link Editor.on}. */
 export interface EditorEvents {
@@ -74,6 +93,14 @@ export interface EditorEvents {
 	scene: (sceneId: string, index: number) => void;
 	/** When the playhead moves (document time, ms). */
 	time: (timeMs: number) => void;
+	/**
+	 * After a stage drag (move, resize, rotate, skew) commits, with the document
+	 * and the drag's single history entry. During the drag, `change` fires with
+	 * source `gesture` for every live update (and once more when a drag is
+	 * cancelled, restoring the start document); this event marks the commit.
+	 * With `history: 'external'` it is how the host records drags.
+	 */
+	commit: (document: CFDocument, entry: HistoryEntry) => void;
 	/** Render, patch-sync and listener errors. Without any `error` listener they go to `console.error`. */
 	error: (error: unknown) => void;
 }
@@ -98,6 +125,21 @@ export interface EditorOptions {
 	renderer?: RendererFactory;
 	/** Frame source of the realtime clock (tests). Default `requestAnimationFrame`. */
 	scheduler?: FrameScheduler;
+	/**
+	 * Direct manipulation on the stage (CF-201: selection, handles, marquee,
+	 * grouping, keyboard commands). Default `true`: the editor creates its
+	 * {@link Editor.interaction} on the first {@link Editor.mount} (an editor
+	 * that is never mounted has none). `false` keeps the canvas view-only.
+	 */
+	interactive?: boolean;
+	/** Tuning of the stage interaction (snap hook, nudge steps, drag threshold, `announce`). */
+	interaction?: InteractionOptions;
+	/**
+	 * Strings of the stage interaction (viewport label, selection
+	 * announcements, node type names, new group name); English by default.
+	 * Change them later with `editor.interaction.setMessages`.
+	 */
+	messages?: InteractionMessageOverrides;
 }
 
 /** Options of {@link EditorExport.png}. */
@@ -182,6 +224,27 @@ export interface Editor {
 	readonly commands: SceneCommands;
 	/** Export helpers. */
 	readonly export: EditorExport;
+	/**
+	 * The stage interaction (selection, handles, marquee, keyboard commands),
+	 * created on the first {@link Editor.mount} unless `interactive: false`;
+	 * `null` before that and after {@link Editor.destroy}. Its viewport is
+	 * {@link Editor.overlay}.
+	 */
+	readonly interaction: Interaction | null;
+	/**
+	 * Element the editor lays exactly over the canvas inside the mount (class
+	 * `cf-editor-overlay`); it holds the interaction's SVG overlay and receives
+	 * pointer input. `null` until the interaction exists.
+	 */
+	readonly overlay: HTMLElement | null;
+	/**
+	 * Route a key press to the stage interaction (Delete/Backspace, arrows,
+	 * Ctrl/Cmd+A, +G, +Shift+G, +D, +], +[, Escape). Returns whether it was
+	 * handled (then `preventDefault()` has been called); hosts fall through to
+	 * their own shortcuts otherwise. `false` without an interaction or while
+	 * playing.
+	 */
+	handleKeydown(event: KeyLike & { preventDefault?: () => void }): boolean;
 	/** Current state (the same object until something changes). */
 	getState(): EditorState;
 	/**
@@ -212,15 +275,30 @@ export interface Editor {
 	pause(): void;
 	/** {@link Editor.play} or {@link Editor.pause}. */
 	togglePlay(): void;
-	/** Undo the latest store entry. Returns `false` when there is nothing to undo, always with external history. */
+	/**
+	 * Undo the latest store entry. Returns `false` when there is nothing to
+	 * undo, always with external history. During a stage drag that edits the
+	 * document (move, resize, rotate, skew) it cancels the drag instead (the
+	 * document returns to where the drag started) and returns `true` (still
+	 * `false` with external history, so the host's own undo runs). A press
+	 * that edits nothing (a marquee, a pan, a press still under the drag
+	 * threshold) is cancelled and the undo runs as usual.
+	 */
 	undo(): boolean;
-	/** Redo the latest undone entry. Returns `false` when there is nothing to redo, always with external history. */
+	/** Redo the latest undone entry. Returns `false` when there is nothing to redo, always with external history. During a stage drag it cancels the drag, as {@link Editor.undo} does. */
 	redo(): boolean;
 	/** Replace the whole document (store `replace`, history reset, renderer `setDocument`). Keeps the active scene by id, else by index clamped. */
 	replaceDocument(document: CFDocument): void;
-	/** Append the canvas to `element` (moving it from any previous mount) and fit to it when zoom is `'fit'`. */
+	/**
+	 * Append the canvas to `element` (moving it from any previous mount) and fit
+	 * to it when zoom is `'fit'`. When interactive, the overlay element is
+	 * appended after the canvas and kept over it (absolutely positioned at the
+	 * canvas's offset; a statically positioned `element` is made
+	 * `position: relative` while mounted), and the first mount creates
+	 * {@link Editor.interaction}.
+	 */
 	mount(element: HTMLElement): void;
-	/** Remove the canvas from its mount and stop observing the mount size. Idempotent. */
+	/** Remove the canvas and the overlay from the mount and stop observing its size. Cancels a stage drag; the selection is kept. Idempotent. */
 	unmount(): void;
 	/** Resolves once no render or export is queued or running (not in the CF-107 spec; useful for tests and screenshots). */
 	whenIdle(): Promise<void>;
@@ -332,6 +410,15 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	let destroyed = false;
 	let mountElement: HTMLElement | undefined;
 	let observer: ResizeObserver | undefined;
+	/** Undoes the `position: relative` given to a static mount element. */
+	let restoreMountPosition: (() => void) | undefined;
+	const interactive = options.interactive ?? true;
+	let interaction: Interaction | null = null;
+	let overlayElement: HTMLElement | null = null;
+	let interactionState: InteractionState | null = null;
+	let offInteraction: (() => void) | undefined;
+	/** View last handed to the interaction; it is refreshed when this changes. */
+	let viewKey = '';
 	/** True while the editor moves the clock itself; ticks then keep the active scene instead of deriving it. */
 	let syncing = false;
 	/**
@@ -341,7 +428,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	 */
 	let pendingSelectId: string | undefined;
 
-	const listeners: Listeners = { change: new Set(), scene: new Set(), time: new Set(), error: new Set() };
+	const listeners: Listeners = { change: new Set(), scene: new Set(), time: new Set(), commit: new Set(), error: new Set() };
 	const stateListeners = new Set<{ fn: (state: EditorState) => void }>();
 
 	// ---------------------------------------------------------------------
@@ -393,6 +480,9 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			canRedo: store.canRedo(),
 			playing,
 			durationMs: clock.durationMs,
+			selection: interactionState?.selection ?? NO_SELECTION,
+			enteredGroupId: interactionState?.enteredGroupId ?? null,
+			tool: interactionState?.tool ?? 'select',
 			revision
 		});
 	}
@@ -400,6 +490,15 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	let state = snapshot();
 
 	function publish(): void {
+		// The interaction reads the view (scene, time, scale, play state) about to be published.
+		// Refreshing it may prune or clear the selection; that lands in this same state rather
+		// than in a nested publish.
+		batchDepth++;
+		try {
+			syncInteractionView();
+		} finally {
+			batchDepth--;
+		}
 		stateDirty = false;
 		revision++;
 		state = snapshot();
@@ -497,6 +596,114 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		}
 		canvas.style.width = `${size.width * scale}px`;
 		canvas.style.height = `${size.height * scale}px`;
+		placeOverlay();
+	}
+
+	// ---------------------------------------------------------------------
+	// Stage interaction (CF-201)
+
+	/**
+	 * Lay the overlay element exactly over the canvas, wherever the host's CSS
+	 * puts the canvas inside the mount (centred, scrolled, padded). The mount is
+	 * positioned, so it is the overlay's containing block.
+	 */
+	function placeOverlay(): void {
+		const element = overlayElement;
+		if (!element || !mountElement || element.parentElement !== mountElement || canvas.parentElement !== mountElement) return;
+		const size = sceneSize(doc, doc.scenes[activeSceneIndex] as Scene);
+		// Client rects, not offsetLeft/offsetTop: those are rounded to whole px, while a centred canvas
+		// often sits at a fractional offset. The overlay's containing block is the mount's padding box,
+		// in scrolled-content coordinates.
+		const mountBox = mountElement.getBoundingClientRect();
+		const canvasBox = canvas.getBoundingClientRect();
+		element.style.left = `${canvasBox.left - mountBox.left - mountElement.clientLeft + mountElement.scrollLeft + canvas.clientLeft}px`;
+		element.style.top = `${canvasBox.top - mountBox.top - mountElement.clientTop + mountElement.scrollTop + canvas.clientTop}px`;
+		element.style.width = `${size.width * displayScale}px`;
+		element.style.height = `${size.height * displayScale}px`;
+	}
+
+	function interactionView(): { sceneId: string; localMs: number; displayScale: number; enabled: boolean } {
+		return { sceneId: activeSceneId, localMs: sceneLocalMs, displayScale, enabled: !clock.playing };
+	}
+
+	/** Refresh the interaction when the view it reads (scene, time, scale, play state) changed. */
+	function syncInteractionView(): void {
+		if (!interaction) return;
+		const next = interactionView();
+		const key = `${next.sceneId}|${next.localMs}|${next.displayScale}|${next.enabled}`;
+		if (key === viewKey) return;
+		viewKey = key;
+		placeOverlay();
+		interaction.refresh();
+	}
+
+	/** Create the overlay element and the interaction (first interactive mount), and put the overlay in the mount. */
+	function attachInteraction(element: HTMLElement): void {
+		if (!interactive || destroyed) return;
+		if (!overlayElement) {
+			overlayElement = element.ownerDocument.createElement('div');
+			overlayElement.className = 'cf-editor-overlay';
+			overlayElement.style.position = 'absolute';
+			overlayElement.style.left = '0px';
+			overlayElement.style.top = '0px';
+			overlayElement.style.margin = '0';
+		}
+		if (getComputedStyle(element).position === 'static') {
+			const previous = element.style.position;
+			element.style.position = 'relative';
+			restoreMountPosition = () => {
+				element.style.position = previous;
+			};
+		}
+		element.appendChild(overlayElement);
+		if (interaction) return;
+		const created = createInteraction({
+			store,
+			viewport: overlayElement,
+			getView: interactionView,
+			measurer: options.measurer ?? createCanvasMeasurer(),
+			messages: options.messages,
+			options: options.interaction,
+			onCommit: (entry) => {
+				// A commit does not notify store subscribers: publish canUndo/canRedo and tell the host.
+				changed();
+				emit('commit', store.get(), entry);
+			}
+		});
+		interaction = created;
+		viewKey = '';
+		offInteraction = created.subscribe((next) => {
+			const previous = interactionState;
+			interactionState = next;
+			// Hover is not editor state: publish only what EditorState carries, plus gesture start
+			// and end (a committed drag changes canUndo).
+			if (
+				previous === null ||
+				previous.selection !== next.selection ||
+				previous.enteredGroupId !== next.enteredGroupId ||
+				previous.tool !== next.tool ||
+				previous.gesture !== next.gesture
+			) {
+				changed();
+			}
+		});
+	}
+
+	/** Cancel a stage drag in progress (before anything that edits the store). Returns whether there was one. */
+	function cancelDrag(): boolean {
+		return interaction?.cancelGesture() ?? false;
+	}
+
+	/**
+	 * Cancel a stage drag in progress; returns whether it was editing the
+	 * document (its store gesture ended), so undo/redo stop there instead of
+	 * also stepping history. A marquee, a pan or a press below the drag
+	 * threshold returns `false`.
+	 */
+	function cancelEditingDrag(): boolean {
+		const before = store.activeGesture();
+		cancelDrag();
+		return before !== null && !before.active;
 	}
 
 	// ---------------------------------------------------------------------
@@ -587,6 +794,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				report(error);
 			}
 			reconcile(activeSceneIndex, source);
+			// This listener runs before the interaction's own one (registered on mount), so make the
+			// publish below refresh it: it prunes removed nodes from the selection before the
+			// snapshot. Gesture updates only move nodes; they skip the extra refresh.
+			if (source !== 'gesture') viewKey = '';
 			changed();
 			emit('change', next, patches, source);
 			requestRender();
@@ -638,19 +849,24 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		});
 	}
 
+	const internalHistory = (options.history ?? 'internal') === 'internal';
+
 	function undo(): boolean {
 		assertAlive();
+		if (cancelEditingDrag()) return internalHistory;
 		return store.undo();
 	}
 
 	function redo(): boolean {
 		assertAlive();
+		if (cancelEditingDrag()) return internalHistory;
 		return store.redo();
 	}
 
 	const commands: SceneCommands = {
 		addScene() {
 			assertAlive();
+			cancelDrag();
 			// The store may be ahead of `doc` when called from a store listener.
 			const latest = store.get();
 			const activeId = pendingSelectId ?? activeSceneId;
@@ -661,12 +877,14 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		},
 		duplicateScene(sceneId = pendingSelectId ?? activeSceneId) {
 			assertAlive();
+			cancelDrag();
 			const id = coreDuplicateScene(store, sceneId);
 			selectScene(id);
 			return id;
 		},
 		removeScene(sceneId = pendingSelectId ?? activeSceneId) {
 			assertAlive();
+			cancelDrag();
 			const latest = store.get();
 			requireSceneIndex(latest, sceneId);
 			if (latest.scenes.length <= 1) return false;
@@ -675,15 +893,18 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		},
 		moveScene(sceneId, toIndex) {
 			assertAlive();
+			cancelDrag();
 			coreMoveScene(store, sceneId, toIndex);
 		},
 		renameScene(sceneId, name) {
 			assertAlive();
+			cancelDrag();
 			if (typeof name !== 'string') throw new CommandError('invalid', 'scene name must be a string');
 			updateScene(store, sceneId, { name });
 		},
 		setSceneDuration(sceneId, durationMs) {
 			assertAlive();
+			cancelDrag();
 			updateScene(store, sceneId, { durationMs });
 		},
 		undo,
@@ -724,6 +945,16 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		canvas,
 		commands,
 		export: exporter,
+		get interaction() {
+			return interaction;
+		},
+		get overlay() {
+			return overlayElement;
+		},
+		handleKeydown(event) {
+			if (destroyed || !interaction) return false;
+			return interaction.handleKeydown(event);
+		},
 		getState: () => state,
 		subscribe(fn) {
 			const entry = { fn };
@@ -798,6 +1029,9 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		replaceDocument(next) {
 			assertAlive();
 			if (next.scenes.length === 0) throw new Error('replaceDocument: the document needs at least one scene');
+			// `replace` ends a stage drag by itself; cancelling first restores the drag's start document
+			// for listeners in between, so nothing observes a half-dragged document as committed.
+			cancelDrag();
 			store.replace(next);
 		},
 		mount(element) {
@@ -805,19 +1039,34 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			editor.unmount();
 			mountElement = element;
 			element.appendChild(canvas);
+			attachInteraction(element);
 			if (typeof ResizeObserver === 'function') {
 				observer = new ResizeObserver(() => {
-					if (!destroyed && zoom === 'fit') layout();
+					if (destroyed) return;
+					// A resized mount moves a centred canvas even when its scale stays the same.
+					if (zoom === 'fit') layout();
+					else placeOverlay();
 				});
 				observer.observe(element);
+				observer.observe(canvas);
 			}
-			layout();
+			batch(() => {
+				layout();
+				if (interaction) {
+					viewKey = '';
+					changed();
+				}
+			});
 		},
 		unmount() {
+			cancelDrag();
 			observer?.disconnect();
 			observer = undefined;
 			mountElement = undefined;
 			canvas.remove();
+			overlayElement?.remove();
+			restoreMountPosition?.();
+			restoreMountPosition = undefined;
 		},
 		async whenIdle() {
 			for (;;) {
@@ -829,6 +1078,11 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		destroy() {
 			if (destroyed) return;
 			editor.unmount();
+			offInteraction?.();
+			offInteraction = undefined;
+			interaction?.destroy();
+			interaction = null;
+			overlayElement = null;
 			destroyed = true;
 			clock.destroy();
 			unsubscribeStore();

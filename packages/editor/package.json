@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@canvasforge/core": "workspace:*",
+    "@canvasforge/interaction": "workspace:*",
     "@canvasforge/renderer-pixi": "workspace:*"
   },
   "peerDependencies": {

@@ -484,3 +484,18 @@ describe('destroy', () => {
 		live.splice(0);
 	});
 });
+
+describe('stage interaction without a mount (CF-201)', () => {
+	it('has no interaction, an empty selection and passes every key through', async () => {
+		const { editor } = await setup();
+		expect(editor.interaction).toBeNull();
+		expect(editor.overlay).toBeNull();
+		expect(editor.getState()).toMatchObject({ selection: [], enteredGroupId: null, tool: 'select' });
+		const event = { key: 'a', ctrlKey: true, preventDefault: vi.fn() };
+		expect(editor.handleKeydown(event)).toBe(false);
+		expect(event.preventDefault).not.toHaveBeenCalled();
+		// Undo and redo behave as before (no drag to cancel).
+		expect(editor.undo()).toBe(false);
+		expect(editor.redo()).toBe(false);
+	});
+});

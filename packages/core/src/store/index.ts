@@ -1,10 +1,14 @@
-// Barrel for the store module: immutable document store, undo/redo and editing commands (CF-102).
+// Barrel for the store module: immutable document store, undo/redo, gestures (CF-201) and editing commands (CF-102).
 export {
+	StoreError,
 	createStore,
 	type CFDraft,
 	type CFPatch,
 	type DocumentStore,
+	type Gesture,
+	type GestureOptions,
 	type HistoryEntry,
+	type StoreErrorCode,
 	type PatchSource,
 	type StoreOptions,
 	type TransactOptions

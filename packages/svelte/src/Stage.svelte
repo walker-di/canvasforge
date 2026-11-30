@@ -1,8 +1,14 @@
 <!--
 @component
-Shows `editor.canvas` on a checkerboard backdrop. The canvas is moved into
-this component's mount element on creation and taken out again on destroy;
-with `zoom="fit"` (the default) it fits the space the stage is given.
+Shows `editor.canvas` on a checkerboard backdrop. The canvas (and the
+editor's selection overlay, which the editor lays over it) is moved into this
+component's mount element on creation and taken out again on destroy; with
+`zoom="fit"` (the default) it fits the space the stage is given, less a
+32 px margin on every side that keeps the selection handles reachable (the
+rotate handle sits 24 px outside the box, so a node at the canvas edge
+still has it on screen). The overlay is focusable, so Tab reaches the stage
+for keyboard editing; its focus ring is drawn outside the canvas, on the
+stage backdrop, so scene colours never hide it.
 
 Give the stage a size (it fills its flex or grid parent: `min-height: 0`
 on a flex column is enough). A stage sized by its content would grow with
@@ -44,7 +50,7 @@ the canvas.
 	});
 </script>
 
-<div class="cf-stage" role="img" aria-label={formatMessage(m.stage, { scene: sceneName })}>
+<div class="cf-stage" role="group" aria-label={formatMessage(m.stage, { scene: sceneName })}>
 	<div class="cf-stage__mount" class:cf-stage__mount--scroll={scrollable} bind:this={host}></div>
 </div>
 
@@ -59,15 +65,26 @@ the canvas.
 		background-size: 24px 24px;
 	}
 
+	/* The padding is part of the clip box: handles and the rotate knob overflow the canvas into it.
+	   The editor's fit scale excludes it. */
 	.cf-stage__mount {
 		position: absolute;
-		inset: 16px;
+		inset: 0;
 		display: flex;
+		box-sizing: border-box;
+		padding: 32px;
 		overflow: hidden;
 	}
 
 	.cf-stage__mount--scroll {
 		overflow: auto;
+	}
+
+	.cf-stage__mount :global(.cf-editor-overlay:focus-visible) {
+		/* Outside the canvas edge, on the stage backdrop (inside the mount's padding, so not clipped):
+		   it contrasts with the theme's stage colours, not with whatever the scene shows. */
+		outline: 3px solid var(--cf-focus, #1a5fd1);
+		outline-offset: 3px;
 	}
 
 	.cf-stage__mount :global(canvas) {

@@ -6,5 +6,5 @@ export { default as SceneStrip } from './SceneStrip.svelte';
 export { default as Stage } from './Stage.svelte';
 export { default as Studio } from './Studio.svelte';
 export { editorState, setEditorContext, useEditor } from './context.js';
-export { en, formatMessage, ja, locales, ptBR, resolveMessages, type MessageOverrides, type Messages, type TransitionKind } from './messages.js';
+export { en, formatMessage, ja, locales, ptBR, resolveMessages, type MessageOverrides, type Messages, type NodeKind, type TransitionKind } from './messages.js';
 export type { StudioEditorOptions, StudioTheme } from './types.js';

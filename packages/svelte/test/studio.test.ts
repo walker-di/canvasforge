@@ -57,7 +57,7 @@ async function renderStudio(extra: { onchange?: (doc: CFDocument) => void; pageS
 			...extra
 		}
 	});
-	await vi.waitFor(() => expect(box.editor).toBeDefined());
+	await vi.waitFor(() => expect(box.editor).toBeDefined(), { timeout: 10_000 });
 	flushSync();
 	await box.editor!.whenIdle();
 	return { editor: box.editor as Editor, scheduler };
@@ -80,7 +80,7 @@ describe('<Studio>', () => {
 		expect(host.querySelector('h2')?.textContent).toBe('Two scenes');
 		expect(host.querySelectorAll('h1, header, main, footer, [role="banner"], [role="main"], [role="contentinfo"]')).toHaveLength(0);
 		expect(editor.canvas.isConnected).toBe(true);
-		const stage = page.getByRole('img', { name: 'Canvas preview: Red' });
+		const stage = page.getByRole('group', { name: 'Canvas preview: Red' });
 		await expect.element(stage).toBeVisible();
 		expect(sceneButtons()).toHaveLength(2);
 		expect(currentIndex()).toBe(0);
@@ -91,7 +91,7 @@ describe('<Studio>', () => {
 		await userEvent.click(page.getByRole('button', { name: /^Scene 2: Blue/ }));
 		expect(currentIndex()).toBe(1);
 		expect(editor.getState().activeSceneId).toBe('blue');
-		await expect.element(page.getByRole('img', { name: 'Canvas preview: Blue' })).toBeVisible();
+		await expect.element(page.getByRole('group', { name: 'Canvas preview: Blue' })).toBeVisible();
 
 		// Add a scene after the active one; Undo restores the two scenes.
 		const undo = page.getByRole('button', { name: 'Undo', exact: true });
@@ -163,7 +163,7 @@ describe('<Studio>', () => {
 	it('handles undo/redo and scene shortcuts, but not inside text fields', async () => {
 		const { editor } = await renderStudio();
 		// Body keys belong to the Studio the user last interacted with.
-		await userEvent.click(page.getByRole('img', { name: 'Canvas preview: Red' }));
+		await userEvent.click(page.getByRole('group', { name: 'Canvas preview: Red' }));
 		(document.activeElement as HTMLElement | null)?.blur();
 
 		await userEvent.keyboard('{PageDown}');
@@ -208,7 +208,7 @@ describe('<Studio>', () => {
 			await userEvent.keyboard('{PageDown}');
 			expect(editor.getState()).toMatchObject({ playing: false, activeSceneId: 'red' });
 			// Engaged by a click inside the Studio.
-			await userEvent.click(page.getByRole('img', { name: 'Canvas preview: Red' }));
+			await userEvent.click(page.getByRole('group', { name: 'Canvas preview: Red' }));
 			await userEvent.keyboard('{PageDown}');
 			expect(editor.getState().activeSceneId).toBe('blue');
 			// A click on page text hands the keys back.
@@ -236,7 +236,7 @@ describe('<Studio>', () => {
 			props: { document: twoScenes(), assets: noAssets, fonts: noFonts, options: { resolution: 1, scheduler: manualScheduler() }, onready: (e: Editor) => (box.editor = e) }
 		});
 		try {
-			await vi.waitFor(() => expect(box.editor).toBeDefined());
+			await vi.waitFor(() => expect(box.editor).toBeDefined(), { timeout: 10_000 });
 			(document.activeElement as HTMLElement | null)?.blur();
 			await userEvent.keyboard('{PageDown}');
 			expect(first.editor.getState().activeSceneId).toBe('blue');
@@ -271,7 +271,7 @@ describe('<Studio>', () => {
 				onready: (e: Editor) => (box.editor = e)
 			}
 		});
-		await vi.waitFor(() => expect(box.editor).toBeDefined());
+		await vi.waitFor(() => expect(box.editor).toBeDefined(), { timeout: 10_000 });
 		(document.activeElement as HTMLElement | null)?.blur();
 		const seen: boolean[] = [];
 		const record = (event: KeyboardEvent): void => {
@@ -314,7 +314,7 @@ describe('<Studio>', () => {
 				onhostchange: (doc: CFDocument) => hostDocs.push(doc)
 			}
 		});
-		await vi.waitFor(() => expect(box.editor).toBeDefined());
+		await vi.waitFor(() => expect(box.editor).toBeDefined(), { timeout: 10_000 });
 		const editor = box.editor!;
 		flushSync();
 		// Freezing the proxy would have thrown (state_descriptors_fixed) and shown the load alert.
@@ -395,7 +395,8 @@ describe('messages', () => {
 		for (const dictionary of [ja, ptBR]) {
 			expect(keys(dictionary)).toEqual(keys(en));
 			expect(keys(dictionary.transitions)).toEqual(keys(en.transitions));
-			for (const value of [...Object.values(dictionary).filter((v) => typeof v === 'string'), ...Object.values(dictionary.transitions)]) {
+			expect(keys(dictionary.nodeTypes)).toEqual(keys(en.nodeTypes));
+			for (const value of [...Object.values(dictionary).filter((v) => typeof v === 'string'), ...Object.values(dictionary.transitions), ...Object.values(dictionary.nodeTypes)]) {
 				expect(value).not.toBe('');
 			}
 		}
@@ -408,6 +409,11 @@ describe('messages', () => {
 		expect(merged.pause).toBe('Pause');
 		expect(merged.transitions.wipe).toBe('Sweep');
 		expect(merged.transitions.slide).toBe('Slide');
+		const types = resolveMessages({ nodeTypes: { shape: 'Form' } });
+		expect(types.nodeTypes.shape).toBe('Form');
+		expect(types.nodeTypes.group).toBe('group');
+		// The canvas label names both platform modifiers.
+		for (const dictionary of [en, ja, ptBR]) expect(dictionary.canvasArea).toContain('Cmd+A');
 		expect(resolveMessages(undefined)).toBe(en);
 		expect(formatMessage('{a} of {b} {c}', { a: 1, b: 'two' })).toBe('1 of two {c}');
 	});

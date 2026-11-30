@@ -1,7 +1,10 @@
-import type { Transition } from '@canvasforge/editor';
+import type { Node, Transition } from '@canvasforge/editor';
 
 /** Every transition kind of the document schema (`Scene.transitionIn.kind`). */
 export type TransitionKind = Transition['kind'];
+
+/** Every node type of the document schema (`Node.type`). */
+export type NodeKind = Node['type'];
 
 /**
  * Every user-visible string and `aria-label` of the components. Strings may
@@ -32,8 +35,28 @@ export interface Messages {
 	loadFailed: string;
 	/** Status when a new `document` prop cannot replace the editor's document. Placeholder: `{error}`. */
 	replaceFailed: string;
-	/** `aria-label` of the stage (`role="img"`). Placeholder: `{scene}` (the active scene's name). */
+	/** `aria-label` of the stage (`role="group"`). Placeholder: `{scene}` (the active scene's name). */
 	stage: string;
+	/** `aria-label` of the focusable editing area laid over the canvas (keyboard editing starts here). */
+	canvasArea: string;
+	/** `aria-label` of the header's selection button group. */
+	selectionActions: string;
+	/** Group button (groups the selected elements; Ctrl/Cmd+G). */
+	group: string;
+	/** Ungroup button (ungroups the selected groups; Shift+Ctrl/Cmd+G). */
+	ungroup: string;
+	/** Delete button (removes the selected elements; Delete/Backspace). */
+	deleteSelection: string;
+	/** Status line when the selection becomes empty (announced, then shown until the next change). */
+	selectionNone: string;
+	/** Status line for one selected element. Placeholder: `{name}` (the element's name, or its type from {@link Messages.nodeTypes}). */
+	selectionOne: string;
+	/** Status line for several selected elements. Placeholder: `{count}`. */
+	selectionMany: string;
+	/** Name given to a group made with the Group button or Ctrl/Cmd+G. */
+	groupName: string;
+	/** Name of each node type, announced for an element without a name. */
+	nodeTypes: Record<NodeKind, string>;
 	/** `aria-label` of the playback bar. */
 	playback: string;
 	/** Play button (`aria-label` and visible text). */
@@ -64,8 +87,11 @@ export interface Messages {
 	transitions: Record<TransitionKind, string>;
 }
 
-/** Partial overrides accepted by every component; `transitions` is merged key by key. */
-export type MessageOverrides = Partial<Omit<Messages, 'transitions'>> & { transitions?: Partial<Record<TransitionKind, string>> };
+/** Partial overrides accepted by every component; `transitions` and `nodeTypes` are merged key by key. */
+export type MessageOverrides = Partial<Omit<Messages, 'transitions' | 'nodeTypes'>> & {
+	transitions?: Partial<Record<TransitionKind, string>>;
+	nodeTypes?: Partial<Record<NodeKind, string>>;
+};
 
 /** English messages (the default). */
 export const en: Messages = Object.freeze({
@@ -82,6 +108,27 @@ export const en: Messages = Object.freeze({
 	loadFailed: 'The editor could not start: {error}',
 	replaceFailed: 'The new document could not be opened: {error}',
 	stage: 'Canvas preview: {scene}',
+	canvasArea: 'Canvas editing area. Arrow keys move the selection; Ctrl+A or Cmd+A selects all; Escape clears.',
+	selectionActions: 'Selection actions',
+	group: 'Group',
+	ungroup: 'Ungroup',
+	deleteSelection: 'Delete selected',
+	selectionNone: 'No elements selected',
+	selectionOne: '1 element selected: {name}',
+	selectionMany: '{count} elements selected',
+	groupName: 'Group',
+	nodeTypes: Object.freeze({
+		group: 'group',
+		shape: 'shape',
+		path: 'path',
+		text: 'text',
+		image: 'image',
+		svg: 'SVG',
+		video: 'video',
+		audio: 'audio',
+		model3d: '3D model',
+		procedural: 'procedural'
+	}),
 	playback: 'Playback',
 	play: 'Play',
 	pause: 'Pause',
@@ -125,6 +172,27 @@ export const ja: Messages = Object.freeze({
 	loadFailed: 'エディターを起動できませんでした: {error}',
 	replaceFailed: '新しいドキュメントを開けませんでした: {error}',
 	stage: 'キャンバスのプレビュー: {scene}',
+	canvasArea: 'キャンバスの編集エリア。矢印キーで選択範囲を移動、Ctrl+A または Cmd+A ですべて選択、Esc で選択を解除します。',
+	selectionActions: '選択範囲の操作',
+	group: 'グループ化',
+	ungroup: 'グループ解除',
+	deleteSelection: '選択した要素を削除',
+	selectionNone: '要素が選択されていません',
+	selectionOne: '1 個の要素を選択中: {name}',
+	selectionMany: '{count} 個の要素を選択中',
+	groupName: 'グループ',
+	nodeTypes: Object.freeze({
+		group: 'グループ',
+		shape: '図形',
+		path: 'パス',
+		text: 'テキスト',
+		image: '画像',
+		svg: 'SVG',
+		video: '動画',
+		audio: '音声',
+		model3d: '3D モデル',
+		procedural: 'プロシージャル'
+	}),
 	playback: '再生',
 	play: '再生',
 	pause: '一時停止',
@@ -168,6 +236,27 @@ export const ptBR: Messages = Object.freeze({
 	loadFailed: 'Não foi possível iniciar o editor: {error}',
 	replaceFailed: 'Não foi possível abrir o novo documento: {error}',
 	stage: 'Prévia da tela: {scene}',
+	canvasArea: 'Área de edição da tela. As setas movem a seleção; Ctrl+A ou Cmd+A seleciona tudo; Esc limpa a seleção.',
+	selectionActions: 'Ações da seleção',
+	group: 'Agrupar',
+	ungroup: 'Desagrupar',
+	deleteSelection: 'Excluir seleção',
+	selectionNone: 'Nenhum elemento selecionado',
+	selectionOne: '1 elemento selecionado: {name}',
+	selectionMany: '{count} elementos selecionados',
+	groupName: 'Grupo',
+	nodeTypes: Object.freeze({
+		group: 'grupo',
+		shape: 'forma',
+		path: 'caminho',
+		text: 'texto',
+		image: 'imagem',
+		svg: 'SVG',
+		video: 'vídeo',
+		audio: 'áudio',
+		model3d: 'modelo 3D',
+		procedural: 'procedural'
+	}),
 	playback: 'Reprodução',
 	play: 'Reproduzir',
 	pause: 'Pausar',
@@ -201,19 +290,23 @@ export const locales: Readonly<Record<'en' | 'ja' | 'pt-BR', Messages>> = Object
 
 /**
  * Merge overrides onto a base dictionary (default {@link en}). `transitions`
- * is merged key by key; `undefined` values are ignored.
+ * and `nodeTypes` are merged key by key; `undefined` values are ignored.
  */
 export function resolveMessages(overrides?: MessageOverrides, base: Messages = en): Messages {
 	if (!overrides) return base;
 	const merged: Record<string, unknown> = { ...base };
 	for (const [key, value] of Object.entries(overrides)) {
-		if (key !== 'transitions' && typeof value === 'string') merged[key] = value;
+		if (key !== 'transitions' && key !== 'nodeTypes' && typeof value === 'string') merged[key] = value;
 	}
-	const transitions: Record<string, string> = { ...base.transitions };
-	for (const [kind, label] of Object.entries(overrides.transitions ?? {})) {
-		if (typeof label === 'string') transitions[kind] = label;
-	}
-	merged.transitions = transitions;
+	const nested = (from: Readonly<Record<string, string>>, over: Readonly<Record<string, string | undefined>> | undefined): Record<string, string> => {
+		const out: Record<string, string> = { ...from };
+		for (const [key, label] of Object.entries(over ?? {})) {
+			if (typeof label === 'string') out[key] = label;
+		}
+		return out;
+	};
+	merged.transitions = nested(base.transitions, overrides.transitions);
+	merged.nodeTypes = nested(base.nodeTypes, overrides.nodeTypes);
 	return merged as unknown as Messages;
 }
 

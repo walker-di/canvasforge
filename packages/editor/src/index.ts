@@ -26,6 +26,7 @@ export {
 	MAX_SCENE_DURATION_MS,
 	MIN_SCENE_DURATION_MS,
 	TIMED_TRANSITION_KINDS,
+	findNode,
 	formatTimecode,
 	frameCount,
 	frameToMs,
@@ -42,6 +43,7 @@ export {
 	type DocumentStore,
 	type Fps,
 	type FrameScheduler,
+	type HistoryEntry,
 	type Id,
 	type Layer,
 	type Ms,
@@ -56,6 +58,20 @@ export {
 	type Transition,
 	type ValidationIssue
 } from '@canvasforge/core';
+export {
+	defaultInteractionMessages,
+	type Interaction,
+	type InteractionGestureKind,
+	type InteractionMessageOverrides,
+	type InteractionMessages,
+	type InteractionOptions,
+	type InteractionState,
+	type InteractionTool,
+	type KeyCommand,
+	type KeyLike,
+	type SnapHook,
+	type SnapProposal
+} from '@canvasforge/interaction';
 export {
 	createBrowserFontLoader,
 	createRenderer,

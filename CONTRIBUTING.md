@@ -14,9 +14,9 @@ bun install
 
 ```sh
 bun run check          # tsc -b, guard-script type-check, schema freshness, dependency graph, determinism guard, lint, svelte-check
-bun run test           # unit tests (Node: core, exporter-svg, editor logic)
+bun run test           # unit tests (Node: core, exporter-svg, interaction maths, editor logic)
 bun run test:scripts   # tests of the guard scripts (bun test)
-bun run test:browser   # renderer, editor and Svelte component tests in headless Chromium (heavy, see below)
+bun run test:browser   # renderer, interaction overlay, editor and Svelte component tests in headless Chromium (heavy, see below)
 bun run build:svelte   # package @canvasforge/svelte into dist/ (svelte-package; also part of `bun run build` and `prepack`)
 bun run build:studio   # static build of the example app in apps/studio (heavy)
 ```
@@ -62,7 +62,7 @@ Adding a package or an edge means changing the table on purpose, in the same pul
 
 ### Determinism guard (`bun run check:determinism`)
 
-Render and evaluation code must give the same pixels for the same document and frame number (RNF-03). Time comes from the frame number only; randomness comes from `mulberry32(seed)` only. `scripts/check-determinism.ts` parses `packages/core/src` (except `store/` and `clock.ts`, which own the only allowed clocks), `packages/renderer-pixi/src`, `packages/exporter-svg/src` and `packages/editor/src` (the editor takes its time from the `TimelineClock`), and fails with `file:line:col` on `Date.now`, `Date()`, `new Date(...)` (only a single numeric epoch-milliseconds argument is accepted: the multi-argument form and offset-free strings are read in local time), `performance.now` / `timeOrigin`, `Math.random`, `crypto.randomUUID` / `getRandomValues`, `Temporal.Now`, `process.hrtime`, `requestAnimationFrame`, `requestIdleCallback`, `setTimeout`, `setInterval` and `setImmediate`. Globals are seen through `globalThis` / `window` / `self` (dotted or bracketed) and through casts. Aliasing `Date`, `Math`, `performance`, `crypto` or `Temporal` (`const M = Math`, `const { random } = Math`, `Math[key]`) is flagged too, because it would hide the uses above.
+Render and evaluation code must give the same pixels for the same document and frame number (RNF-03). Time comes from the frame number only; randomness comes from `mulberry32(seed)` only. `scripts/check-determinism.ts` parses `packages/core/src` (except `store/` and `clock.ts`, which own the only allowed clocks), `packages/renderer-pixi/src`, `packages/exporter-svg/src`, `packages/interaction/src` (it writes keyframes at the stage time) and `packages/editor/src` (the editor takes its time from the `TimelineClock`), and fails with `file:line:col` on `Date.now`, `Date()`, `new Date(...)` (only a single numeric epoch-milliseconds argument is accepted: the multi-argument form and offset-free strings are read in local time), `performance.now` / `timeOrigin`, `Math.random`, `crypto.randomUUID` / `getRandomValues`, `Temporal.Now`, `process.hrtime`, `requestAnimationFrame`, `requestIdleCallback`, `setTimeout`, `setInterval` and `setImmediate`. Globals are seen through `globalThis` / `window` / `self` (dotted or bracketed) and through casts. Aliasing `Date`, `Math`, `performance`, `crypto` or `Temporal` (`const M = Math`, `const { random } = Math`, `Math[key]`) is flagged too, because it would hide the uses above.
 
 If a use truly cannot affect output, add an entry to `DETERMINISM_ALLOWLIST` in the script with the file, the token and the reason. An entry that stops matching fails the check, so remove it when the code goes.
 
