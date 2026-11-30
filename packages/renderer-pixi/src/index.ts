@@ -1,0 +1,37 @@
+// Public API of @canvasforge/renderer-pixi (plan section 2.3, CF-105 / CF-106).
+export {
+	createRenderer,
+	type ExtractOptions,
+	type PixelData,
+	type RenderOptions,
+	type Renderer,
+	type RendererOptions
+} from './renderer.js';
+export { createBrowserFontLoader, fontRequestKey, type AssetLoader, type FontLoader, type FontRequest } from './fonts.js';
+export { CANVAS_MEASURER_CACHE_LIMIT, createCanvasMeasurer, cssFontString, sanitizeFontFamily } from './measure.js';
+export {
+	SVG_VECTOR_MAX_PATH_COMMANDS,
+	SvgSanitizeError,
+	classifySvg,
+	countSvgPathCommands,
+	readSvgViewport,
+	recolorSvg,
+	sanitizeSvg,
+	svgViewportTransform,
+	withSvgPixelSize,
+	type SvgViewport
+} from './svg.js';
+export {
+	DEFAULT_POLYGON_POINTS,
+	DEFAULT_STAR_INNER_RATIO,
+	DEFAULT_STAR_POINTS,
+	cameraTransform,
+	clampCornerRadius,
+	linearGradientLine,
+	placeImage,
+	shapeVertices,
+	type ImagePlacement
+} from './geometry.js';
+export { parseHexColor, type ParsedColor } from './color.js';
+export { planPatches, type PatchPlan } from './patches.js';
+export type { AssetError } from './assets.js';

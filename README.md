@@ -4,9 +4,9 @@ An open-source engine for building Canva-style design and video editors on the w
 
 One JSON document describes pages, layers, text, vectors, images, video, audio and 3D objects on a timeline. The same document renders in the browser at interactive frame rates and on a server, frame for frame.
 
-> **Used in production:** CanvasForge powers the [AI Maker Lab Storyboard](https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=readme), a storyboard, ekonte (絵コンテ) and animatic tool.
+> **Built for the [AI Maker Lab Storyboard](https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=readme)**, a storyboard, ekonte (絵コンテ) and animatic tool. The integration is in progress.
 
-**Status: early development.** `@canvasforge/core` (document schema, timeline and animation maths) is the only package so far. Nothing is published to npm yet. The [implementation plan](docs/implementation-plan.md) lists what is coming and in what order.
+**Status: early development.** `@canvasforge/core` (document schema, store with undo/redo, timeline, effects, text layout, bundles, templates) and `@canvasforge/renderer-pixi` (PixiJS renderer with image export) exist. Nothing is published to npm yet. The [implementation plan](docs/implementation-plan.md) lists what is coming and in what order.
 
 ## What it will do
 
@@ -23,8 +23,8 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 
 | Package | Purpose | State |
 |---|---|---|
-| `@canvasforge/core` | Schema, validation, timeline, keyframes, easing | In progress |
-| `@canvasforge/renderer-pixi` | Draws a document with PixiJS v8 | Planned |
+| `@canvasforge/core` | Schema, store and commands, timeline, effects, text layout, `.cfz` bundles, templates | In progress |
+| `@canvasforge/renderer-pixi` | Draws a document with PixiJS v8; PNG/JPEG/WebP export | In progress |
 | `@canvasforge/renderer-3d` | Three.js nodes | Planned |
 | `@canvasforge/interaction` | Selection, handles, snapping, text editing | Planned |
 | `@canvasforge/video` | Media playback, browser video export | Planned |
@@ -49,6 +49,8 @@ bun run check
 ```bash
 bun run test
 ```
+
+`bun run test:browser` runs the renderer tests in headless Chromium (install it once with `bunx playwright install chromium`).
 
 `bun run schema:gen` regenerates the JSON Schema after a schema change.
 

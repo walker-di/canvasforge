@@ -36,3 +36,8 @@ export {
 	type TimelineSegment
 } from './time.js';
 export { mulberry32 } from './random.js';
+export * from './store/index.js';
+export * from './scene/index.js';
+export * from './text/index.js';
+export * from './bundle/index.js';
+export * from './templates/index.js';

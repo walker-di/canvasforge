@@ -1,0 +1,558 @@
+import {
+	PathDataError,
+	layoutText,
+	nodeIntrinsicSize,
+	parsePathData,
+	pathBounds,
+	resolveNodeState,
+	sampleNumber,
+	truncateLayout,
+	type Animatable,
+	type CFDocument,
+	type Filter as DocFilter,
+	type ImageNode,
+	type Node,
+	type Paint,
+	type PathCommand,
+	type Stroke,
+	type SvgNode,
+	type TextLayout,
+	type TextMeasurer,
+	type TextNode,
+	type TextStyle
+} from '@canvasforge/core';
+import { DropShadowFilter } from 'pixi-filters';
+import {
+	BlurFilter,
+	CanvasTextMetrics,
+	ColorMatrixFilter,
+	Container,
+	FillGradient,
+	Graphics,
+	GraphicsPath,
+	Rectangle,
+	Sprite,
+	Text,
+	TextStyle as PixiTextStyle,
+	Texture,
+	extensions,
+	OverlayBlend,
+	type BLEND_MODES,
+	type Filter,
+	type TextStyleFontWeight
+} from 'pixi.js';
+import type { AssetCache } from './assets.js';
+import { parseHexColor } from './color.js';
+import { clampCornerRadius, linearGradientLine, placeImage, shapeVertices } from './geometry.js';
+import { sanitizeFontFamily } from './measure.js';
+import { classifySvg, readSvgViewport, recolorSvg, svgViewportTransform } from './svg.js';
+
+let overlayRegistered = false;
+
+/**
+ * Register PixiJS's filter-based `overlay` blend mode once per page. Done
+ * explicitly (instead of a bare `pixi.js/advanced-blend-modes` import) so a
+ * bundler honouring `sideEffects: false` cannot drop it.
+ */
+export function registerOverlayBlend(): void {
+	if (overlayRegistered) return;
+	overlayRegistered = true;
+	extensions.add(OverlayBlend);
+}
+
+const warned = new Set<string>();
+
+/** `console.warn` a message once per page (keyed by `key`); never called per frame for the same key. */
+export function warnOnce(key: string, message: string): void {
+	if (warned.has(key)) return;
+	warned.add(key);
+	console.warn(`[canvasforge/renderer-pixi] ${message}`);
+}
+
+/** Placeholder fill: `#64748b` at 35 % alpha. */
+const PLACEHOLDER_FILL = { color: 0x64748b, alpha: 0.35 };
+/** Placeholder outline: 2 px `#94a3b8`, drawn inside the box. */
+const PLACEHOLDER_STROKE = { color: 0x94a3b8, width: 2, alignment: 1 };
+
+/** Anything owned by a display that must be released with it. */
+interface Disposable {
+	destroy(): void;
+}
+
+/** Per-frame text state of a text node display. */
+interface TextContent {
+	layout: TextLayout;
+	/** Container holding the drawn runs; replaced when `visibleChars` changes. */
+	holder: Container;
+	shown: number | undefined;
+	/** Resolution of the Pixi `Text` objects (device px per canvas px). */
+	resolution: number;
+}
+
+/** A node's display: its container (carrying the node transform) plus per-frame hooks. */
+export interface NodeEntry {
+	node: Node;
+	container: Container;
+	/** Intrinsic size used for the pivot (`anchor * size`). */
+	width: number;
+	height: number;
+	children: NodeEntry[];
+	blurs: { filter: BlurFilter; strength: Animatable<number> }[];
+	text?: TextContent;
+	owned: Disposable[];
+	/** Every Pixi `Text` under this node (not under child entries), for resolution changes. */
+	texts: Set<Text>;
+}
+
+/** What node builders need from the renderer. */
+export interface BuildContext {
+	doc: CFDocument;
+	assets: AssetCache;
+	measurer: TextMeasurer;
+	/** Renderer resolution (device px per canvas px); sizes SVG rasters. */
+	resolution: number;
+	/** Rasterisation resolution of new Pixi `Text` objects (higher during scaled exports). */
+	textResolution: number;
+	/** Called for every built entry (the renderer indexes them by node id). */
+	register(entry: NodeEntry): void;
+}
+
+const BLEND: Readonly<Record<NonNullable<Node['blendMode']>, BLEND_MODES>> = {
+	normal: 'normal',
+	multiply: 'multiply',
+	screen: 'screen',
+	add: 'add',
+	overlay: 'overlay'
+};
+
+/**
+ * Asset id an image node draws: the literal id, or for a `{ var }` reference
+ * the variable's default value. `undefined` when the variable is unknown.
+ */
+export function resolveImageAssetId(doc: CFDocument, node: ImageNode): string | undefined {
+	if (typeof node.assetId === 'string') return node.assetId;
+	return doc.variables[node.assetId.var]?.default;
+}
+
+/** Device-pixel raster size of an SVG node in texture mode: `ceil(size * resolution)`, at least 1. */
+export function svgRasterSize(node: SvgNode, resolution: number): { width: number; height: number } {
+	return {
+		width: Math.max(1, Math.ceil(node.width * resolution)),
+		height: Math.max(1, Math.ceil(node.height * resolution))
+	};
+}
+
+/** Whether an SVG node draws as a raster texture (mode `texture`, or markup Pixi cannot draw as vectors). */
+export function svgUsesTexture(node: SvgNode, xml: string): boolean {
+	return node.mode === 'texture' || classifySvg(xml) === 'texture';
+}
+
+function placeholder(width: number, height: number): Graphics {
+	return new Graphics().rect(0, 0, width, height).fill(PLACEHOLDER_FILL).stroke(PLACEHOLDER_STROKE);
+}
+
+function sortedStops(stops: readonly { offset: number; color: string }[]): { offset: number; color: string }[] {
+	return [...stops].sort((a, b) => a.offset - b.offset).map((stop) => ({ offset: stop.offset, color: stop.color }));
+}
+
+/**
+ * Fill the current path of `g` with a document paint over `box` (node px).
+ * Linear gradients follow {@link linearGradientLine} in global texture space;
+ * radial gradients are centred in the shape bounds with radius 0.5 of each
+ * axis (elliptical, like SVG `objectBoundingBox`).
+ */
+function fillPaint(g: Graphics, paint: Paint, box: { x: number; y: number; width: number; height: number }, owned: Disposable[]): void {
+	if (typeof paint === 'string') {
+		const { rgb, alpha } = parseHexColor(paint);
+		g.fill({ color: rgb, alpha });
+		return;
+	}
+	const colorStops = sortedStops(paint.stops);
+	const gradient =
+		paint.type === 'linear'
+			? new FillGradient({ type: 'linear', ...linearGradientLine(box, paint.angle ?? 0), colorStops, textureSpace: 'global' })
+			: new FillGradient({
+					type: 'radial',
+					center: { x: 0.5, y: 0.5 },
+					innerRadius: 0,
+					outerCenter: { x: 0.5, y: 0.5 },
+					outerRadius: 0.5,
+					colorStops,
+					textureSpace: 'local'
+				});
+	owned.push(gradient);
+	g.fill(gradient);
+}
+
+/** Stroke the current path. Dashes are not supported in milestone 1: drawn solid with one warning. */
+function strokePath(g: Graphics, stroke: Stroke): void {
+	if (!(stroke.width > 0)) return;
+	if (stroke.dash && stroke.dash.length > 0) warnOnce('dash', 'dashed strokes are not supported yet; drawing them solid');
+	const { rgb, alpha } = parseHexColor(stroke.color);
+	g.stroke({ width: stroke.width, color: rgb, alpha, cap: stroke.cap ?? 'butt', join: stroke.join ?? 'miter', alignment: 0.5 });
+}
+
+function graphicsPath(commands: readonly PathCommand[]): GraphicsPath {
+	const path = new GraphicsPath();
+	for (const command of commands) {
+		switch (command.type) {
+			case 'M':
+				path.moveTo(command.x, command.y);
+				break;
+			case 'L':
+				path.lineTo(command.x, command.y);
+				break;
+			case 'C':
+				path.bezierCurveTo(command.x1, command.y1, command.x2, command.y2, command.x, command.y);
+				break;
+			case 'Q':
+				path.quadraticCurveTo(command.x1, command.y1, command.x, command.y);
+				break;
+			case 'Z':
+				path.closePath();
+				break;
+		}
+	}
+	return path;
+}
+
+/** Build the colour filters of a node. Blur strengths are re-sampled per frame by the caller. */
+function buildFilters(filters: readonly DocFilter[] | undefined, entry: NodeEntry): Filter[] {
+	const out: Filter[] = [];
+	for (const filter of filters ?? []) {
+		switch (filter.type) {
+			case 'blur': {
+				const blur = new BlurFilter({ strength: sampleNumber(filter.strength, 0) });
+				entry.blurs.push({ filter: blur, strength: filter.strength });
+				out.push(blur);
+				break;
+			}
+			case 'color': {
+				const matrix = new ColorMatrixFilter();
+				if (filter.brightness !== undefined) matrix.brightness(filter.brightness, true);
+				if (filter.contrast !== undefined) matrix.contrast(filter.contrast, true);
+				if (filter.saturation !== undefined) matrix.saturate(filter.saturation, true);
+				if (filter.hue !== undefined) matrix.hue(filter.hue, true);
+				out.push(matrix);
+				break;
+			}
+			case 'color_matrix': {
+				const matrix = new ColorMatrixFilter();
+				matrix.matrix = [...filter.matrix] as ColorMatrixFilter['matrix'];
+				out.push(matrix);
+				break;
+			}
+			case 'drop_shadow': {
+				const { rgb } = parseHexColor(filter.color);
+				out.push(
+					new DropShadowFilter({ color: rgb, alpha: filter.alpha, blur: filter.blur, offset: { x: filter.offsetX, y: filter.offsetY } })
+				);
+				break;
+			}
+			case 'chroma_key':
+				warnOnce('chroma_key', 'the chroma_key filter is not supported yet (milestone 1); ignoring it');
+				break;
+		}
+	}
+	for (const filter of out) entry.owned.push(filter);
+	return out;
+}
+
+function pixiTextStyle(style: TextStyle): PixiTextStyle {
+	const { rgb, alpha } = parseHexColor(style.fill);
+	return new PixiTextStyle({
+		fontFamily: [sanitizeFontFamily(style.fontFamily), 'sans-serif'],
+		fontSize: style.fontSize,
+		fontWeight: String(style.fontWeight) as TextStyleFontWeight,
+		fontStyle: style.italic ? 'italic' : 'normal',
+		fill: { color: rgb, alpha },
+		letterSpacing: style.letterSpacing,
+		wordWrap: false,
+		padding: 0
+	});
+}
+
+/**
+ * Draw a laid-out text into a new container: one background rect per run
+ * with a background colour (line box height), ONE Pixi `Text` per run placed
+ * so that its baseline sits on the line baseline (Pixi puts the baseline at
+ * its own font ascent below the text origin, so `y = baseline - pixiAscent`),
+ * and underline / strike-through as filled rects in the run colour:
+ * thickness `max(1, fontSize / 15)`, underline top at `baseline + fontSize * 0.08`,
+ * strike centre at `baseline - fontSize * 0.3`.
+ */
+function drawTextLayout(layout: TextLayout, resolution: number, texts: Set<Text>): Container {
+	const holder = new Container();
+	const backgrounds = new Graphics();
+	const decorations = new Graphics();
+	holder.addChild(backgrounds);
+	for (const line of layout.lines) {
+		for (const run of line.runs) {
+			const style = run.style;
+			if (style.background) {
+				const { rgb, alpha } = parseHexColor(style.background);
+				backgrounds.rect(run.x, line.top, run.width, line.height).fill({ color: rgb, alpha });
+			}
+			if (run.text.length === 0) continue;
+			const pixiStyle = pixiTextStyle(style);
+			const text = new Text({ text: run.text, style: pixiStyle, resolution });
+			const ascent = CanvasTextMetrics.measureFont(pixiStyle._fontString).ascent;
+			text.position.set(run.x, line.baseline - ascent);
+			holder.addChild(text);
+			texts.add(text);
+			const thickness = Math.max(1, style.fontSize / 15);
+			const { rgb, alpha } = parseHexColor(style.fill);
+			if (style.underline) {
+				decorations.rect(run.x, line.baseline + style.fontSize * 0.08, run.width, thickness).fill({ color: rgb, alpha });
+			}
+			if (style.strike) {
+				decorations.rect(run.x, line.baseline - style.fontSize * 0.3 - thickness / 2, run.width, thickness).fill({ color: rgb, alpha });
+			}
+		}
+	}
+	holder.addChild(decorations);
+	return holder;
+}
+
+function buildText(node: TextNode, entry: NodeEntry, context: BuildContext): void {
+	const layout = layoutText(
+		{ text: node.text, runs: node.runs, base: node.base, paragraph: node.paragraph, width: node.width },
+		context.measurer
+	);
+	const size = nodeIntrinsicSize(node, () => layout.height);
+	entry.width = size.width;
+	entry.height = size.height;
+	const holder = drawTextLayout(layout, context.textResolution, entry.texts);
+	entry.container.addChild(holder);
+	entry.text = { layout, holder, shown: undefined, resolution: context.textResolution };
+}
+
+/** Swap the drawn runs of a text entry when its typewriter count changes. */
+function updateText(entry: NodeEntry, visibleChars: number | undefined): void {
+	const text = entry.text;
+	if (!text || text.shown === visibleChars) return;
+	const layout = visibleChars === undefined ? text.layout : truncateLayout(text.layout, visibleChars);
+	for (const child of text.holder.children) if (child instanceof Text) entry.texts.delete(child);
+	const holder = drawTextLayout(layout, text.resolution, entry.texts);
+	entry.container.addChildAt(holder, entry.container.getChildIndex(text.holder));
+	destroyDisplay(text.holder);
+	text.holder = holder;
+	text.shown = visibleChars;
+}
+
+function buildImage(node: ImageNode, entry: NodeEntry, context: BuildContext): void {
+	const assetId = resolveImageAssetId(context.doc, node);
+	const texture = assetId === undefined ? 'error' : context.assets.getImage(assetId);
+	if (texture === undefined || texture === 'error') {
+		entry.container.addChild(placeholder(node.width, node.height));
+		return;
+	}
+	const source = texture.source;
+	const placement = placeImage(source.width, source.height, node.width, node.height, node.fit, node.crop);
+	if (!(placement.dest.width > 0 && placement.dest.height > 0)) return;
+	const { frame, dest } = placement;
+	const view = new Texture({ source, frame: new Rectangle(frame.x, frame.y, frame.width, frame.height) });
+	entry.owned.push({ destroy: () => view.destroy(false) });
+	const sprite = new Sprite(view);
+	sprite.position.set(dest.x, dest.y);
+	sprite.setSize(dest.width, dest.height);
+	if (node.tint) sprite.tint = parseHexColor(node.tint).rgb;
+	entry.container.addChild(sprite);
+}
+
+function buildSvg(node: SvgNode, entry: NodeEntry, context: BuildContext): void {
+	const xml = context.assets.getSvg(node.assetId);
+	if (xml === undefined || xml === 'error') {
+		entry.container.addChild(placeholder(node.width, node.height));
+		return;
+	}
+	if (svgUsesTexture(node, xml)) {
+		const size = svgRasterSize(node, context.resolution);
+		const texture = context.assets.getSvgRaster(node.assetId, size.width, size.height, node.recolor);
+		if (texture === undefined || texture === 'error') {
+			entry.container.addChild(placeholder(node.width, node.height));
+			return;
+		}
+		const sprite = new Sprite(texture);
+		sprite.setSize(node.width, node.height);
+		entry.container.addChild(sprite);
+		return;
+	}
+	const markup = recolorSvg(xml, node.recolor);
+	const graphics = new Graphics();
+	try {
+		graphics.svg(markup);
+	} catch (error) {
+		graphics.destroy({ context: true });
+		context.assets.recordError(node.assetId, `svg vector parse failed: ${error instanceof Error ? error.message : String(error)}`);
+		entry.container.addChild(placeholder(node.width, node.height));
+		return;
+	}
+	const transform = svgViewportTransform(readSvgViewport(markup), node.width, node.height);
+	graphics.position.set(transform.offsetX, transform.offsetY);
+	graphics.scale.set(transform.scaleX, transform.scaleY);
+	entry.container.addChild(graphics);
+}
+
+function buildContent(node: Node, entry: NodeEntry, context: BuildContext): void {
+	switch (node.type) {
+		case 'group':
+			for (const child of node.children) {
+				const childEntry = buildNode(child, context);
+				entry.children.push(childEntry);
+				entry.container.addChild(childEntry.container);
+			}
+			return;
+		case 'shape': {
+			const g = new Graphics();
+			if (node.shape === 'rect') {
+				const radius = clampCornerRadius(node);
+				if (radius > 0) g.roundRect(0, 0, node.width, node.height, radius);
+				else g.rect(0, 0, node.width, node.height);
+			} else if (node.shape === 'ellipse') {
+				g.ellipse(node.width / 2, node.height / 2, Math.abs(node.width) / 2, Math.abs(node.height) / 2);
+			} else {
+				g.poly(shapeVertices(node.shape, node.width, node.height, node.points, node.innerRatio), true);
+			}
+			const box = { x: 0, y: 0, width: node.width, height: node.height };
+			if (node.fill !== undefined) fillPaint(g, node.fill, box, entry.owned);
+			if (node.stroke) strokePath(g, node.stroke);
+			entry.container.addChild(g);
+			return;
+		}
+		case 'path': {
+			let commands: PathCommand[];
+			try {
+				commands = parsePathData(node.d);
+			} catch (error) {
+				if (error instanceof PathDataError) {
+					warnOnce(`path:${node.id}`, `path "${node.id}" has malformed data and is not drawn: ${error.message}`);
+					return;
+				}
+				throw error;
+			}
+			if (commands.length === 0) return;
+			const g = new Graphics().path(graphicsPath(commands));
+			const bounds = pathBounds(commands);
+			if (node.fill !== undefined) fillPaint(g, node.fill, bounds, entry.owned);
+			if (node.stroke) strokePath(g, node.stroke);
+			entry.container.addChild(g);
+			return;
+		}
+		case 'text':
+			buildText(node, entry, context);
+			return;
+		case 'image':
+			buildImage(node, entry, context);
+			return;
+		case 'svg':
+			buildSvg(node, entry, context);
+			return;
+		case 'video':
+		case 'model3d':
+		case 'procedural':
+			entry.container.addChild(placeholder(node.width, node.height));
+			return;
+		case 'audio':
+			return;
+	}
+}
+
+/**
+ * Build the display of `node` (and, for groups, of its whole subtree).
+ *
+ * The node's `Container` carries the node transform, opacity, blend mode and
+ * filters; drawn content is a child of it. Content per type (milestone 1):
+ * group -> child displays; shape/path -> `Graphics`; text -> runs from the
+ * shared `layoutText`; image -> `Sprite` placed by `placeImage`; svg ->
+ * `Graphics.svg()` (vector) or a rasterised texture; video, model3d and
+ * procedural -> a placeholder rect; audio -> nothing. Missing or failed
+ * assets draw the placeholder. Masks are linked later by the renderer.
+ */
+export function buildNode(node: Node, context: BuildContext): NodeEntry {
+	const container = new Container({ label: node.id });
+	const size = nodeIntrinsicSize(node);
+	const entry: NodeEntry = {
+		node,
+		container,
+		width: size.width,
+		height: size.height,
+		children: [],
+		blurs: [],
+		owned: [],
+		texts: new Set()
+	};
+	buildContent(node, entry, context);
+	if (node.blendMode) {
+		if (node.blendMode === 'overlay') registerOverlayBlend();
+		container.blendMode = BLEND[node.blendMode];
+	}
+	const filters = buildFilters(node.filters, entry);
+	if (filters.length > 0) container.filters = filters;
+	context.register(entry);
+	return entry;
+}
+
+const DEG_TO_RAD = Math.PI / 180;
+
+/**
+ * Apply the evaluated state of `entry` (and its subtree) at scene-local
+ * `localMs`, using core `resolveNodeState`: position, scale, rotation and
+ * skew (degrees -> radians), pivot = anchor * intrinsic size, alpha =
+ * opacity, visible. Blur strengths are re-sampled and text runs follow the
+ * typewriter count. Pure function of the document and `localMs`.
+ */
+export function applyNodeState(entry: NodeEntry, localMs: number, sceneDurationMs: number): void {
+	const state = resolveNodeState(entry.node, localMs, sceneDurationMs);
+	const container = entry.container;
+	container.position.set(state.x, state.y);
+	container.scale.set(state.scaleX, state.scaleY);
+	container.rotation = state.rotation * DEG_TO_RAD;
+	container.skew.set(state.skewX * DEG_TO_RAD, state.skewY * DEG_TO_RAD);
+	container.pivot.set(state.anchorX * entry.width, state.anchorY * entry.height);
+	container.alpha = state.opacity;
+	container.visible = state.visible;
+	if (!state.visible) return;
+	for (const blur of entry.blurs) blur.filter.strength = sampleNumber(blur.strength, localMs);
+	if (entry.text) updateText(entry, state.visibleChars);
+	for (const child of entry.children) applyNodeState(child, localMs, sceneDurationMs);
+}
+
+/**
+ * Destroy a display subtree built by this module, releasing Graphics
+ * contexts and Text textures but never shared asset textures.
+ */
+export function destroyDisplay(container: Container): void {
+	for (const child of [...container.children]) destroyDisplay(child);
+	container.mask = null;
+	container.filters = null;
+	if (container instanceof Graphics) container.destroy({ context: true });
+	else if (container instanceof Text) container.destroy();
+	else if (container instanceof Sprite) container.destroy({ texture: false });
+	else container.destroy();
+}
+
+/**
+ * Set the rasterisation resolution of every Pixi `Text` in an entry tree
+ * (used for scaled exports so text stays sharp). Text redraws lazily.
+ */
+export function setTextResolution(entry: NodeEntry, resolution: number): void {
+	for (const item of walkEntries(entry)) {
+		if (item.text) item.text.resolution = resolution;
+		for (const text of item.texts) text.resolution = resolution;
+	}
+}
+
+/** Visit `entry` and every entry below it, parents first. */
+export function* walkEntries(entry: NodeEntry): Generator<NodeEntry> {
+	yield entry;
+	for (const child of entry.children) yield* walkEntries(child);
+}
+
+/** Release an entry tree: the Pixi displays plus owned gradients, filters and texture views. */
+export function destroyEntry(entry: NodeEntry): void {
+	const owned: Disposable[] = [];
+	for (const item of walkEntries(entry)) owned.push(...item.owned);
+	destroyDisplay(entry.container);
+	for (const item of owned) item.destroy();
+}

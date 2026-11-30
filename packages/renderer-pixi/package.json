@@ -1,0 +1,23 @@
+{
+  "name": "@canvasforge/renderer-pixi",
+  "version": "0.0.0",
+  "description": "Draws a CanvasForge document with PixiJS v8.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": ["dist"],
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+  },
+  "repository": { "type": "git", "url": "git+https://github.com/walker-di/canvasforge.git", "directory": "packages/renderer-pixi" },
+  "dependencies": {
+    "@canvasforge/core": "workspace:*",
+    "pixi-filters": "^6.1.5"
+  },
+  "peerDependencies": {
+    "pixi.js": "^8.23.0"
+  },
+  "devDependencies": {
+    "pixi.js": "^8.23.0"
+  }
+}

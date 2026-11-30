@@ -1,0 +1,936 @@
+import { MAX_NODE_DEPTH, MAX_SCENE_DURATION_MS, MIN_SCENE_DURATION_MS } from '../schema.js';
+import type { Animatable, CFDocument, Easing, GroupNode, Keyframe, Layer, Node, NodeTransform, Scene } from '../types.js';
+import { findLayer, findNode, findScene, iterateNodes, type NodeLocation } from './find.js';
+import { cloneJson, createId, remapNodeIds } from './ids.js';
+import type { CFDraft, DocumentStore } from './store.js';
+
+/**
+ * Editing commands. Each command validates its arguments against the current
+ * snapshot first (throwing {@link CommandError} without touching state), then
+ * performs exactly one `store.transact` with a fixed human label. A command
+ * whose effect is a no-op (e.g. moving a scene onto its own index) still calls
+ * `transact`, which then records nothing and notifies nobody.
+ *
+ * Index arguments are strict: they must be integers in range, otherwise the
+ * command throws `invalid` (they are never clamped). New ids come from
+ * {@link createId} and are guaranteed not to collide with any scene, layer,
+ * node or audio track id already in the document.
+ */
+
+/** Error codes thrown by commands. */
+export type CommandErrorCode = 'not_found' | 'invalid' | 'last_scene' | 'mixed_parents' | 'not_ungroupable';
+
+/** Thrown by a command on misuse. State is never changed when it is thrown. */
+export class CommandError extends Error {
+	/** Machine-readable reason, one of {@link CommandErrorCode}. */
+	readonly code: CommandErrorCode;
+
+	/**
+	 * @param code Machine-readable reason.
+	 * @param message Human explanation.
+	 */
+	constructor(code: CommandErrorCode, message: string) {
+		super(message);
+		this.name = 'CommandError';
+		this.code = code;
+	}
+}
+
+/** Where a node goes: a layer of a scene, optionally a group inside that layer. */
+export interface NodeParent {
+	sceneId: string;
+	layerId: string;
+	/** A group node inside that layer (any depth). Omit to target the layer itself. */
+	groupId?: string;
+}
+
+/** Numeric node properties that {@link setKeyframe} / {@link removeKeyframe} can animate. */
+export type AnimatableProperty =
+	| 'transform.x'
+	| 'transform.y'
+	| 'transform.scaleX'
+	| 'transform.scaleY'
+	| 'transform.rotation'
+	| 'transform.skewX'
+	| 'transform.skewY'
+	| 'opacity'
+	| 'rotX'
+	| 'rotY'
+	| 'rotZ'
+	| 'volume';
+
+// ---------------------------------------------------------------------------
+// Internal helpers
+
+type Path = (string | number)[];
+type AnyRecord = Record<string, unknown>;
+
+const DEFAULT_SCENE_DURATION_MS = 4000;
+const REQUIRED_SCENE_KEYS: ReadonlySet<string> = new Set(['name', 'durationMs']);
+const REQUIRED_LAYER_KEYS: ReadonlySet<string> = new Set(['name', 'visible', 'locked', 'opacity']);
+const REQUIRED_NODE_KEYS: ReadonlySet<string> = new Set(['visible', 'locked', 'transform', 'opacity']);
+
+function fail(code: CommandErrorCode, message: string): never {
+	throw new CommandError(code, message);
+}
+
+function isPlainObject(value: unknown): value is AnyRecord {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stripUndefined<T extends object>(value: T): T {
+	const out: AnyRecord = {};
+	for (const [key, item] of Object.entries(value)) if (item !== undefined) out[key] = item;
+	return out as T;
+}
+
+function getAt(root: unknown, path: Path): unknown {
+	let current = root;
+	for (const key of path) current = (current as AnyRecord)[key as string];
+	return current;
+}
+
+function checkIndex(index: number, max: number, what: string): void {
+	if (!Number.isInteger(index) || index < 0 || index > max) {
+		fail('invalid', `${what} ${index} is out of range 0..${max}`);
+	}
+}
+
+function* subtree(node: Node): Generator<Node> {
+	yield node;
+	if (node.type === 'group') for (const child of node.children) yield* subtree(child);
+}
+
+/** Height of a node tree: 1 for a leaf. */
+function height(node: Node): number {
+	if (node.type !== 'group') return 1;
+	let deepest = 0;
+	for (const child of node.children) {
+		const childHeight = height(child);
+		if (childHeight > deepest) deepest = childHeight;
+	}
+	return 1 + deepest;
+}
+
+/** Validate a scene duration (integer ms within the schema bounds), otherwise `invalid`. */
+function checkDuration(durationMs: unknown): void {
+	if (
+		typeof durationMs !== 'number' ||
+		!Number.isInteger(durationMs) ||
+		durationMs < MIN_SCENE_DURATION_MS ||
+		durationMs > MAX_SCENE_DURATION_MS
+	) {
+		fail('invalid', `scene duration ${String(durationMs)} must be an integer from ${MIN_SCENE_DURATION_MS} to ${MAX_SCENE_DURATION_MS} ms`);
+	}
+}
+
+/** A static number or a `{ keyframes: [...] }` object. */
+function isAnimatableNumber(value: unknown): boolean {
+	return typeof value === 'number' || (isPlainObject(value) && Array.isArray(value['keyframes']));
+}
+
+/** Refuse required node fields set to `null` or a value of the wrong shape. */
+function checkNodeFields(patch: AnyRecord): void {
+	for (const key of ['visible', 'locked'] as const) {
+		if (key in patch && typeof patch[key] !== 'boolean') fail('invalid', `node "${key}" must be a boolean`);
+	}
+	if ('opacity' in patch && !isAnimatableNumber(patch['opacity'])) {
+		fail('invalid', 'node "opacity" must be a number or { keyframes }');
+	}
+	if ('transform' in patch) {
+		const transform = patch['transform'];
+		if (!isPlainObject(transform)) fail('invalid', 'node "transform" must be an object');
+		for (const [key, value] of Object.entries(transform)) {
+			if (value === undefined) fail('invalid', `transform "${key}" is required and cannot be removed`);
+			if (!isAnimatableNumber(value)) fail('invalid', `transform "${key}" must be a number or { keyframes }`);
+		}
+	}
+}
+
+/** Every scene, layer, node and audio track id in the document. */
+function collectIds(doc: CFDocument): Set<string> {
+	const ids = new Set<string>();
+	for (const track of doc.audioTracks) ids.add(track.id);
+	for (const scene of doc.scenes) {
+		ids.add(scene.id);
+		for (const layer of scene.layers) ids.add(layer.id);
+	}
+	for (const { node } of iterateNodes(doc)) ids.add(node.id);
+	return ids;
+}
+
+function freshId(used: Set<string>, prefix: string): string {
+	let id = createId(prefix);
+	while (used.has(id)) id = createId(prefix);
+	used.add(id);
+	return id;
+}
+
+function claim(used: Set<string>, id: unknown, what: string): void {
+	if (typeof id !== 'string' || id.length === 0) fail('invalid', `${what} needs a non-empty string id`);
+	if (used.has(id)) fail('invalid', `${what} id "${id}" is already used in the document`);
+	used.add(id);
+}
+
+/** Claim every id of new node trees placed at `childDepth` (1 = direct layer child). */
+function claimNodes(used: Set<string>, nodes: readonly Node[], childDepth: number): void {
+	for (const node of nodes) {
+		for (const item of subtree(node)) claim(used, item.id, 'node');
+		if (childDepth + height(node) - 1 > MAX_NODE_DEPTH) {
+			fail('invalid', `node "${node.id}" would nest deeper than ${MAX_NODE_DEPTH} levels`);
+		}
+	}
+}
+
+function requireScene(doc: CFDocument, sceneId: string): { scene: Scene; index: number } {
+	return findScene(doc, sceneId) ?? fail('not_found', `scene "${sceneId}" not found`);
+}
+
+function requireLayer(doc: CFDocument, layerId: string): { layer: Layer; sceneIndex: number; index: number } {
+	return findLayer(doc, layerId) ?? fail('not_found', `layer "${layerId}" not found`);
+}
+
+function requireNode(doc: CFDocument, id: string): NodeLocation {
+	return findNode(doc, id) ?? fail('not_found', `node "${id}" not found`);
+}
+
+interface ResolvedParent {
+	sceneIndex: number;
+	layerIndex: number;
+	/** Group chain from the layer down to (and including) the target group. */
+	groupChain: string[];
+	/** Depth a direct child of this parent has (1 for a layer child). */
+	childDepth: number;
+	/** Children array of the parent in the current snapshot. */
+	children: readonly Node[];
+}
+
+function resolveParent(doc: CFDocument, parent: NodeParent): ResolvedParent {
+	const { index: sceneIndex } = requireScene(doc, parent.sceneId);
+	const layer = requireLayer(doc, parent.layerId);
+	if (layer.sceneIndex !== sceneIndex) fail('invalid', `layer "${parent.layerId}" is not in scene "${parent.sceneId}"`);
+	if (parent.groupId === undefined) {
+		return { sceneIndex, layerIndex: layer.index, groupChain: [], childDepth: 1, children: layer.layer.children };
+	}
+	const group = requireNode(doc, parent.groupId);
+	if (group.node.type !== 'group') fail('invalid', `node "${parent.groupId}" is not a group`);
+	if (group.sceneIndex !== sceneIndex || group.layerIndex !== layer.index) {
+		fail('invalid', `group "${parent.groupId}" is not in layer "${parent.layerId}"`);
+	}
+	return {
+		sceneIndex,
+		layerIndex: layer.index,
+		groupChain: [...group.groupPath, group.node.id],
+		childDepth: group.groupPath.length + 2,
+		children: group.node.children
+	};
+}
+
+/** Children array of a resolved parent inside a draft, looked up by id so earlier splices cannot shift it. */
+function draftChildren(draft: CFDocument, parent: ResolvedParent): Node[] {
+	const groupId = parent.groupChain[parent.groupChain.length - 1];
+	if (groupId === undefined) return draft.scenes[parent.sceneIndex]!.layers[parent.layerIndex]!.children;
+	return (findNode(draft, groupId)!.node as GroupNode).children;
+}
+
+/** Children array that holds the node at `location`, inside a draft (or snapshot). */
+function parentChildrenAt(root: CFDocument, location: NodeLocation): Node[] {
+	return getAt(root, location.path.slice(0, -1)) as Node[];
+}
+
+function parentKey(location: NodeLocation): string {
+	return `${location.sceneIndex}/${location.layerIndex}/${location.groupPath[location.groupPath.length - 1] ?? ''}`;
+}
+
+/**
+ * Pure: copy of `node` without masks whose target `keep` rejects. Returns the
+ * same reference when nothing changes, so untouched subtrees stay shared.
+ * Used for (frozen) nodes about to be inserted into a draft, which cannot be
+ * edited in place.
+ */
+function withoutMasks(node: Node, keep: (targetId: string) => boolean): Node {
+	let out: Node = node;
+	if (node.mask !== undefined && !keep(node.mask.nodeId)) {
+		const { mask: _dropped, ...rest } = node;
+		out = rest as Node;
+	}
+	if (out.type === 'group') {
+		const children = out.children.map((child) => withoutMasks(child, keep));
+		if (children.some((child, index) => child !== (out as GroupNode).children[index])) out = { ...out, children };
+	}
+	return out;
+}
+
+/** Ids of every node in a scene. */
+function sceneNodeIds(scene: Scene): Set<string> {
+	const ids = new Set<string>();
+	for (const layer of scene.layers) for (const child of layer.children) for (const item of subtree(child)) ids.add(item.id);
+	return ids;
+}
+
+/**
+ * Remove masks in the given scenes whose target node is no longer in that
+ * scene. Nodes inserted during the same recipe must already be clean
+ * (see {@link withoutMasks}): they are plain frozen objects, not drafts.
+ */
+function sweepMasks(draft: CFDocument, sceneIndices: Iterable<number>): void {
+	for (const sceneIndex of new Set(sceneIndices)) {
+		const scene = draft.scenes[sceneIndex];
+		if (scene === undefined) continue;
+		const nodes: Node[] = [];
+		for (const layer of scene.layers) for (const child of layer.children) nodes.push(...subtree(child));
+		const ids = new Set(nodes.map((node) => node.id));
+		for (const node of nodes) {
+			if (node.mask !== undefined && !ids.has(node.mask.nodeId)) delete node.mask;
+		}
+	}
+}
+
+function pruneChildren(children: Node[], removed: ReadonlySet<string>): void {
+	for (let index = children.length - 1; index >= 0; index--) {
+		const child = children[index]!;
+		if (removed.has(child.id)) children.splice(index, 1);
+		else if (child.type === 'group') pruneChildren(child.children, removed);
+	}
+}
+
+function draftDoc(draft: CFDraft<CFDocument>): CFDocument {
+	return draft as unknown as CFDocument;
+}
+
+/** Validate an update patch: forbidden keys and deletion of required keys throw `invalid`. */
+function checkPatch(patch: AnyRecord, forbidden: readonly string[], required: ReadonlySet<string>, what: string): void {
+	for (const [key, value] of Object.entries(patch)) {
+		if (forbidden.includes(key)) fail('invalid', `${what} "${key}" cannot be changed with this command`);
+		if (value === undefined && required.has(key)) fail('invalid', `${what} "${key}" is required and cannot be removed`);
+	}
+}
+
+/** Shallow assign; `undefined` deletes the key. Values are copied so the caller's objects are never frozen. */
+function assignShallow(target: AnyRecord, patch: AnyRecord): void {
+	for (const [key, value] of Object.entries(patch)) {
+		if (value === undefined) delete target[key];
+		else target[key] = cloneJson(value);
+	}
+}
+
+function defaultLayer(id: string, name: string): Layer {
+	return { id, name, visible: true, locked: false, opacity: 1, children: [] };
+}
+
+// ---------------------------------------------------------------------------
+// Scenes
+
+/**
+ * Insert a new scene. Label `add-scene`.
+ *
+ * Defaults: fresh id (`s_…`), name `"Scene N"` where N is the scene count after
+ * insertion, `durationMs` 4000, and one empty layer `"Layer 1"` with a fresh id.
+ * Any field in `scene` overrides the default; `undefined` fields are ignored.
+ * Provided ids (scene, layers, nodes) must be unused, otherwise `invalid`.
+ * `durationMs` must be an integer from `MIN_SCENE_DURATION_MS` (200) to
+ * `MAX_SCENE_DURATION_MS` (600000), otherwise `invalid` (e.g. `NaN`, negative).
+ *
+ * @param index Insert position `0..scenes.length`; default appends.
+ * @returns The new scene id.
+ */
+export function addScene(store: DocumentStore, scene: Partial<Scene> = {}, index?: number): string {
+	const doc = store.get();
+	const at = index ?? doc.scenes.length;
+	checkIndex(at, doc.scenes.length, 'scene index');
+	const used = collectIds(doc);
+	const input = stripUndefined(cloneJson(scene));
+	let id: string;
+	if (input.id !== undefined) {
+		claim(used, input.id, 'scene');
+		id = input.id;
+	} else id = freshId(used, 's');
+	let layers: Layer[];
+	if (input.layers !== undefined) {
+		for (const layer of input.layers) {
+			claim(used, layer.id, 'layer');
+			claimNodes(used, layer.children, 1);
+		}
+		layers = input.layers;
+	} else layers = [defaultLayer(freshId(used, 'l'), 'Layer 1')];
+	const value: Scene = {
+		...input,
+		id,
+		name: input.name ?? `Scene ${doc.scenes.length + 1}`,
+		durationMs: input.durationMs ?? DEFAULT_SCENE_DURATION_MS,
+		layers
+	};
+	checkDuration(value.durationMs);
+	store.transact('add-scene', (draft) => {
+		draft.scenes.splice(at, 0, value);
+	});
+	return id;
+}
+
+/**
+ * Copy a scene and insert the copy right after it. Label `duplicate-scene`.
+ * Every id in the copy is fresh (scene `s_…`, layers `l_…`, groups `g_…`,
+ * other nodes `n_…`) and mask references between nodes of the scene are
+ * remapped to the copies. The copy is named `"<name> copy"`.
+ *
+ * @returns The new scene id.
+ * @throws CommandError `not_found` when the scene does not exist.
+ */
+export function duplicateScene(store: DocumentStore, sceneId: string): string {
+	const doc = store.get();
+	const { scene, index } = requireScene(doc, sceneId);
+	const used = collectIds(doc);
+	const copy = cloneJson(scene);
+	copy.id = freshId(used, 's');
+	copy.name = `${scene.name} copy`;
+	for (const layer of copy.layers) layer.id = freshId(used, 'l');
+	remapNodeIds(
+		copy.layers.flatMap((layer) => layer.children),
+		new Map(),
+		(node) => freshId(used, node.type === 'group' ? 'g' : 'n')
+	);
+	store.transact('duplicate-scene', (draft) => {
+		draft.scenes.splice(index + 1, 0, copy);
+	});
+	return copy.id;
+}
+
+/**
+ * Remove a scene. Label `remove-scene`.
+ * @throws CommandError `not_found`, or `last_scene` when it is the only scene (a document needs one).
+ */
+export function removeScene(store: DocumentStore, sceneId: string): void {
+	const doc = store.get();
+	const { index } = requireScene(doc, sceneId);
+	if (doc.scenes.length <= 1) fail('last_scene', 'a document needs at least one scene');
+	store.transact('remove-scene', (draft) => {
+		draft.scenes.splice(index, 1);
+	});
+}
+
+/**
+ * Move a scene so it ends up at `toIndex` (`0..scenes.length - 1`, the index
+ * in the resulting order). Label `move-scene`.
+ * @throws CommandError `not_found` or `invalid` (index out of range / not an integer).
+ */
+export function moveScene(store: DocumentStore, sceneId: string, toIndex: number): void {
+	const doc = store.get();
+	const { scene, index } = requireScene(doc, sceneId);
+	checkIndex(toIndex, doc.scenes.length - 1, 'scene index');
+	store.transact('move-scene', (draft) => {
+		draft.scenes.splice(index, 1);
+		draft.scenes.splice(toIndex, 0, scene);
+	});
+}
+
+/**
+ * Shallow-merge `patch` into a scene. A key set to `undefined` is removed
+ * (e.g. `{ background: undefined }`). Label `update-scene`, target the scene id,
+ * so rapid edits of one scene (typing a name) coalesce.
+ * @throws CommandError `not_found`, or `invalid` when the patch touches `id` / `layers`
+ * or removes `name` / `durationMs`, or sets `durationMs` outside the schema range
+ * (integer `MIN_SCENE_DURATION_MS`..`MAX_SCENE_DURATION_MS`).
+ */
+export function updateScene(store: DocumentStore, sceneId: string, patch: Partial<Omit<Scene, 'id' | 'layers'>>): void {
+	const doc = store.get();
+	const { index } = requireScene(doc, sceneId);
+	checkPatch(patch, ['id', 'layers'], REQUIRED_SCENE_KEYS, 'scene field');
+	if ('durationMs' in patch) checkDuration(patch.durationMs);
+	store.transact(
+		'update-scene',
+		(draft) => {
+			assignShallow(draft.scenes[index] as unknown as AnyRecord, patch);
+		},
+		{ target: sceneId }
+	);
+}
+
+// ---------------------------------------------------------------------------
+// Layers
+
+/**
+ * Insert a layer into a scene. Label `add-layer`.
+ * Defaults: fresh id (`l_…`), name `"Layer N"` (N = layer count after insertion),
+ * visible, unlocked, opacity 1, no children. Provided ids must be unused (`invalid`).
+ *
+ * @param index Insert position `0..layers.length` (0 = bottom); default appends on top.
+ * @returns The new layer id.
+ */
+export function addLayer(store: DocumentStore, sceneId: string, layer: Partial<Layer> = {}, index?: number): string {
+	const doc = store.get();
+	const { scene, index: sceneIndex } = requireScene(doc, sceneId);
+	const at = index ?? scene.layers.length;
+	checkIndex(at, scene.layers.length, 'layer index');
+	const used = collectIds(doc);
+	const input = stripUndefined(cloneJson(layer));
+	let id: string;
+	if (input.id !== undefined) {
+		claim(used, input.id, 'layer');
+		id = input.id;
+	} else id = freshId(used, 'l');
+	if (input.children !== undefined) claimNodes(used, input.children, 1);
+	const value: Layer = { ...defaultLayer(id, `Layer ${scene.layers.length + 1}`), ...input, id };
+	store.transact('add-layer', (draft) => {
+		draft.scenes[sceneIndex]!.layers.splice(at, 0, value);
+	});
+	return id;
+}
+
+/**
+ * Remove a layer and all its nodes. Masks elsewhere in the scene that
+ * pointed at removed nodes are cleared. A scene may end up with no layers.
+ * Label `remove-layer`.
+ * @throws CommandError `not_found`.
+ */
+export function removeLayer(store: DocumentStore, layerId: string): void {
+	const { sceneIndex, index } = requireLayer(store.get(), layerId);
+	store.transact('remove-layer', (draft) => {
+		draft.scenes[sceneIndex]!.layers.splice(index, 1);
+		sweepMasks(draftDoc(draft), [sceneIndex]);
+	});
+}
+
+/**
+ * Move a layer within its scene so it ends up at `toIndex` (`0..layers.length - 1`).
+ * Label `move-layer`.
+ * @throws CommandError `not_found` or `invalid`.
+ */
+export function moveLayer(store: DocumentStore, layerId: string, toIndex: number): void {
+	const doc = store.get();
+	const { layer, sceneIndex, index } = requireLayer(doc, layerId);
+	checkIndex(toIndex, doc.scenes[sceneIndex]!.layers.length - 1, 'layer index');
+	store.transact('move-layer', (draft) => {
+		const layers = draft.scenes[sceneIndex]!.layers;
+		layers.splice(index, 1);
+		layers.splice(toIndex, 0, layer);
+	});
+}
+
+/**
+ * Shallow-merge `patch` into a layer; `undefined` removes an optional key
+ * (e.g. `role`). Label `update-layer`, target the layer id.
+ * @throws CommandError `not_found`, or `invalid` when the patch touches `id` / `children`
+ * or removes a required field.
+ */
+export function updateLayer(store: DocumentStore, layerId: string, patch: Partial<Omit<Layer, 'id' | 'children'>>): void {
+	const { sceneIndex, index } = requireLayer(store.get(), layerId);
+	checkPatch(patch, ['id', 'children'], REQUIRED_LAYER_KEYS, 'layer field');
+	store.transact(
+		'update-layer',
+		(draft) => {
+			assignShallow(draft.scenes[sceneIndex]!.layers[index] as unknown as AnyRecord, patch);
+		},
+		{ target: layerId }
+	);
+}
+
+// ---------------------------------------------------------------------------
+// Nodes
+
+/**
+ * Insert a node (a deep copy of `node`, so the caller's object is never frozen).
+ * Label `add-node`.
+ *
+ * @param index Position in the parent's children `0..length` (0 = bottom); default appends on top.
+ * @returns The node id.
+ * @throws CommandError `not_found` (scene, layer or group missing) or `invalid`
+ * (layer not in that scene, group not a group / not in that layer, id of the node
+ * or any descendant already used, nesting deeper than `MAX_NODE_DEPTH`, bad index).
+ */
+export function addNode(store: DocumentStore, parent: NodeParent, node: Node, index?: number): string {
+	const doc = store.get();
+	const target = resolveParent(doc, parent);
+	const at = index ?? target.children.length;
+	checkIndex(at, target.children.length, 'node index');
+	claimNodes(collectIds(doc), [node], target.childDepth);
+	const value = cloneJson(node);
+	store.transact('add-node', (draft) => {
+		draftChildren(draftDoc(draft), target).splice(at, 0, value);
+	});
+	return value.id;
+}
+
+/**
+ * Remove nodes (with their descendants) in one transaction. Masks that
+ * pointed at any removed node are cleared. Duplicate ids and ids nested in
+ * another removed group are fine. An empty list is a no-op. Label `remove-nodes`.
+ * @throws CommandError `not_found` when any id is missing (nothing is removed).
+ */
+export function removeNodes(store: DocumentStore, ids: string[]): void {
+	const doc = store.get();
+	const removed = new Set<string>();
+	const scenes: number[] = [];
+	for (const id of ids) {
+		const location = requireNode(doc, id);
+		scenes.push(location.sceneIndex);
+		for (const item of subtree(location.node)) removed.add(item.id);
+	}
+	store.transact('remove-nodes', (draft) => {
+		const root = draftDoc(draft);
+		for (const sceneIndex of new Set(scenes)) {
+			for (const layer of root.scenes[sceneIndex]!.layers) pruneChildren(layer.children, removed);
+		}
+		sweepMasks(root, scenes);
+	});
+}
+
+/**
+ * Merge `patch` into a node. Top-level keys are assigned; when both the
+ * current value and the patch value are plain objects (e.g. `transform`,
+ * `camera`, `material`), they are merged one level deep instead. `undefined`
+ * removes a key at either level. Values are deep-copied.
+ *
+ * `id` and `type` may appear only with their current value (ignored);
+ * `children` is refused (use {@link addNode} / {@link removeNodes} / {@link moveNode}).
+ * Removing `visible`, `locked`, `transform`, `opacity` or a `transform` field is refused,
+ * and so is setting them to `null` or the wrong shape: `visible` / `locked` must be
+ * booleans, `opacity` and every `transform` field a number or `{ keyframes }`, and
+ * `transform` a plain object.
+ *
+ * Label `opts.label ?? "set-props"`, target `opts.target ?? id`, so rapid
+ * edits of one node (dragging a slider) coalesce into one undo step.
+ * @throws CommandError `not_found` or `invalid`.
+ */
+export function setNodeProps(
+	store: DocumentStore,
+	id: string,
+	patch: Record<string, unknown>,
+	opts: { target?: string; label?: string } = {}
+): void {
+	const location = requireNode(store.get(), id);
+	const current = location.node as unknown as AnyRecord;
+	for (const key of ['id', 'type'] as const) {
+		if (key in patch && patch[key] !== current[key]) fail('invalid', `node "${key}" cannot be changed`);
+	}
+	checkPatch(patch, ['children'], REQUIRED_NODE_KEYS, 'node field');
+	checkNodeFields(patch);
+	store.transact(
+		opts.label ?? 'set-props',
+		(draft) => {
+			const node = getAt(draft, location.path) as AnyRecord;
+			for (const [key, value] of Object.entries(patch)) {
+				if (key === 'id' || key === 'type') continue;
+				const existing = node[key];
+				if (value === undefined) delete node[key];
+				else if (isPlainObject(value) && isPlainObject(existing)) assignShallow(existing, value);
+				else node[key] = cloneJson(value);
+			}
+		},
+		{ target: opts.target ?? id }
+	);
+}
+
+function reorderBy(store: DocumentStore, id: string, label: string, pick: (index: number, last: number) => number): void {
+	const doc = store.get();
+	const location = requireNode(doc, id);
+	const last = parentChildrenAt(doc, location).length - 1;
+	const toIndex = pick(location.index, last);
+	checkIndex(toIndex, last, 'node index');
+	store.transact(label, (draft) => {
+		const children = parentChildrenAt(draftDoc(draft), location);
+		children.splice(location.index, 1);
+		children.splice(toIndex, 0, location.node);
+	});
+}
+
+/**
+ * Move a node within its parent so it ends up at `toIndex` (`0..length - 1`;
+ * `children[0]` is drawn first, i.e. at the bottom). Label `reorder-node`.
+ * @throws CommandError `not_found` or `invalid`.
+ */
+export function reorderNode(store: DocumentStore, id: string, toIndex: number): void {
+	reorderBy(store, id, 'reorder-node', () => toIndex);
+}
+
+/** Move a node to the top of its parent (last index). No-op when already there. Label `bring-to-front`. */
+export function bringToFront(store: DocumentStore, id: string): void {
+	reorderBy(store, id, 'bring-to-front', (_index, last) => last);
+}
+
+/** Move a node to the bottom of its parent (index 0). No-op when already there. Label `send-to-back`. */
+export function sendToBack(store: DocumentStore, id: string): void {
+	reorderBy(store, id, 'send-to-back', () => 0);
+}
+
+/** Move a node one step up within its parent. No-op at the top. Label `bring-forward`. */
+export function bringForward(store: DocumentStore, id: string): void {
+	reorderBy(store, id, 'bring-forward', (index, last) => Math.min(index + 1, last));
+}
+
+/** Move a node one step down within its parent. No-op at the bottom. Label `send-backward`. */
+export function sendBackward(store: DocumentStore, id: string): void {
+	reorderBy(store, id, 'send-backward', (index) => Math.max(index - 1, 0));
+}
+
+/**
+ * Move a node (with its subtree) to another parent, possibly in another
+ * layer or scene. `index` is the position in the target children after the
+ * node has left its old place (`0..length`); default appends on top.
+ * The node keeps its transform values (they become relative to the new parent).
+ * When it changes scene, masks that would point across scenes are cleared
+ * (masks must reference a node of the same scene). Label `move-node`.
+ * @throws CommandError `not_found`, or `invalid` (moving into itself or a
+ * descendant, too deep, bad index, parent mismatch).
+ */
+export function moveNode(store: DocumentStore, id: string, parent: NodeParent, index?: number): void {
+	const doc = store.get();
+	const location = requireNode(doc, id);
+	const target = resolveParent(doc, parent);
+	if (target.groupChain.includes(id)) fail('invalid', `node "${id}" cannot be moved into itself`);
+	const sameParent =
+		target.sceneIndex === location.sceneIndex &&
+		target.layerIndex === location.layerIndex &&
+		(target.groupChain[target.groupChain.length - 1] ?? '') === (location.groupPath[location.groupPath.length - 1] ?? '');
+	const length = target.children.length - (sameParent ? 1 : 0);
+	const at = index ?? length;
+	checkIndex(at, length, 'node index');
+	if (target.childDepth + height(location.node) - 1 > MAX_NODE_DEPTH) {
+		fail('invalid', `node "${id}" would nest deeper than ${MAX_NODE_DEPTH} levels`);
+	}
+	const crossScene = target.sceneIndex !== location.sceneIndex;
+	let moved = location.node;
+	if (crossScene) {
+		const keep = sceneNodeIds(doc.scenes[target.sceneIndex]!);
+		for (const item of subtree(location.node)) keep.add(item.id);
+		moved = withoutMasks(location.node, (targetId) => keep.has(targetId));
+	}
+	store.transact('move-node', (draft) => {
+		const root = draftDoc(draft);
+		parentChildrenAt(root, location).splice(location.index, 1);
+		draftChildren(root, target).splice(at, 0, moved);
+		if (crossScene) sweepMasks(root, [location.sceneIndex]);
+	});
+}
+
+const IDENTITY_TRANSFORM: NodeTransform = {
+	x: 0,
+	y: 0,
+	scaleX: 1,
+	scaleY: 1,
+	rotation: 0,
+	skewX: 0,
+	skewY: 0,
+	anchorX: 0,
+	anchorY: 0
+};
+
+/**
+ * Wrap sibling nodes in a new group. Label `group-nodes`.
+ *
+ * The group (fresh id `g_…`, name `name ?? "Group"`, visible, unlocked,
+ * identity transform with anchor 0,0, opacity 1) takes the z-position of the
+ * topmost selected node: it is inserted where that node sat once the selected
+ * nodes are taken out, so unselected siblings keep their stacking relative to
+ * the selection. Children keep their relative order and their transforms, so
+ * the rendering is unchanged. Duplicate ids are ignored.
+ *
+ * @returns The new group id.
+ * @throws CommandError `invalid` (empty list, too deep), `not_found`, or
+ * `mixed_parents` when the nodes do not share one parent.
+ */
+export function groupNodes(store: DocumentStore, ids: string[], name?: string): string {
+	const doc = store.get();
+	const unique = [...new Set(ids)];
+	if (unique.length === 0) fail('invalid', 'groupNodes needs at least one node');
+	const locations = unique.map((id) => requireNode(doc, id));
+	const first = locations[0]!;
+	if (locations.some((location) => parentKey(location) !== parentKey(first))) {
+		fail('mixed_parents', 'grouped nodes must share one parent');
+	}
+	locations.sort((a, b) => a.index - b.index);
+	const childDepth = first.groupPath.length + 1;
+	let tallest = 0;
+	for (const location of locations) tallest = Math.max(tallest, height(location.node));
+	if (childDepth + tallest > MAX_NODE_DEPTH) {
+		fail('invalid', `grouping would nest deeper than ${MAX_NODE_DEPTH} levels`);
+	}
+	const maxIndex = locations[locations.length - 1]!.index;
+	const insertAt = maxIndex - (locations.length - 1);
+	const group: GroupNode = {
+		id: freshId(collectIds(doc), 'g'),
+		type: 'group',
+		name: name ?? 'Group',
+		visible: true,
+		locked: false,
+		transform: { ...IDENTITY_TRANSFORM },
+		opacity: 1,
+		children: locations.map((location) => location.node)
+	};
+	store.transact('group-nodes', (draft) => {
+		const children = parentChildrenAt(draftDoc(draft), first);
+		for (let i = locations.length - 1; i >= 0; i--) children.splice(locations[i]!.index, 1);
+		children.splice(insertAt, 0, group);
+	});
+	return group.id;
+}
+
+function offset(value: Animatable<number>, delta: number): Animatable<number> {
+	if (typeof value === 'number') return value + delta;
+	return { keyframes: value.keyframes.map((frame) => ({ ...frame, value: frame.value + delta })) };
+}
+
+/**
+ * Dissolve a group: its children replace it at its index, in order. The
+ * group's static translation is added to each child's `x`/`y` (to every
+ * keyframe value when the child's coordinate is animated), so the rendering
+ * is unchanged. Masks that pointed at the group itself are cleared.
+ * Label `ungroup`.
+ *
+ * Refused with `not_ungroupable` whenever the group contributes anything
+ * other than a translation, because dropping it would change the render:
+ * any animated transform field or opacity, rotation/skew != 0, scale != 1,
+ * anchor != 0, opacity != 1, non-empty filters or effects, a mask, a clip
+ * window, a non-normal blend mode, or `visible: false`.
+ *
+ * @returns Ids of the former children, bottom to top.
+ * @throws CommandError `not_found`, `invalid` (not a group) or `not_ungroupable`.
+ */
+export function ungroup(store: DocumentStore, groupId: string): string[] {
+	const doc = store.get();
+	const location = requireNode(doc, groupId);
+	const group = location.node;
+	if (group.type !== 'group') fail('invalid', `node "${groupId}" is not a group`);
+	const t = group.transform;
+	const refuse = (why: string): never => fail('not_ungroupable', `group "${groupId}" cannot be ungrouped: ${why}`);
+	const { x, y } = t;
+	if (typeof x !== 'number' || typeof y !== 'number') refuse('animated position');
+	for (const [key, expected] of [
+		['scaleX', 1],
+		['scaleY', 1],
+		['rotation', 0],
+		['skewX', 0],
+		['skewY', 0],
+		['anchorX', 0],
+		['anchorY', 0]
+	] as const) {
+		if (t[key] !== expected) refuse(`${key} is not ${expected}`);
+	}
+	if (group.opacity !== 1) refuse('opacity is not 1');
+	if (group.filters !== undefined && group.filters.length > 0) refuse('it has filters');
+	if (group.effects !== undefined && group.effects.length > 0) refuse('it has effects');
+	if (group.mask !== undefined) refuse('it has a mask');
+	if (group.clip !== undefined) refuse('it has a clip window');
+	if (group.blendMode !== undefined && group.blendMode !== 'normal') refuse('it has a blend mode');
+	if (!group.visible) refuse('it is hidden');
+	const dx = x as number;
+	const dy = y as number;
+	const children = group.children.map((child) => {
+		const clean = withoutMasks(child, (targetId) => targetId !== groupId);
+		if (dx === 0 && dy === 0) return clean;
+		return {
+			...clean,
+			transform: { ...clean.transform, x: offset(clean.transform.x, dx), y: offset(clean.transform.y, dy) }
+		} as Node;
+	});
+	store.transact('ungroup', (draft) => {
+		const root = draftDoc(draft);
+		parentChildrenAt(root, location).splice(location.index, 1, ...children);
+		sweepMasks(root, [location.sceneIndex]);
+	});
+	return children.map((child) => child.id);
+}
+
+// ---------------------------------------------------------------------------
+// Keyframes
+
+function supports(node: Node, property: AnimatableProperty): boolean {
+	if (property.startsWith('transform.') || property === 'opacity') return true;
+	if (property === 'rotX' || property === 'rotY' || property === 'rotZ') return node.type === 'model3d';
+	if (property === 'volume') return node.type === 'video' || node.type === 'audio';
+	return false;
+}
+
+const TRANSFORM_KEYS: ReadonlySet<string> = new Set(['x', 'y', 'scaleX', 'scaleY', 'rotation', 'skewX', 'skewY']);
+
+/** Owner object and key of an animatable property, e.g. `node.transform` + `"x"`. */
+function propertySlot(node: Node, property: AnimatableProperty): [AnyRecord, string] {
+	if (property.startsWith('transform.')) return [node.transform as unknown as AnyRecord, property.slice('transform.'.length)];
+	return [node as unknown as AnyRecord, property];
+}
+
+function requireProperty(store: DocumentStore, nodeId: string, property: AnimatableProperty): NodeLocation {
+	const location = requireNode(store.get(), nodeId);
+	const valid =
+		supports(location.node, property) &&
+		(!property.startsWith('transform.') || TRANSFORM_KEYS.has(property.slice('transform.'.length)));
+	if (!valid) fail('invalid', `node "${nodeId}" (${location.node.type}) has no animatable "${property}"`);
+	return location;
+}
+
+/**
+ * Set a keyframe of a numeric property at scene-local time `atMs`.
+ * Label `set-keyframe`, target `"<nodeId>:<property>"` (rapid edits coalesce).
+ *
+ * - A static value becomes `{ keyframes: [{ atMs, value, easing }] }` (the old static value is dropped).
+ * - An existing keyframe at the same `atMs` is replaced; when `easing` is omitted
+ *   the replaced keyframe keeps its easing.
+ * - Otherwise the keyframe is inserted so keyframes stay sorted by `atMs`.
+ * `easing` is stored only when given (absent means linear).
+ *
+ * @param atMs Integer >= 0, ms from scene start.
+ * @param value Finite number in the property's own unit (px, degrees, 0..1 opacity, volume gain).
+ * @throws CommandError `not_found`, or `invalid` (property not on that node type, bad time or value).
+ */
+export function setKeyframe(
+	store: DocumentStore,
+	nodeId: string,
+	property: AnimatableProperty,
+	atMs: number,
+	value: number,
+	easing?: Easing
+): void {
+	const location = requireProperty(store, nodeId, property);
+	if (!Number.isInteger(atMs) || atMs < 0) fail('invalid', `keyframe time ${atMs} must be an integer >= 0`);
+	if (!Number.isFinite(value)) fail('invalid', `keyframe value ${value} must be a finite number`);
+	const ownEasing = easing === undefined ? undefined : cloneJson(easing);
+	store.transact(
+		'set-keyframe',
+		(draft) => {
+			const [owner, key] = propertySlot(getAt(draft, location.path) as Node, property);
+			const current = owner[key] as Animatable<number>;
+			const frame: Keyframe<number> = ownEasing === undefined ? { atMs, value } : { atMs, value, easing: ownEasing };
+			if (typeof current === 'number') {
+				owner[key] = { keyframes: [frame] };
+				return;
+			}
+			const frames = current.keyframes;
+			const same = frames.findIndex((item) => item.atMs === atMs);
+			if (same >= 0) {
+				const previous = frames[same]!;
+				if (ownEasing === undefined && previous.easing !== undefined) frame.easing = previous.easing;
+				frames[same] = frame;
+				return;
+			}
+			const after = frames.findIndex((item) => item.atMs > atMs);
+			frames.splice(after < 0 ? frames.length : after, 0, frame);
+		},
+		{ target: `${nodeId}:${property}` }
+	);
+}
+
+/**
+ * Remove the keyframe at `atMs`. When no keyframe or exactly one remains,
+ * the property collapses to a static value: the remaining keyframe's value,
+ * or the removed keyframe's value when none remains. Label `remove-keyframe`,
+ * target `"<nodeId>:<property>"`.
+ * @throws CommandError `not_found` (node missing, property static, or no keyframe at `atMs`)
+ * or `invalid` (property not on that node type).
+ */
+export function removeKeyframe(store: DocumentStore, nodeId: string, property: AnimatableProperty, atMs: number): void {
+	const location = requireProperty(store, nodeId, property);
+	const [owner, key] = propertySlot(location.node, property);
+	const current = owner[key] as Animatable<number>;
+	const index = typeof current === 'number' ? -1 : current.keyframes.findIndex((item) => item.atMs === atMs);
+	if (typeof current === 'number' || index < 0) fail('not_found', `"${property}" of node "${nodeId}" has no keyframe at ${atMs} ms`);
+	const frames = current.keyframes;
+	const remaining = frames.filter((_item, i) => i !== index);
+	store.transact(
+		'remove-keyframe',
+		(draft) => {
+			const [draftOwner] = propertySlot(getAt(draft, location.path) as Node, property);
+			if (remaining.length <= 1) draftOwner[key] = (remaining[0] ?? frames[index]!).value;
+			else (draftOwner[key] as { keyframes: Keyframe<number>[] }).keyframes.splice(index, 1);
+		},
+		{ target: `${nodeId}:${property}` }
+	);
+}

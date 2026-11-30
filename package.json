@@ -2,17 +2,24 @@
   "name": "canvasforge",
   "private": true,
   "type": "module",
-  "workspaces": ["packages/*", "apps/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "scripts": {
     "build": "tsc -b",
     "check": "tsc -b && bun run schema:check",
-    "test": "vitest run",
+    "test": "vitest run --project core",
     "schema:gen": "bun scripts/gen-schema.ts",
-    "schema:check": "bun scripts/gen-schema.ts --check"
+    "schema:check": "bun scripts/gen-schema.ts --check",
+    "test:browser": "vitest run --project renderer-pixi",
+    "test:all": "vitest run"
   },
   "devDependencies": {
     "@types/bun": "^1.3.0",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.8",
+    "@vitest/browser-playwright": "^4.1.12",
+    "playwright": "1.62.1"
   }
 }
