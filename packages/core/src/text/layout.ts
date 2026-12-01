@@ -68,6 +68,8 @@ export interface TextLayoutInput {
  * fractional advances such as `0.1 + 0.2` do not wrap a line that fits exactly.
  */
 const FIT_EPSILON = 1e-6;
+/** First prefix length (UTF-16 units) a long probe measures before doubling; see `LineMeter.probe`. */
+const PREFIX_PROBE_UNITS = 256;
 
 interface Piece {
 	start: number;
@@ -93,6 +95,8 @@ class LayoutContext {
 	/** boundIndex[offset] = index in `bounds`, or -1 when `offset` is inside a cluster. */
 	readonly boundIndex: Int32Array;
 	readonly spans: StyledSpan[];
+	/** No negative letter spacing, so the measurer bound (appending never takes away more than half a width) holds for span widths too. */
+	readonly monotonic: boolean;
 
 	constructor(
 		readonly text: string,
@@ -113,6 +117,7 @@ class LayoutContext {
 			style: span.style
 		}));
 		this.spans = mergeEqualSpans(resolved);
+		this.monotonic = this.spans.every((span) => span.style.letterSpacing >= 0);
 	}
 
 	snapDown(offset: number): number {
@@ -197,13 +202,34 @@ class LineMeter {
 		this.lastTrimmed = start;
 	}
 
-	/** Trimmed width of `[start, end)`; `end` must be >= the last committed end. */
-	probe(end: number): { end: number; trimmed: number; width: number } {
+	/**
+	 * Trimmed width of `[start, end)`; `end` must be >= the last committed end.
+	 * With a `limit`, a long delta is first measured as growing prefixes, and the
+	 * probe stops at the first prefix that proves the whole delta cannot fit (its
+	 * width is then a value above `limit`, not the full width): a run with no
+	 * break opportunity (a URL, base64) would otherwise be measured to its end
+	 * once per line, which is quadratic. Appending text can make a measurement
+	 * narrower (contextual shaping: an Arabic final form is wider than the joined
+	 * form that replaces it), so a prefix wider than `limit` proves nothing on its
+	 * own; by the {@link TextMeasurer} contract appending never takes more than
+	 * half a width away, so a prefix whose half is still over `limit` does. That
+	 * keeps the result identical to measuring the whole delta. Skipped with
+	 * negative letter spacing, where the bound does not hold.
+	 */
+	probe(end: number, limit = Infinity): { end: number; trimmed: number; width: number } {
 		let trimmed = this.context.trimEnd(this.lastEnd, end);
 		// Only whitespace since the last commit: the trimmed end does not move.
 		if (trimmed === this.lastEnd) trimmed = this.lastTrimmed;
-		const width = trimmed > this.lastTrimmed ? this.width + this.context.rangeWidth(this.lastTrimmed, trimmed) : this.width;
-		return { end, trimmed, width };
+		if (trimmed <= this.lastTrimmed) return { end, trimmed, width: this.width };
+		if (limit !== Infinity && this.context.monotonic) {
+			for (let size = PREFIX_PROBE_UNITS; this.lastTrimmed + size < trimmed; size *= 2) {
+				const prefixEnd = this.context.snapDown(this.lastTrimmed + size);
+				if (prefixEnd <= this.lastTrimmed) continue;
+				const prefixDelta = this.context.rangeWidth(this.lastTrimmed, prefixEnd);
+				if (this.width + prefixDelta / 2 > limit) return { end, trimmed, width: this.width + prefixDelta };
+			}
+		}
+		return { end, trimmed, width: this.width + this.context.rangeWidth(this.lastTrimmed, trimmed) };
 	}
 
 	commit(probe: { end: number; trimmed: number; width: number }): void {
@@ -408,7 +434,7 @@ export function layoutText(input: TextLayoutInput, measurer: TextMeasurer): Text
 				const meter = new LineMeter(context, lineStart);
 				for (let j = next; j <= opportunities.length; j++) {
 					const candidate = j < opportunities.length ? (opportunities[j] as number) : paragraphEnd;
-					const probe = meter.probe(candidate);
+					const probe = meter.probe(candidate, limitWidth);
 					if (probe.width > limitWidth) break;
 					meter.commit(probe);
 					lineEnd = candidate;

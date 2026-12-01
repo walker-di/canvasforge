@@ -23,6 +23,13 @@ export interface TextMeasurer {
 	 * Measure `text` in `style`. `text` never contains a newline and never splits
 	 * a grapheme cluster when called by `layoutText`. Must return `width: 0` for
 	 * the empty string while still reporting the style's ascent and descent.
+	 *
+	 * Widths need not be additive or grow with the text (kerning, ligatures and
+	 * contextual shaping may make `measure(a + b)` narrower than `measure(a)`), but
+	 * appending text must never take away more than half: `measure(a + b).width >=
+	 * measure(a).width / 2`. Every real font engine satisfies this, since shaping
+	 * only changes the glyphs around the junction; `layoutText` relies on it to
+	 * break long runs without break opportunities in linear time.
 	 */
 	measure(text: string, style: TextStyle): TextMetrics;
 }

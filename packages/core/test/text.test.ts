@@ -699,6 +699,54 @@ describe('review regressions', () => {
 		expect(wordMs).toBeLessThan(2000);
 	});
 
+	it('breaks a long run without break opportunities (a URL, base64) measuring O(n) characters, with the same lines', () => {
+		let measured = 0;
+		const counting = {
+			measure: (text: string, style: TextStyle) => {
+				measured += text.length;
+				return measurer.measure(text, style);
+			}
+		};
+		const layOut = (text: string, width: number, style: Partial<TextStyle> = {}): TextLayout =>
+			layoutText({ text, runs: [], base: { ...base, ...style }, paragraph: { align: 'left', lineHeight: 1.5 }, width }, counting);
+		// 5 px per "a": 80 per 400 px line; the word after the run still wraps normally.
+		const text = 'a'.repeat(20000) + ' tail end';
+		const layout = layOut(text, 400);
+		expect(layout.lines.length).toBe(251);
+		expect(layout.lines.slice(0, 250).every((line, i) => line.start === i * 80 && line.end === (i + 1) * 80)).toBe(true);
+		expect(text.slice(layout.lines[250]!.start, layout.lines[250]!.end)).toBe('tail end');
+		// Was ~n²/2 / 80 (≈ 2.5M units); now a small multiple of n.
+		expect(measured).toBeLessThan(text.length * 15);
+		// A style run and a CJK run inside the long word keep exact breaks.
+		measured = 0;
+		const mixed = layoutText(
+			{ text: 'a'.repeat(3000) + '日'.repeat(10) + 'a'.repeat(3000), runs: [{ start: 100, end: 200, style: { fontSize: 20 } }], base, paragraph: { align: 'left', lineHeight: 1.5 }, width: 400 },
+			counting
+		);
+		for (const line of mixed.lines) expect(line.width).toBeLessThanOrEqual(400 + 1e-6);
+		expect(mixed.lines.reduce((sum, line) => sum + (line.end - line.start), 0)).toBe(6010);
+		// Contextual shaping: a word-final "y" carries a 20 px swash that goes away when a letter follows, so the
+		// 256-unit prefix (1300 px) is wider than the whole word (1285 px). A box between the two keeps the word on one
+		// line, as measuring the whole word does (a prefix over the limit alone must not break it early).
+		const swash = {
+			measure: (text: string, style: TextStyle) => {
+				const metrics = measurer.measure(text, style);
+				return { ...metrics, width: [...text].length * 5 + (text.endsWith('y') ? 20 : 0) };
+			}
+		};
+		const shaped = 'a'.repeat(255) + 'yb tail';
+		for (const width of [1285, 1290, 1299]) {
+			const lines = layoutText({ text: shaped, runs: [], base, paragraph: { align: 'left', lineHeight: 1.5 }, width }, swash).lines;
+			expect(lines.map((line) => [line.start, line.end, line.width])).toEqual([
+				[0, 257, 1285],
+				[258, 262, 20]
+			]);
+		}
+		// Negative letter spacing (widths not monotonic) keeps the exact full measurement: 4 px per "a", 100 per line.
+		const tight = layOut('a'.repeat(1000), 400, { letterSpacing: -1 });
+		expect(tight.lines.map((line) => line.end - line.start)).toEqual(Array(10).fill(100));
+	});
+
 	it('applies kinsoku across whitespace', () => {
 		const ja = '日本語　。です';
 		for (const line of lineTexts(ja, lay(ja, 35))) expect(line.startsWith('。'), line).toBe(false);
