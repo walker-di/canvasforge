@@ -101,6 +101,12 @@ function assertDeviceAlive(context: { skip(note?: string): never }, renderer: Re
 	if (renderer.contextLost) unavailable(context, 'the WebGPU device was lost on its own');
 }
 
+/**
+ * Losing and replacing a device goes through Dawn's SwiftShader adapter, which takes well over
+ * `vi.waitFor`'s default second when the whole suite runs in parallel.
+ */
+const SLOW = { timeout: 6000, interval: 50 };
+
 /** Destroy the renderer's device and wait until the renderer reports the loss; Pixi's replacement waits for `restore`. */
 async function loseDevice(context: { skip(note?: string): never }, renderer: Renderer): Promise<{ restore(): Promise<void>; fail(): Promise<void> }> {
 	assertDeviceAlive(context, renderer);
@@ -112,7 +118,7 @@ async function loseDevice(context: { skip(note?: string): never }, renderer: Ren
 	const count = devices.length;
 	device.destroy();
 	await device.lost;
-	await vi.waitFor(() => expect(renderer.contextLost).toBe(true));
+	await vi.waitFor(() => expect(renderer.contextLost).toBe(true), SLOW);
 	const finish = (outcome: 'restore' | 'fail') => {
 		if (hold === gate) hold = undefined;
 		release(outcome);
@@ -121,14 +127,14 @@ async function loseDevice(context: { skip(note?: string): never }, renderer: Ren
 		async restore() {
 			finish('restore');
 			// The real adapter may still be missing (Linux runner): Pixi's replacement then fails.
-			await vi.waitFor(() => expect(devices.length > count || renderer.getErrors().some((item) => item.assetId === GPU_DEVICE_ERROR_ID)).toBe(true));
+			await vi.waitFor(() => expect(devices.length > count || renderer.getErrors().some((item) => item.assetId === GPU_DEVICE_ERROR_ID)).toBe(true), SLOW);
 			assertDeviceAlive(context, renderer);
-			await vi.waitFor(() => expect(renderer.contextLost).toBe(false));
+			await vi.waitFor(() => expect(renderer.contextLost).toBe(false), SLOW);
 			await renderer.whenReady();
 		},
 		async fail() {
 			finish('fail');
-			await vi.waitFor(() => expect(renderer.getErrors().map((error) => error.assetId)).toContain(GPU_DEVICE_ERROR_ID));
+			await vi.waitFor(() => expect(renderer.getErrors().map((error) => error.assetId)).toContain(GPU_DEVICE_ERROR_ID), SLOW);
 		}
 	};
 }
