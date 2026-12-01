@@ -750,8 +750,8 @@ class Pipeline implements MediaPipeline {
  *   is paused, or the request is `held` (the incoming scene of a
  *   transition). The renderer draws whatever frame the element shows; while
  *   the element seeks it keeps the frame it uploaded last. Until an element
- *   has data, the node's last exact frame (if any) is drawn. Audio is CF-304:
- *   elements are always muted.
+ *   has data, the node's last exact frame (if any) is drawn. Elements are
+ *   always muted: the audio graph (`createAudioPlayer`, CF-304) owns all sound.
  *
  * Missing assets, unreadable bytes, unsupported codecs and decode errors draw
  * the renderer's placeholder, with one warning per asset ({@link MediaPipeline.getErrors}).

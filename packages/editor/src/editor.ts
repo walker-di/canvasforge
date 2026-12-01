@@ -18,6 +18,15 @@ import {
 	addFilter as coreAddFilter,
 	addImage as coreAddImage,
 	addVideo as coreAddVideo,
+	addAudio as coreAddAudio,
+	resolveAudioSchedule,
+	addAudioTrack as coreAddAudioTrack,
+	removeAudioTrack as coreRemoveAudioTrack,
+	renameAudioTrack as coreRenameAudioTrack,
+	addAudioClip as coreAddAudioClip,
+	updateAudioClip as coreUpdateAudioClip,
+	removeAudioClip as coreRemoveAudioClip,
+	type AudioClip,
 	addNode as coreAddNode,
 	createId,
 	encodeBase64,
@@ -93,14 +102,18 @@ import {
 	MAX_VIDEO_BYTES,
 	MAX_VIDEO_DURATION_MS,
 	VIDEO_MIME_TYPES,
+	MAX_AUDIO_BYTES,
+	MAX_AUDIO_DURATION_MS,
+	createAudioElement,
 	createElement,
 	createImageElement,
 	createVideoElement,
+	isAcceptedAudioFile,
 	type ElementDefaults,
 	type ElementKind
 } from './elements.js';
-import { SessionVideos, documentHasVideo, loadMediaModule, type MediaModule, type MediaModuleLoader } from './media.js';
-import type { MediaPipeline } from '@canvasforge/video';
+import { SessionVideos, createGestureAudioContext, documentHasMedia, documentHasVideo, loadMediaModule, type GestureAudioContext, type MediaModule, type MediaModuleLoader } from './media.js';
+import type { AudioPlayer, MediaPipeline, PlayerAudioContext } from '@canvasforge/video';
 import { insertionLayer, layerHasLocks, type TreeMove } from './panels.js';
 import { fileStem, readSvgSource, withDataUrlAssets } from './svg.js';
 
@@ -262,6 +275,49 @@ export interface EditorOptions {
 	media?: false | MediaModuleLoader;
 	/** Defaults of {@link EditorVideoInsertOptions} limits: `maxBytes` (200 MiB) and `maxDurationMs` (5 min). */
 	videoLimits?: { maxBytes?: number; maxDurationMs?: number };
+	/**
+	 * Play sound while playing (CF-304): audio nodes, unmuted video nodes with
+	 * an audio track and document audio tracks, through the media module's
+	 * Web Audio graph (loaded like video: only for a document with audio or
+	 * video, or on {@link Editor.insertAudio}). Default `true`; `false` keeps
+	 * the editor silent (no `AudioContext` is ever created) and a document
+	 * with audio but no video then never loads the media module either.
+	 */
+	audio?: boolean;
+	/** Defaults of {@link EditorAudioInsertOptions} limits: `maxBytes` (50 MiB) and `maxDurationMs` (20 min). */
+	audioLimits?: { maxBytes?: number; maxDurationMs?: number };
+}
+
+/** Options of {@link Editor.insertAudio}. */
+export interface EditorAudioInsertOptions extends EditorInsertOptions {
+	/** Node or track name. Default the file name without extension. */
+	name?: string;
+	/** Largest file accepted (bytes). Default `audioLimits.maxBytes` of the editor, else `MAX_AUDIO_BYTES` (50 MiB). */
+	maxBytes?: number;
+	/** Longest audio accepted (ms). Default `audioLimits.maxDurationMs`, else `MAX_AUDIO_DURATION_MS` (20 min). */
+	maxDurationMs?: number;
+	/**
+	 * `'node'` (default): an audio node in a layer of the scene (sounds in that
+	 * scene). `'track'`: a new document audio track with one clip from
+	 * `startMs` (default 0) for the whole file, cut at the document end.
+	 */
+	as?: 'node' | 'track';
+	/** Start of the clip for `as: 'track'` (document ms). Default 0. */
+	startMs?: number;
+}
+
+/** Preview sound of an editor (see {@link Editor.audio}). */
+export interface EditorAudio {
+	/** Whether the editor plays sound at all (`EditorOptions.audio`). */
+	readonly enabled: boolean;
+	/** Master volume `0..4` (1 = as mixed). */
+	readonly volume: number;
+	readonly muted: boolean;
+	/** Set the master volume (clamped to `0..4`). @throws RangeError when not finite. */
+	setVolume(volume: number): void;
+	setMuted(muted: boolean): void;
+	/** The Web Audio player once the media module is loaded (diagnostics and tests), else `null`. */
+	readonly player: AudioPlayer | null;
 }
 
 /** Options of {@link EditorExport.png}. */
@@ -446,6 +502,18 @@ export interface EditorCommands extends SceneCommands {
 	 * @throws CommandError `not_found` / `invalid`.
 	 */
 	setSvgColor(nodeId: string, from: string, to: string | null): void;
+	/** Add a document audio track (core `addAudioTrack`, label `add-audio-track`). @returns Its id. @throws CommandError `invalid` / `not_found`. */
+	addAudioTrack(track?: { id?: string; name?: string; clips?: AudioClip[] }, index?: number): string;
+	/** Remove a document audio track with its clips (core `removeAudioTrack`). @throws CommandError `not_found`. */
+	removeAudioTrack(trackId: string): void;
+	/** Rename a document audio track (core `renameAudioTrack`, coalescing). @throws CommandError `not_found` / `invalid`. */
+	renameAudioTrack(trackId: string, name: string): void;
+	/** Add a clip to a track (core `addAudioClip`: whole ms >= 0, a sounding asset, inside its duration). @returns Its index. @throws CommandError `not_found` / `invalid`. */
+	addAudioClip(trackId: string, clip: AudioClip, index?: number): number;
+	/** Change a clip's fields (core `updateAudioClip`, coalescing per clip). @throws CommandError `not_found` / `invalid`. */
+	updateAudioClip(trackId: string, index: number, patch: Partial<AudioClip>): void;
+	/** Remove a clip (core `removeAudioClip`). @throws CommandError `not_found`. */
+	removeAudioClip(trackId: string, index: number): void;
 	/**
 	 * Edit several nodes in one transaction (core `setNodesProps`: each
 	 * resulting node is validated against the schema, one failure refuses all).
@@ -737,6 +805,23 @@ export interface Editor {
 	readonly videoLimits: { readonly maxBytes: number; readonly maxDurationMs: number };
 	/** The media pipeline once `@canvasforge/video` is loaded (diagnostics and tests), else `null`. */
 	readonly media: MediaPipeline | null;
+	/**
+	 * Insert an audio file (WAV, MP3, Ogg, WebM or M4A, CF-304): probed with
+	 * mediabunny (duration, whether this browser decodes its codec), then an
+	 * audio asset (`aud-<sha256>`, `src` a session `blob:` URL over the file,
+	 * like {@link Editor.insertVideo}) and an audio node playing it from the
+	 * scene start (or, with `as: 'track'`, a document audio track with one
+	 * clip), in ONE undo step (core `addAudio`, label `add-audio`; or
+	 * `add-audio-track`), then selected. Audio nodes are never drawn: they are
+	 * listed in Layers (with an audio icon) and edited in the Inspector. Loads
+	 * the media module first.
+	 * @throws (rejects) Error with `code` `'unsupported'` (not an accepted audio type, no audio track, a codec this browser cannot decode, or media off), `'too_large'`, `'too_long'` or `'decode'` (damaged); CommandError as {@link Editor.insertElement}.
+	 */
+	insertAudio(file: Blob, options?: EditorAudioInsertOptions): Promise<{ nodeId: string | null; trackId: string | null; assetId: string }>;
+	/** The limits {@link Editor.insertAudio} applies by default: `EditorOptions.audioLimits`, else 50 MiB and 20 minutes. */
+	readonly audioLimits: { readonly maxBytes: number; readonly maxDurationMs: number };
+	/** Preview sound: master volume and mute (CF-304). */
+	readonly audio: EditorAudio;
 	/** Select nodes on the stage (interaction `setSelection`); `false` without an interaction. Ends a text session first. */
 	select(ids: readonly string[]): boolean;
 	/** Current state (the same object until something changes). */
@@ -1060,6 +1145,21 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	/** CF-303: the media pipeline (null until `@canvasforge/video` is loaded) and its pending load. */
 	let pipeline: MediaPipeline | null = null;
 	let mediaLoad: Promise<MediaModule | undefined> | undefined;
+	/** CF-304: the preview audio graph (null until the media module is loaded, or with `audio: false`). */
+	let audioPlayer: AudioPlayer | null = null;
+	const audioEnabled = options.audio ?? true;
+	let audioVolume = 1;
+	let audioMuted = false;
+	/** An AudioContext created inside the play gesture while the media module was still loading; the player adopts it. */
+	let gestureContext: GestureAudioContext | null = null;
+
+	/** The player's context: the one made in the play gesture when there is one, else a new one. */
+	function takeAudioContext(): PlayerAudioContext {
+		const context = gestureContext ?? createGestureAudioContext();
+		gestureContext = null;
+		if (!context) throw new Error('this environment has no AudioContext');
+		return context as unknown as PlayerAudioContext;
+	}
 
 	/** Load `@canvasforge/video` once and attach a media pipeline to the stage renderer. Resolves `undefined` when video is off or the load failed (reported). */
 	function ensureMedia(): Promise<MediaModule | undefined> {
@@ -1070,6 +1170,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 					pipeline = module.createMediaPipeline({ renderer, assets, clock, mode: clock.playing ? 'preview' : 'exact' });
 					requestRender();
 				}
+				if (!destroyed && !audioPlayer && audioEnabled && module.createAudioPlayer) {
+					audioPlayer = module.createAudioPlayer({ assets, volume: audioVolume, muted: audioMuted, createContext: takeAudioContext });
+					syncAudio();
+				}
 				return module;
 			},
 			(error: unknown) => {
@@ -1079,6 +1183,20 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			}
 		);
 		return mediaLoad;
+	}
+
+	/**
+	 * Hand the clock state to the audio player (CF-304): on every tick, play, pause, seek and
+	 * document change. Sound only while the realtime clock plays; never while paused, scrubbing or
+	 * exporting.
+	 */
+	function syncAudio(): void {
+		if (!audioPlayer || destroyed) return;
+		try {
+			audioPlayer.update({ doc, timeMs: clock.timeMs, playing: clock.playing && clock.mode === 'realtime' && exporting === 0, rate: clock.rate });
+		} catch (error) {
+			report(error);
+		}
 	}
 
 	function resizeRenderer(size: { width: number; height: number }): void {
@@ -1339,6 +1457,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			emit('time', timeMs);
 			requestRender();
 		});
+		syncAudio();
 	});
 
 	// ---------------------------------------------------------------------
@@ -1369,7 +1488,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		if (destroyed) return;
 		batch(() => {
 			doc = next;
-			if (!pipeline && documentHasVideo(next)) void ensureMedia();
+			if (!pipeline && documentHasMedia(next, audioEnabled)) void ensureMedia();
 			try {
 				if (source === 'replace') renderer.setDocument(next);
 				else renderer.applyPatches(next, patches);
@@ -1385,6 +1504,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			emit('change', next, patches, source);
 			requestRender();
 		});
+		syncAudio();
 	});
 
 	// ---------------------------------------------------------------------
@@ -1430,6 +1550,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			changed();
 			requestRender();
 		});
+		syncAudio();
 	}
 
 	const internalHistory = (options.history ?? 'internal') === 'internal';
@@ -1646,11 +1767,106 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		cancelDrag();
 		const target = insertTarget(opts);
 		const name = opts.name ?? fileStem(file);
-		const node = createVideoElement(freshNodeId(), assetId, info, { maxWidth: target.size.width * 0.8, maxHeight: target.size.height * 0.8 }, target.center, name);
+		// A video with an audio track is heard (CF-304); without one it stays muted.
+		const node = createVideoElement(freshNodeId(), assetId, info, { maxWidth: target.size.width * 0.8, maxHeight: target.size.height * 0.8 }, target.center, name, { muted: !info.hasAudio });
 		const nodeId = coreAddVideo(store, { sceneId: target.sceneId, layerId: target.layer.id }, { asset, node });
 		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
 		return { nodeId, assetId };
 	}
+
+	const audioLimits = Object.freeze({
+		maxBytes: options.audioLimits?.maxBytes ?? MAX_AUDIO_BYTES,
+		maxDurationMs: options.audioLimits?.maxDurationMs ?? MAX_AUDIO_DURATION_MS
+	});
+
+	async function insertAudio(file: Blob, opts: EditorAudioInsertOptions = {}): Promise<{ nodeId: string | null; trackId: string | null; assetId: string }> {
+		assertAlive();
+		const fail = (code: string, message: string): never => {
+			throw Object.assign(new Error(message), { code });
+		};
+		const maxBytes = opts.maxBytes ?? audioLimits.maxBytes;
+		const maxDurationMs = opts.maxDurationMs ?? audioLimits.maxDurationMs;
+		const fileName = (file as { name?: unknown }).name;
+		if (!isAcceptedAudioFile({ type: file.type, ...(typeof fileName === 'string' ? { name: fileName } : {}) })) {
+			fail('unsupported', `insertAudio: "${file.type || 'unknown'}" is not a WAV, MP3, Ogg, WebM or M4A audio file`);
+		}
+		if (file.size > maxBytes) fail('too_large', `insertAudio: the audio is larger than ${maxBytes} bytes`);
+		const media = await ensureMedia();
+		if (!media || !media.probeAudio) fail('unsupported', 'insertAudio: media support is off or could not be loaded');
+		const probeAudio = (media as MediaModule).probeAudio as NonNullable<MediaModule['probeAudio']>;
+		let probe: Awaited<ReturnType<typeof probeAudio>> | undefined;
+		try {
+			probe = await probeAudio(file);
+		} catch (error) {
+			const code = (error as { code?: unknown }).code;
+			fail(code === 'unsupported' || code === 'no_audio' ? 'unsupported' : 'decode', `insertAudio: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		const info = probe as NonNullable<typeof probe>;
+		if (!info.canDecode) fail('unsupported', `insertAudio: this browser cannot decode the "${info.codec ?? 'unknown'}" audio codec`);
+		if (!(info.durationMs > 0)) fail('decode', 'insertAudio: the audio has no duration');
+		if (info.durationMs > maxDurationMs) fail('too_long', `insertAudio: the audio is longer than ${maxDurationMs} ms`);
+		const sha256 = await sha256Hex(new Uint8Array(await file.arrayBuffer()));
+		assertAlive();
+		const assetId = `aud-${sha256.slice(0, 16)}`;
+		const asset: AssetRef = {
+			id: assetId,
+			kind: 'audio',
+			src: sessionVideos.add(file),
+			mime: file.type || 'application/octet-stream',
+			bytes: file.size,
+			sha256,
+			durationMs: info.durationMs
+		};
+		cancelDrag();
+		const name = (opts.name ?? fileStem(file) ?? '').slice(0, 200) || 'Audio';
+		if (opts.as === 'track') {
+			const startMs = opts.startMs ?? 0;
+			if (!Number.isInteger(startMs) || startMs < 0) throw new CommandError('invalid', `insertAudio: startMs must be a whole number of ms >= 0, got ${startMs}`);
+			const latest = store.get();
+			const total = totalDurationMs(latest);
+			const durationMs = Math.max(1, Math.min(info.durationMs, total - startMs));
+			if (startMs >= total) throw new CommandError('invalid', `insertAudio: startMs ${startMs} is at or after the document end (${total} ms)`);
+			const existing = latest.assets[assetId];
+			if (existing && (existing.kind !== 'audio' || existing.sha256 !== sha256)) throw new CommandError('invalid', `asset id "${assetId}" is already used by other content`);
+			const used = new Set<string>(latest.audioTracks.map((track) => track.id));
+			let trackId = createId('track');
+			while (used.has(trackId)) trackId = createId('track');
+			const clip: AudioClip = { assetId, startMs, trimInMs: 0, durationMs, volume: 1 };
+			store.transact('add-audio-track', (draft) => {
+				const root = draft as unknown as CFDocument;
+				if (!existing) root.assets[assetId] = asset;
+				root.audioTracks.push({ id: trackId, name, clips: [clip] });
+			});
+			return { nodeId: null, trackId, assetId };
+		}
+		const target = insertTarget(opts);
+		const node = createAudioElement(freshNodeId(), assetId, target.center, name);
+		const nodeId = coreAddAudio(store, { sceneId: target.sceneId, layerId: target.layer.id }, { asset, node });
+		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
+		return { nodeId, trackId: null, assetId };
+	}
+
+	const audioApi: EditorAudio = {
+		enabled: audioEnabled,
+		get volume() {
+			return audioVolume;
+		},
+		get muted() {
+			return audioMuted;
+		},
+		setVolume(volume) {
+			if (!Number.isFinite(volume)) throw new RangeError(`setVolume: volume must be a finite number, got ${volume}`);
+			audioVolume = Math.min(4, Math.max(0, volume));
+			audioPlayer?.setVolume(audioVolume);
+		},
+		setMuted(muted) {
+			audioMuted = muted;
+			audioPlayer?.setMuted(muted);
+		},
+		get player() {
+			return audioPlayer;
+		}
+	};
 
 	const commands: EditorCommands = {
 		addScene() {
@@ -1745,6 +1961,30 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			assertAlive();
 			cancelDrag();
 			coreSetSvgColor(store, nodeId, from, to);
+		},
+		addAudioTrack(track, index) {
+			assertAlive();
+			return coreAddAudioTrack(store, track, index);
+		},
+		removeAudioTrack(trackId) {
+			assertAlive();
+			coreRemoveAudioTrack(store, trackId);
+		},
+		renameAudioTrack(trackId, name) {
+			assertAlive();
+			coreRenameAudioTrack(store, trackId, name);
+		},
+		addAudioClip(trackId, clip, index) {
+			assertAlive();
+			return coreAddAudioClip(store, trackId, clip, index);
+		},
+		updateAudioClip(trackId, index, patch) {
+			assertAlive();
+			coreUpdateAudioClip(store, trackId, index, patch);
+		},
+		removeAudioClip(trackId, index) {
+			assertAlive();
+			coreRemoveAudioClip(store, trackId, index);
 		},
 		defineVariable(name, def) {
 			assertAlive();
@@ -2005,6 +2245,9 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		get media() {
 			return pipeline;
 		},
+		insertAudio,
+		audioLimits,
+		audio: audioApi,
 		select(ids) {
 			assertAlive();
 			if (!interaction) return false;
@@ -2072,6 +2315,11 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				changed();
 				requestRender();
 			});
+			// Inside the user gesture that started playback, so the AudioContext may start (autoplay rules).
+			// While the media module is still loading there is no player yet: make and resume the context
+			// here, in the gesture, and let the player adopt it (strict browsers refuse a later resume()).
+			if (!audioPlayer && !gestureContext && audioEnabled && options.media !== false && resolveAudioSchedule(doc).length > 0) gestureContext = createGestureAudioContext();
+			syncAudio();
 		},
 		pause() {
 			assertAlive();
@@ -2081,6 +2329,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				changed();
 				requestRender();
 			});
+			syncAudio();
 		},
 		togglePlay() {
 			if (clock.playing) editor.pause();
@@ -2152,6 +2401,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			for (const set of Object.values(listeners)) set.clear();
 			pipeline?.destroy();
 			pipeline = null;
+			audioPlayer?.destroy();
+			audioPlayer = null;
+			gestureContext?.close().catch(() => undefined);
+			gestureContext = null;
 			renderer.destroy();
 			sessionVideos.destroy();
 		}
@@ -2161,7 +2414,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	if (options.mount) editor.mount(options.mount);
 	else layout();
 	state = snapshot();
-	if (documentHasVideo(doc)) void ensureMedia();
+	if (documentHasMedia(doc, audioEnabled)) void ensureMedia();
 	requestRender();
 	return editor;
 }

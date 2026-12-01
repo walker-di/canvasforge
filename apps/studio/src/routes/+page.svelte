@@ -6,8 +6,9 @@
 	import interRegular from '@fontsource/inter/files/inter-latin-400-normal.woff2?url';
 	import { demoGreenScreenPng } from '../lib/demo-greenscreen.js';
 	import { demoPhotoPng } from '../lib/demo-photo.js';
+	import demoAudio from '../lib/demo-audio.webm?url';
 	import demoVideo from '../lib/demo-video.webm?url';
-	import { DEMO_GREEN_SCREEN_ASSET, DEMO_PHOTO_ASSET, DEMO_VIDEO_ASSET, demoDocument } from '../lib/demo.js';
+	import { DEMO_AUDIO_ASSET, DEMO_GREEN_SCREEN_ASSET, DEMO_PHOTO_ASSET, DEMO_VIDEO_ASSET, demoDocument } from '../lib/demo.js';
 
 	const PRODUCTION_URL = 'https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=studio';
 
@@ -18,7 +19,9 @@
 		[DEMO_PHOTO_ASSET]: demoPhotoPng(),
 		[DEMO_GREEN_SCREEN_ASSET]: demoGreenScreenPng(),
 		// Fetched (and @canvasforge/video + mediabunny loaded) only when the Timeline scene is drawn.
-		[DEMO_VIDEO_ASSET]: demoVideo
+		[DEMO_VIDEO_ASSET]: demoVideo,
+		// The music bed (CF-304): decoded in the background once the media module loads, heard on Play.
+		[DEMO_AUDIO_ASSET]: demoAudio
 	});
 
 	/**

@@ -14,6 +14,8 @@ export {
 	type EditorState,
 	type EditorSvgImport,
 	type EditorSvgImportOptions,
+	type EditorAudio,
+	type EditorAudioInsertOptions,
 	type EditorVideoInsertOptions,
 	type EditorZoom,
 	type PngExportOptions,
@@ -40,10 +42,17 @@ export {
 } from './templates.js';
 export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
 export { withDataUrlAssets } from './svg.js';
-export { documentHasVideo, loadMediaModule, type MediaModule, type MediaModuleLoader } from './media.js';
+export { documentHasAudio, documentHasMedia, documentHasVideo, loadMediaModule, type MediaModule, type MediaModuleLoader } from './media.js';
 export {
+	AUDIO_ACCEPT,
+	AUDIO_FILE_EXTENSIONS,
+	AUDIO_MIME_TYPES,
 	DEFAULT_ELEMENT_FILL,
 	ELEMENT_KINDS,
+	MAX_AUDIO_BYTES,
+	MAX_AUDIO_DURATION_MS,
+	createAudioElement,
+	isAcceptedAudioFile,
 	IMAGE_MIME_TYPES,
 	MAX_IMAGE_BYTES,
 	MAX_VIDEO_BYTES,
@@ -147,6 +156,14 @@ export {
 	parseDocument,
 	resolveFrame,
 	resolveTimeline,
+	MAX_AUDIO_VOLUME,
+	audioGainAt,
+	resolveAudioSchedule,
+	type AudioClip,
+	type AudioEvent,
+	type AudioGain,
+	type AudioNode,
+	type AudioTrack,
 	totalDurationMs,
 	transitionEasing,
 	type AssetRef,

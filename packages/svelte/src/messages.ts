@@ -215,6 +215,24 @@ export interface Messages {
 	videoErrorUnsupported: string;
 	/** Video insert error: the file is damaged. */
 	videoErrorDecode: string;
+	/** Elements button: pick a WAV, MP3, Ogg, WebM or M4A file to insert as audio (CF-304). */
+	insertAudio: string;
+	/** `aria-label` of the audio button. */
+	insertAudioLabel: string;
+	/** Description of the audio button: accepted formats and limits (`{maxMb}`, `{maxMinutes}`: the editor's `audioLimits`). */
+	audioLimits: string;
+	/** Audio insert error: the file is over the size limit (`{maxMb}`). */
+	audioErrorTooLarge: string;
+	/** Audio insert error: the audio is longer than the limit (`{maxMinutes}`). */
+	audioErrorTooLong: string;
+	/** Description of the audio button when the duration limit is under a minute (`{maxMb}`, `{maxSeconds}`). */
+	audioLimitsSeconds: string;
+	/** Audio insert error when the duration limit is under a minute (`{maxSeconds}`). */
+	audioErrorTooLongSeconds: string;
+	/** Audio insert error: not an accepted audio file, or a codec this browser cannot decode. */
+	audioErrorUnsupported: string;
+	/** Audio insert error: the file is damaged. */
+	audioErrorDecode: string;
 	/** Status after a failed insert without a message of its own. Placeholder: `{error}`. */
 	insertFailed: string;
 	/** Heading of the Layers panel and `aria-label` of its tree. */
@@ -301,6 +319,8 @@ export interface Messages {
 	imageSection: string;
 	/** Inspector section: video trim, speed, loop and sound (CF-303). */
 	videoSection: string;
+	/** Inspector section: audio trim, volume and fades (CF-304). */
+	audioSection: string;
 	/** Inspector section: SVG render mode and colours. */
 	svgSection: string;
 	/** Inspector section: filters. */
@@ -485,6 +505,14 @@ export interface Messages {
 	fieldLoop: string;
 	/** Checkbox: the video is silent. */
 	fieldMuted: string;
+	/** Field: loudness of an audio or video node in percent (100 = as recorded, up to 400; keyframable). */
+	fieldVolume: string;
+	/** Field: fade-in length in ms (0 = none). */
+	fieldFadeIn: string;
+	/** Field: fade-out length in ms (0 = none). */
+	fieldFadeOut: string;
+	/** Description of the audio trim out field. */
+	audioTrimOutHint: string;
 	/** Button: enter crop mode on the selected image (same as Crop). */
 	editCrop: string;
 	/** Button: remove the crop (same as Reset crop). */
@@ -794,6 +822,15 @@ export const en: Messages = Object.freeze({
 	videoErrorTooLong: 'The video could not be inserted: it is longer than {maxMinutes} minutes.',
 	videoErrorUnsupported: 'The video could not be inserted: use a WebM or MP4 file this browser can play.',
 	videoErrorDecode: 'The video could not be inserted: the file is damaged or cannot be read.',
+	insertAudio: 'Audio',
+	insertAudioLabel: 'Insert audio from a file',
+	audioLimits: 'WAV, MP3, Ogg, WebM or M4A, up to {maxMb} MB and {maxMinutes} minutes.',
+	audioErrorTooLarge: 'The audio could not be inserted: the file is larger than {maxMb} MB.',
+	audioErrorTooLong: 'The audio could not be inserted: it is longer than {maxMinutes} minutes.',
+	audioLimitsSeconds: 'WAV, MP3, Ogg, WebM or M4A, up to {maxMb} MB and {maxSeconds} seconds.',
+	audioErrorTooLongSeconds: 'The audio could not be inserted: it is longer than {maxSeconds} seconds.',
+	audioErrorUnsupported: 'The audio could not be inserted: use a WAV, MP3, Ogg, WebM or M4A file this browser can play.',
+	audioErrorDecode: 'The audio could not be inserted: the file is damaged or cannot be read.',
 	insertFailed: 'Nothing was inserted: {error}',
 	layersPanel: 'Layers',
 	layersHelp: 'Up and Down move between items, Right and Left open or close a group, Enter or Space selects, Shift or Ctrl adds to the selection, F2 renames, Alt with Up or Down moves an item forward or back, Alt with Right or Left moves it into the group above or out of its group, Delete removes it.',
@@ -837,6 +874,7 @@ export const en: Messages = Object.freeze({
 	textSection: 'Text style',
 	imageSection: 'Image',
 	videoSection: 'Video',
+	audioSection: 'Audio',
 	svgSection: 'SVG',
 	filtersSection: 'Filters',
 	maskSection: 'Mask',
@@ -929,6 +967,10 @@ export const en: Messages = Object.freeze({
 	fieldPlaybackRate: 'Speed',
 	fieldLoop: 'Loop',
 	fieldMuted: 'Muted',
+	fieldVolume: 'Volume (%)',
+	fieldFadeIn: 'Fade in (ms)',
+	fieldFadeOut: 'Fade out (ms)',
+	audioTrimOutHint: '0 plays to the end of the audio.',
 	editCrop: 'Edit crop',
 	removeCrop: 'Remove crop',
 	fieldRenderMode: 'Render as',
@@ -1143,6 +1185,15 @@ export const ja: Messages = Object.freeze({
 	videoErrorTooLong: '動画を挿入できませんでした: {maxMinutes} 分を超えています。',
 	videoErrorUnsupported: '動画を挿入できませんでした: このブラウザで再生できる WebM または MP4 ファイルを使ってください。',
 	videoErrorDecode: '動画を挿入できませんでした: ファイルが壊れているか読み込めません。',
+	insertAudio: '音声',
+	insertAudioLabel: 'ファイルから音声を挿入',
+	audioLimits: 'WAV・MP3・Ogg・WebM・M4A、{maxMb} MB・{maxMinutes} 分まで。',
+	audioErrorTooLarge: '音声を挿入できませんでした: ファイルが {maxMb} MB を超えています。',
+	audioErrorTooLong: '音声を挿入できませんでした: {maxMinutes} 分を超えています。',
+	audioLimitsSeconds: 'WAV・MP3・Ogg・WebM・M4A、{maxMb} MB・{maxSeconds} 秒まで。',
+	audioErrorTooLongSeconds: '音声を挿入できませんでした: {maxSeconds} 秒を超えています。',
+	audioErrorUnsupported: '音声を挿入できませんでした: このブラウザで再生できる WAV・MP3・Ogg・WebM・M4A ファイルを使ってください。',
+	audioErrorDecode: '音声を挿入できませんでした: ファイルが壊れているか読み込めません。',
 	insertFailed: '挿入できませんでした: {error}',
 	layersPanel: 'レイヤー',
 	layersHelp: '上下キーで項目を移動、左右キーでグループを開閉、Enter または Space で選択、Shift または Ctrl で選択に追加、F2 で名前を変更、Alt と上下キーで前面・背面へ移動、Alt と左右キーで上のグループに入れる・グループから出す、Delete で削除します。',
@@ -1186,6 +1237,7 @@ export const ja: Messages = Object.freeze({
 	textSection: 'テキストのスタイル',
 	imageSection: '画像',
 	videoSection: '動画',
+	audioSection: '音声',
 	svgSection: 'SVG',
 	filtersSection: 'フィルター',
 	maskSection: 'マスク',
@@ -1278,6 +1330,10 @@ export const ja: Messages = Object.freeze({
 	fieldPlaybackRate: '再生速度',
 	fieldLoop: 'ループ',
 	fieldMuted: 'ミュート',
+	fieldVolume: '音量 (%)',
+	fieldFadeIn: 'フェードイン (ms)',
+	fieldFadeOut: 'フェードアウト (ms)',
+	audioTrimOutHint: '0 にすると音声の最後まで再生します。',
 	editCrop: 'トリミングを編集',
 	removeCrop: 'トリミングを解除',
 	fieldRenderMode: '描画方法',
@@ -1492,6 +1548,15 @@ export const ptBR: Messages = Object.freeze({
 	videoErrorTooLong: 'Não foi possível inserir o vídeo: ele tem mais de {maxMinutes} minutos.',
 	videoErrorUnsupported: 'Não foi possível inserir o vídeo: use um arquivo WebM ou MP4 que este navegador reproduza.',
 	videoErrorDecode: 'Não foi possível inserir o vídeo: o arquivo está danificado ou não pode ser lido.',
+	insertAudio: 'Áudio',
+	insertAudioLabel: 'Inserir áudio de um arquivo',
+	audioLimits: 'WAV, MP3, Ogg, WebM ou M4A, até {maxMb} MB e {maxMinutes} minutos.',
+	audioErrorTooLarge: 'Não foi possível inserir o áudio: o arquivo tem mais de {maxMb} MB.',
+	audioErrorTooLong: 'Não foi possível inserir o áudio: ele tem mais de {maxMinutes} minutos.',
+	audioLimitsSeconds: 'WAV, MP3, Ogg, WebM ou M4A, até {maxMb} MB e {maxSeconds} segundos.',
+	audioErrorTooLongSeconds: 'Não foi possível inserir o áudio: ele tem mais de {maxSeconds} segundos.',
+	audioErrorUnsupported: 'Não foi possível inserir o áudio: use um arquivo WAV, MP3, Ogg, WebM ou M4A que este navegador reproduza.',
+	audioErrorDecode: 'Não foi possível inserir o áudio: o arquivo está danificado ou não pode ser lido.',
 	insertFailed: 'Nada foi inserido: {error}',
 	layersPanel: 'Camadas',
 	layersHelp: 'As setas para cima e para baixo percorrem os itens, direita e esquerda abrem ou fecham um grupo, Enter ou Espaço seleciona, Shift ou Ctrl adiciona à seleção, F2 renomeia, Alt com cima ou baixo move o item para frente ou para trás, Alt com direita ou esquerda o coloca no grupo acima ou o tira do grupo, Delete o remove.',
@@ -1535,6 +1600,7 @@ export const ptBR: Messages = Object.freeze({
 	textSection: 'Estilo do texto',
 	imageSection: 'Imagem',
 	videoSection: 'Vídeo',
+	audioSection: 'Áudio',
 	svgSection: 'SVG',
 	filtersSection: 'Filtros',
 	maskSection: 'Máscara',
@@ -1627,6 +1693,10 @@ export const ptBR: Messages = Object.freeze({
 	fieldPlaybackRate: 'Velocidade',
 	fieldLoop: 'Repetir',
 	fieldMuted: 'Sem som',
+	fieldVolume: 'Volume (%)',
+	fieldFadeIn: 'Entrada gradual (ms)',
+	fieldFadeOut: 'Saída gradual (ms)',
+	audioTrimOutHint: '0 reproduz até o fim do áudio.',
 	editCrop: 'Editar recorte',
 	removeCrop: 'Tirar recorte',
 	fieldRenderMode: 'Desenhar como',

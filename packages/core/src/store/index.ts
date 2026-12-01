@@ -17,6 +17,9 @@ export { cloneNodeWithNewIds, createId } from './ids.js';
 export { findLayer, findNode, findScene, iterateNodes, type NodeLocation } from './find.js';
 export {
 	CommandError,
+	addAudio,
+	addAudioClip,
+	addAudioTrack,
 	addFilter,
 	addLayer,
 	addNode,
@@ -35,7 +38,10 @@ export {
 	moveNode,
 	moveScene,
 	nodesMaskedBy,
+	removeAudioClip,
+	removeAudioTrack,
 	removeFilter,
+	renameAudioTrack,
 	removeKeyframe,
 	removeLayer,
 	removeNodes,
@@ -53,6 +59,7 @@ export {
 	setNodesProps,
 	updateDocument,
 	ungroup,
+	updateAudioClip,
 	updateFilter,
 	updateLayer,
 	updateScene,

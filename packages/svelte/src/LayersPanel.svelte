@@ -438,6 +438,8 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		{:else if row.node?.type === 'text'}<path d="M3 3.5 H13 M8 3.5 V13" />
 		{:else if row.node?.type === 'image'}<path d="M2.5 3.5 H13.5 V12.5 H2.5 Z M4 11 L7 7.5 L9.5 10 L11 8.5 L12.5 11" />
 		{:else if row.node?.type === 'svg'}<path d="M4 2.5 H9.5 L12.5 5.5 V13.5 H4 Z M6 9 L7.5 11 L10 7" />
+		{:else if row.node?.type === 'video'}<path d="M2 3.5 H14 V12.5 H2 Z M6.5 6 L10 8 L6.5 10 Z" />
+		{:else if row.node?.type === 'audio'}<path d="M2.5 6 H5 L8.5 3 V13 L5 10 H2.5 Z M10.5 5.5 C12 7 12 9 10.5 10.5 M12.5 3.5 C15 6 15 10 12.5 12.5" />
 		{:else}<circle cx="8" cy="8" r="5.5" />{/if}
 	</svg>
 {/snippet}

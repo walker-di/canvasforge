@@ -29,8 +29,12 @@ scene and the document when nothing is selected.
   matrix that does not parse) is marked invalid with an error message and
   never written. Another selection drops drafts and invalid entries. Colour pickers and
   repeated changes of one field coalesce into one undo step.
+- Video (CF-303): trim in/out, speed, loop, muted, and (CF-304) volume
+  (percent, keyframable) and fade in/out. Audio nodes (CF-304): trim in/out,
+  volume and fade in/out (a selection of audio and video nodes shows the
+  Video section, whose shared fields edit both).
 
-Video, 3D and animation (keyframe list, effects) sections are not part of this
+3D and animation (keyframe list, effects) sections are not part of this
 release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 -->
 <script lang="ts">
@@ -140,7 +144,8 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			(node) =>
 				isAnimated(node.opacity) ||
 				TRANSFORM_KEYS.some((key) => isAnimated(node.transform[key])) ||
-				(node.filters ?? []).some((filter) => filter.type === 'blur' && isAnimated(filter.strength))
+				(node.filters ?? []).some((filter) => filter.type === 'blur' && isAnimated(filter.strength)) ||
+				((node.type === 'audio' || node.type === 'video') && isAnimated(node.volume))
 		)
 	);
 	/**
@@ -155,6 +160,9 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			paint: types.has('shape') || types.has('path'),
 			image: types.has('image'),
 			video: types.has('video'),
+			audio: types.has('audio'),
+			/** Only audio selected: nothing is drawn, so the visual parts (opacity, blend, transform, filters, mask) are left out. */
+			onlyAudio: types.size === 1 && types.has('audio'),
 			svg: types.has('svg'),
 			text: types.has('text')
 		};
@@ -788,17 +796,20 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 				{@render text(m.fieldName, vf('name')?.value, playing, 200, (name) => editValue('name', name))}
 				{@render checkbox(m.fieldVisible, vf('visible')?.value, playing, (on) => editValue('visible', on))}
 				{@render checkbox(m.fieldLocked, vf('locked')?.value, playing, (on) => editValue('locked', on))}
-				{@render num('opacity', m.fieldOpacity)}
-				{@render select(
-					m.fieldBlendMode,
-					vf('blendMode')?.value,
-					BLEND_MODES.map((mode) => ({ value: mode, label: m.blendModes[mode] })),
-					playing || allLocked,
-					(mode) => editValue('blendMode', mode)
-				)}
+				{#if !has.onlyAudio}
+					{@render num('opacity', m.fieldOpacity)}
+					{@render select(
+						m.fieldBlendMode,
+						vf('blendMode')?.value,
+						BLEND_MODES.map((mode) => ({ value: mode, label: m.blendModes[mode] })),
+						playing || allLocked,
+						(mode) => editValue('blendMode', mode)
+					)}
+				{/if}
 			</div>
 		</section>
 
+		{#if !has.onlyAudio}
 		<section class="cf-inspector__section" aria-labelledby="{uid}-transform" data-cf-section="transform">
 			{@render section(m.transformSection, 'transform')}
 			<div class="cf-inspector__grid">
@@ -815,6 +826,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 				{@render num('anchorY', m.fieldAnchorY)}
 			</div>
 		</section>
+		{/if}
 
 		{#if nodes.some((node) => node.type === 'shape' && node.shape !== 'ellipse')}
 			<section class="cf-inspector__section" aria-labelledby="{uid}-shape" data-cf-section="shape">
@@ -1082,7 +1094,24 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 					{@render num('playbackRate', m.fieldPlaybackRate)}
 					{@render checkbox(m.fieldLoop, vf('loop')?.value, playing || allLocked, (on) => editValue('loop', on))}
 					{@render checkbox(m.fieldMuted, vf('muted')?.value, playing || allLocked, (on) => editValue('muted', on))}
+					{@render num('volume', m.fieldVolume)}
+					{@render num('fadeInMs', m.fieldFadeIn)}
+					{@render num('fadeOutMs', m.fieldFadeOut)}
 					<p id="{uid}-trim-out-hint" class="cf-inspector__note cf-inspector__field--wide">{m.trimOutHint}</p>
+				</div>
+			</section>
+		{/if}
+
+		{#if has.audio && !has.video}
+			<section class="cf-inspector__section" aria-labelledby="{uid}-audio" data-cf-section="audio">
+				{@render section(m.audioSection, 'audio')}
+				<div class="cf-inspector__grid">
+					{@render num('trimInMs', m.fieldTrimIn)}
+					{@render num('trimOutMs', m.fieldTrimOut, false, `${uid}-audio-trim-out-hint`)}
+					{@render num('volume', m.fieldVolume)}
+					{@render num('fadeInMs', m.fieldFadeIn)}
+					{@render num('fadeOutMs', m.fieldFadeOut)}
+					<p id="{uid}-audio-trim-out-hint" class="cf-inspector__note cf-inspector__field--wide">{m.audioTrimOutHint}</p>
 				</div>
 			</section>
 		{/if}
@@ -1117,6 +1146,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			</section>
 		{/if}
 
+		{#if !has.onlyAudio}
 		<section class="cf-inspector__section" aria-labelledby="{uid}-filters" data-cf-section="filters">
 			{@render section(m.filtersSection, 'filters')}
 			{#if !single}
@@ -1247,6 +1277,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 				</div>
 			</div>
 		</section>
+		{/if}
 	{/if}
 	{/key}
 	<p class="cf-inspector__status" role="status">{status}</p>

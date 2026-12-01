@@ -8,17 +8,20 @@ top-most visible, unlocked content layer), is ONE undo step and is selected.
 A new text element starts inline editing with its text selected, so typing
 replaces it. Images: PNG, JPEG, GIF or WebP up to 25 MB, stored in the
 document as a `data:` URL with their pixel size. Videos (CF-303): WebM or
-MP4 up to 200 MB and 5 minutes, probed by the editor's media module. SVG files go through the
+MP4 up to 200 MB and 5 minutes, probed by the editor's media module. Audio
+(CF-304): WAV, MP3, Ogg, WebM or M4A up to 50 MB and 20 minutes (the
+editor's `audioLimits`), inserted as an audio node of the active scene (not
+drawn; listed in Layers). SVG files go through the
 editor's SVG import (sanitised, CF-206). A live region reports what was
 inserted or why nothing was.
 
 Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 -->
 <script lang="ts">
-	import { MAX_IMAGE_BYTES, VIDEO_MIME_TYPES, findNode, type Editor, type ElementDefaults, type ElementKind as EditorElementKind } from '@canvasforge/editor';
+	import { AUDIO_ACCEPT, MAX_IMAGE_BYTES, VIDEO_MIME_TYPES, findNode, type Editor, type ElementDefaults, type ElementKind as EditorElementKind } from '@canvasforge/editor';
 	import { untrack } from 'svelte';
 	import { useEditor } from './context.js';
-	import { insertErrorText, svgImportErrorText, videoInsertErrorText, videoLimitValues } from './import-errors.js';
+	import { audioInsertErrorText, audioLimitsText as limitsTextOf, insertErrorText, svgImportErrorText, videoInsertErrorText, videoLimitValues } from './import-errors.js';
 	import { formatMessage, resolveMessages, type ElementKind, type MessageOverrides } from './messages.js';
 
 	interface Props {
@@ -53,6 +56,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	let imageInput: HTMLInputElement | undefined = $state();
 	let svgInput: HTMLInputElement | undefined = $state();
 	let videoInput: HTMLInputElement | undefined = $state();
+	let audioInput: HTMLInputElement | undefined = $state();
 	const uid = $props.id();
 
 	const shapes: readonly EditorElementKind[] = ['rect', 'ellipse', 'polygon', 'star', 'line', 'arrow', 'text'];
@@ -108,6 +112,26 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		}
 	}
 
+	/** The audio button description with the editor's limits (`audioLimits` option of the editor). */
+	const audioLimitsText = $derived(limitsTextOf(m, editor.audioLimits));
+
+	async function onAudio(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		busy = true;
+		try {
+			const { nodeId } = await editor.insertAudio(file);
+			const name = nodeId === null ? undefined : findNode(editor.getState().document, nodeId)?.node.name;
+			setStatus(formatMessage(m.insertedElement, { name: name || m.nodeTypes.audio }));
+		} catch (error) {
+			setStatus(audioInsertErrorText(error, m, editor.audioLimits));
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function onSvg(event: Event): Promise<void> {
 		const input = event.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
@@ -126,7 +150,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	}
 </script>
 
-{#snippet icon(kind: ElementKind | 'image' | 'video')}
+{#snippet icon(kind: ElementKind | 'image' | 'video' | 'audio')}
 	<svg class="cf-elements__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
 		{#if kind === 'rect'}<rect x="3" y="6" width="18" height="12" rx="2" />
 		{:else if kind === 'ellipse'}<ellipse cx="12" cy="12" rx="9" ry="7" />
@@ -136,6 +160,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		{:else if kind === 'arrow'}<path d="M4 18 L20 6 M13 6 H20 V13" class="cf-elements__stroke" />
 		{:else if kind === 'text'}<path d="M5 6 H19 M12 6 V19" class="cf-elements__stroke" />
 		{:else if kind === 'video'}<rect x="3" y="5" width="18" height="14" rx="2" class="cf-elements__stroke" /><path d="M10 9 L15 12 L10 15 Z" />
+		{:else if kind === 'audio'}<path d="M4 9 H8 L13 5 V19 L8 15 H4 Z" /><path d="M16 9 C17.5 10.5 17.5 13.5 16 15 M18.5 6.5 C21.5 9.5 21.5 14.5 18.5 17.5" class="cf-elements__stroke" />
 		{:else if kind === 'image'}<rect x="3" y="5" width="18" height="14" rx="2" class="cf-elements__stroke" /><path d="M5 17 L10 11 L14 15 L16 13 L19 17 Z" />
 		{:else}<path d="M7 4 H14 L18 8 V20 H7 Z" class="cf-elements__stroke" /><path d="M10 13 L12 16 L15 11" class="cf-elements__stroke" />{/if}
 	</svg>
@@ -180,12 +205,25 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		>
 			{@render icon('video')}<span aria-hidden="true">{m.insertVideo}</span>
 		</button>
+		<button
+			type="button"
+			class="cf-elements__button"
+			aria-label={m.insertAudioLabel}
+			aria-describedby="{uid}-audio-hint"
+			title={audioLimitsText}
+			data-cf-element="audio"
+			disabled={playing || busy}
+			onclick={() => audioInput?.click()}
+		>
+			{@render icon('audio')}<span aria-hidden="true">{m.insertAudio}</span>
+		</button>
 		<button type="button" class="cf-elements__button" aria-label={m.insertSvgLabel} data-cf-element="svg" disabled={playing || busy} onclick={() => svgInput?.click()}>
 			{@render icon('svg')}<span aria-hidden="true">{m.elementKinds.svg}</span>
 		</button>
 	</div>
 	<span id="{uid}-image-hint" class="cf-elements__hidden">{m.imageLimits}</span>
 	<span id="{uid}-video-hint" class="cf-elements__hidden">{videoLimitsText}</span>
+	<span id="{uid}-audio-hint" class="cf-elements__hidden">{audioLimitsText}</span>
 	<input
 		bind:this={imageInput}
 		type="file"
@@ -207,6 +245,17 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		data-cf-video-input=""
 		data-max-bytes={editor.videoLimits.maxBytes}
 		onchange={onVideo}
+	/>
+	<input
+		bind:this={audioInput}
+		type="file"
+		accept={AUDIO_ACCEPT}
+		class="cf-elements__hidden"
+		tabindex="-1"
+		aria-hidden="true"
+		data-cf-audio-input=""
+		data-max-bytes={editor.audioLimits.maxBytes}
+		onchange={onAudio}
 	/>
 	<input bind:this={svgInput} type="file" accept=".svg,image/svg+xml" class="cf-elements__hidden" tabindex="-1" aria-hidden="true" data-cf-elements-svg-input="" onchange={onSvg} />
 	<p class="cf-elements__status" role="status">{shownStatus}</p>

@@ -49,6 +49,39 @@ export function videoInsertErrorText(error: unknown, m: Messages, limits: { read
 	return formatMessage(m.insertFailed, { error: errorText(error) });
 }
 
+/**
+ * Placeholder values of the audio limit messages: `{maxMb}`, `{maxMinutes}`
+ * and `{maxSeconds}` (one decimal at most), and whether the limit reads in
+ * seconds (under a minute, where minutes would round to 0).
+ */
+export function audioLimitValues(limits: { readonly maxBytes: number; readonly maxDurationMs: number }): { maxMb: number; maxMinutes: number; maxSeconds: number; seconds: boolean } {
+	return { ...videoLimitValues(limits), maxSeconds: Math.round(limits.maxDurationMs / 100) / 10, seconds: limits.maxDurationMs < 60_000 };
+}
+
+/** The audio button description (`audioLimits`, or `audioLimitsSeconds` for a limit under a minute) with the editor's limits. */
+export function audioLimitsText(m: Messages, limits: { readonly maxBytes: number; readonly maxDurationMs: number }): string {
+	const { seconds, ...values } = audioLimitValues(limits);
+	return formatMessage(seconds ? m.audioLimitsSeconds : m.audioLimits, values);
+}
+
+/** The status line for a failed audio insert from the Elements panel (CF-304), with the editor's limits (`Editor.audioLimits`). */
+export function audioInsertErrorText(error: unknown, m: Messages, limits: { readonly maxBytes: number; readonly maxDurationMs: number }): string {
+	if (error instanceof CommandError) return insertErrorText(error, m);
+	switch ((error as { code?: unknown } | null)?.code) {
+		case 'too_large':
+			return formatMessage(m.audioErrorTooLarge, videoLimitValues(limits));
+		case 'too_long': {
+			const { seconds, ...values } = audioLimitValues(limits);
+			return formatMessage(seconds ? m.audioErrorTooLongSeconds : m.audioErrorTooLong, values);
+		}
+		case 'unsupported':
+			return m.audioErrorUnsupported;
+		case 'decode':
+			return m.audioErrorDecode;
+	}
+	return formatMessage(m.insertFailed, { error: errorText(error) });
+}
+
 /** The status line for a failed insert from the Elements panel (CF-208). */
 export function insertErrorText(error: unknown, m: Messages): string {
 	const code = (error as { code?: unknown } | null)?.code;

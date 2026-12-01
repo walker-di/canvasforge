@@ -14,6 +14,11 @@ export const DEMO_VIDEO_WIDTH = 480;
 export const DEMO_VIDEO_HEIGHT = 270;
 export const DEMO_VIDEO_DURATION_MS = 3000;
 
+/** Asset id of the demo music bed (CF-304): `demo-audio.webm` (Opus), made by `scripts/gen-demo-audio.ts`; the page gives its URL to the asset loader. */
+export const DEMO_AUDIO_ASSET = 'demo-audio';
+/** Duration of the demo music bed: the whole demo (eight 3-second scenes). */
+export const DEMO_AUDIO_DURATION_MS = 24000;
+
 /** Asset id of the vector SVG icon (inline markup, drawn as vector shapes). */
 export const DEMO_ICON_ASSET = 'demo-svg-icon';
 /** Asset id of the SVG badge with text and a filter (inline markup, drawn as a texture). */
@@ -126,7 +131,10 @@ function scene(id: string, name: string, background: string, children: Node[], e
  * with SVG text and a filter that is drawn as a texture. Scene 5 plays a
  * looping synthetic video (CF-303, `demo-video.webm` from
  * `scripts/gen-demo-video.ts`): frame-exact while paused or scrubbing, a
- * `<video>` element while playing. Scene 1 is also a
+ * `<video>` element while playing; the clip itself is silent. A quiet
+ * synthetic pad (CF-304, `demo-audio.webm` from `scripts/gen-demo-audio.ts`)
+ * plays under the whole demo as a document audio track, fading in and out.
+ * Scene 1 is also a
  * template (CF-209): `{{headline}}` text, the sun bound to the `accent` colour
  * variable and a picture from the `photo` image variable.
  */
@@ -164,6 +172,13 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 				height: DEMO_VIDEO_HEIGHT,
 				durationMs: DEMO_VIDEO_DURATION_MS,
 				hasAudio: false
+			},
+			[DEMO_AUDIO_ASSET]: {
+				id: DEMO_AUDIO_ASSET,
+				kind: 'audio',
+				src: 'asset:demo-audio.webm',
+				mime: 'audio/webm',
+				durationMs: DEMO_AUDIO_DURATION_MS
 			},
 			[DEMO_ICON_ASSET]: svgAsset(DEMO_ICON_ASSET, ICON_SVG),
 			[DEMO_BADGE_ASSET]: svgAsset(DEMO_BADGE_ASSET, BADGE_SVG)
@@ -394,6 +409,13 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 				{ transitionIn: { kind: 'door3d', durationMs: 1000 } }
 			)
 		],
-		audioTracks: []
+		// CF-304: a soft music bed under the whole demo, fading in over 2 s and out over the last 3 s.
+		audioTracks: [
+			{
+				id: 'music',
+				name: 'Music',
+				clips: [{ assetId: DEMO_AUDIO_ASSET, startMs: 0, trimInMs: 0, durationMs: DEMO_AUDIO_DURATION_MS, volume: 0.8, fadeInMs: 2000, fadeOutMs: 3000 }]
+			}
+		]
 	};
 }

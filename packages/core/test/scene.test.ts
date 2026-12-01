@@ -647,13 +647,13 @@ describe('nodeBounds', () => {
 		expect(nodeBounds(group([group([]), group([])]), 0, SCENE_MS)).toBe(null);
 	});
 
-	it('regression: audio leaves yield the zero-size bounds of their transformed origin', () => {
+	it('audio leaves have no bounds and never stretch a group (CF-304: audio is never drawn)', () => {
 		const audio = { ...rect('s', { transform: { ...identity, x: 30, y: 40 } }), type: 'audio' } as unknown as Node;
-		expect(nodeBounds(audio, 0, SCENE_MS)).toEqual({ x: 30, y: 40, width: 0, height: 0 });
-		expect(nodeBounds(group([audio, group([])]), 0, SCENE_MS)).toEqual({ x: 30, y: 40, width: 0, height: 0 });
+		expect(nodeBounds(audio, 0, SCENE_MS)).toBeNull();
+		expect(nodeBounds(group([audio, group([])]), 0, SCENE_MS)).toBeNull();
 		const withAudio = group([audio, rect('a', { transform: { ...identity, x: 50, y: 60 } })], { transform: { ...identity, x: 7 } });
-		// Union of the audio point (30, 40) and the rect [50, 150] x [60, 110], shifted by the group x.
-		expect(nodeBounds(withAudio, 0, SCENE_MS)).toEqual({ x: 37, y: 40, width: 120, height: 70 });
+		// Only the rect [50, 150] x [60, 110], shifted by the group x; the audio origin (30, 40) is not part of it.
+		expect(nodeBounds(withAudio, 0, SCENE_MS)).toEqual({ x: 57, y: 60, width: 100, height: 50 });
 	});
 
 	it('regression: rotated groups transform the union of child bounds (box of a box)', () => {

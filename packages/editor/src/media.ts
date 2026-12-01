@@ -1,14 +1,18 @@
-// Video support of the editor (CF-303): the lazily loaded @canvasforge/video module, and the bytes
-// of video files inserted in this session. Only types are imported statically, so an editor whose
-// documents have no video never loads the module (nor mediabunny).
+// Video and audio support of the editor (CF-303, CF-304): the lazily loaded @canvasforge/video
+// module, and the bytes of media files inserted in this session. Only types are imported
+// statically, so an editor whose documents have no video or audio never loads the module (nor
+// mediabunny).
 import type { AssetRef, CFDocument } from '@canvasforge/core';
 import type { AssetLoader } from '@canvasforge/renderer-pixi';
-import type { createMediaPipeline, probeVideo } from '@canvasforge/video';
+import type { createAudioPlayer, createMediaPipeline, probeAudio, probeVideo } from '@canvasforge/video';
 
 /** What the editor uses of `@canvasforge/video`. */
 export interface MediaModule {
 	createMediaPipeline: typeof createMediaPipeline;
 	probeVideo: typeof probeVideo;
+	/** Audio (CF-304); a loader without it gives a silent editor. */
+	createAudioPlayer?: typeof createAudioPlayer;
+	probeAudio?: typeof probeAudio;
 }
 
 /** Loads {@link MediaModule}, e.g. `() => import('@canvasforge/video')` (the default). */
@@ -28,8 +32,50 @@ export function documentHasVideo(doc: CFDocument): boolean {
 	return false;
 }
 
+/** Whether `doc` has something to hear: an audio asset or a document audio clip (only then, or with video, does the editor load the media module). */
+export function documentHasAudio(doc: CFDocument): boolean {
+	for (const asset of Object.values(doc.assets)) if (asset.kind === 'audio') return true;
+	return doc.audioTracks.some((track) => track.clips.length > 0);
+}
+
 /**
- * Bytes of video files inserted in this editor session, keyed by the
+ * Whether `doc` needs the media module: video ({@link documentHasVideo}), or
+ * audio ({@link documentHasAudio}) when the editor plays sound (`audio`,
+ * default `true`). A silent editor never loads it for audio alone.
+ */
+export function documentHasMedia(doc: CFDocument, audio = true): boolean {
+	return documentHasVideo(doc) || (audio && documentHasAudio(doc));
+}
+
+/** The parts of an `AudioContext` the editor touches before the media module is loaded. */
+export interface GestureAudioContext {
+	readonly state: string;
+	resume(): Promise<void>;
+	close(): Promise<void>;
+}
+
+/**
+ * A new `AudioContext` at the preview rate (48 kHz, like the export), resumed
+ * at once, or `null` without Web Audio (or when the browser refuses one).
+ * The editor calls this inside the user gesture that starts playback when the
+ * media module (which owns the audio graph) is still loading, so autoplay
+ * rules that need a gesture for `resume()` (Safari) are met; the audio player
+ * adopts the context once it exists.
+ */
+export function createGestureAudioContext(): GestureAudioContext | null {
+	const Context = (globalThis as { AudioContext?: new (options?: AudioContextOptions) => AudioContext }).AudioContext;
+	if (!Context) return null;
+	try {
+		const context = new Context({ latencyHint: 'interactive', sampleRate: 48_000 });
+		context.resume().catch(() => undefined);
+		return context;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Bytes of video and audio files inserted in this editor session, keyed by the
  * `blob:` object URL the editor gives their asset as `src` (a multi-hundred
  * MB file is never copied into the document as a `data:` URL). `wrap`
  * serves them before asking the host loader; `destroy` revokes the URLs.

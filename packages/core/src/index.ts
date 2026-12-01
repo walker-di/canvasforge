@@ -1,5 +1,7 @@
 export * from './types.js';
 export {
+	audioClipIssues,
+	audioTrackFieldIssues,
 	COLOR_FILTER_RANGES,
 	documentFieldIssues,
 	documentJsonSchema,
@@ -98,6 +100,22 @@ export {
 	type VideoMediaTime,
 	type VideoTiming
 } from './video.js';
+export {
+	AUDIO_GAIN_STEP_MS,
+	AUDIO_GAIN_TOLERANCE,
+	MAX_AUDIO_VOLUME,
+	assetHasAudio,
+	audioAssetIds,
+	audioFadeAt,
+	audioGainAt,
+	audioGainPoints,
+	resolveAudioSchedule,
+	type AudioAssetDurations,
+	type AudioEvent,
+	type AudioEventSource,
+	type AudioGain,
+	type AudioGainPoint
+} from './audio.js';
 export {
 	MAX_MIGRATION_STEPS,
 	MIGRATIONS,

@@ -1,8 +1,8 @@
-import { createFixedMeasurer, textBoxHeight } from '@canvasforge/core';
+import { createFixedMeasurer, textBoxHeight, type AudioNode } from '@canvasforge/core';
 import { describe, expect, it } from 'vitest';
 import { createStore } from '@canvasforge/core';
 import { RESIZE_HANDLES, handlePoint, hitTest, marqueeHits, quadIntersectsRect, selectableAtLevel, selectionBox, useSelectionAsMask } from '../src/index.js';
-import { doc, ellipse, group, layer, path, rect, scene, single, text } from './helpers.js';
+import { doc, ellipse, group, layer, path, rect, scene, single, t, text } from './helpers.js';
 
 function close(points: readonly { x: number; y: number }[], expected: [number, number][]): void {
 	expect(points).toHaveLength(expected.length);
@@ -237,6 +237,16 @@ describe('selectionBox', () => {
 		expect(box.rect.height).toBeCloseTo(200, 9);
 		expect(selectionBox(d, 's1', 0, ['zzz'])).toBeNull();
 		expect(selectionBox(d, 's1', 0, [])).toBeNull();
+	});
+
+	it('audio nodes have no box: no outline or handles of their own, and they never stretch a selection box (CF-304)', () => {
+		const sound: AudioNode = { id: 'snd', type: 'audio', visible: true, locked: false, transform: t({ x: 960, y: 540 }), opacity: 1, assetId: 'a', trimInMs: 0, volume: 1 };
+		const d = single([rect('r', { x: 0, y: 0 }), sound, group('g', [rect('c', { x: 10, y: 10 }), { ...sound, id: 'snd2' }])]);
+		expect(selectionBox(d, 's1', 0, ['snd'])).toBeNull();
+		const both = selectionBox(d, 's1', 0, ['r', 'snd'])!;
+		const alone = selectionBox(d, 's1', 0, ['r'])!;
+		expect(both.rect).toEqual(alone.rect);
+		expect(hitTest(d, 's1', 0, { x: 960, y: 540 })).toBeNull();
 	});
 
 	it('text height comes from the measurer for autoHeight text; groups use their children', () => {

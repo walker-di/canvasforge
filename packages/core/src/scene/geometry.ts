@@ -177,8 +177,9 @@ export function nodeIntrinsicSize(
  * tightest hull of the leaves.
  *
  * Visibility and clip windows are ignored (editors need bounds of hidden
- * nodes). Returns `null` only for a group with no bounded descendant (an
- * empty group, or one containing only empty groups).
+ * nodes). Returns `null` for an audio node (never drawn, CF-304) and for a
+ * group with no bounded descendant (an empty group, or one containing only
+ * empty groups or audio nodes).
  */
 export function nodeBounds(
 	node: Node,
@@ -186,6 +187,8 @@ export function nodeBounds(
 	sceneDurationMs: Ms,
 	textHeight?: (node: TextNode) => number
 ): Rect | null {
+	// Audio nodes are never drawn (CF-304): no box, so they never stretch a group or selection box.
+	if (node.type === 'audio') return null;
 	const state = resolveNodeState(node, localMs, sceneDurationMs);
 	if (node.type === 'group') {
 		const rects: Rect[] = [];

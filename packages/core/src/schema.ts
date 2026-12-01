@@ -400,20 +400,20 @@ const asset = z.object({
 	hasAudio: z.boolean().optional()
 });
 
+const audioClip = z.object({
+	assetId: id,
+	startMs: ms,
+	trimInMs: ms,
+	durationMs: ms.min(1),
+	volume: z.number().min(0).max(4),
+	fadeInMs: ms.optional(),
+	fadeOutMs: ms.optional()
+});
+
 const audioTrack = z.object({
 	id,
 	name: z.string().max(200),
-	clips: z.array(
-		z.object({
-			assetId: id,
-			startMs: ms,
-			trimInMs: ms,
-			durationMs: ms.min(1),
-			volume: z.number().min(0).max(4),
-			fadeInMs: ms.optional(),
-			fadeOutMs: ms.optional()
-		})
-	)
+	clips: z.array(audioClip)
 });
 
 export const documentSchema: z.ZodType<CFDocument> = z.object({
@@ -493,6 +493,17 @@ const documentFieldsSchema = z
 /** Issues of a partial patch of the document's own fields (title, size, fps, background). Empty when valid. */
 export function documentFieldIssues(patch: unknown): ValidationIssue[] {
 	return issuesOf(documentFieldsSchema.safeParse(patch));
+}
+
+/** Field-level issues of one document audio clip (CF-304): whole ms >= 0, `durationMs >= 1`, `volume` 0..4. Empty when valid. */
+export function audioClipIssues(clip: unknown): ValidationIssue[] {
+	return issuesOf(audioClip.strict().safeParse(clip));
+}
+
+/** Field-level issues of an audio track's own fields (its clips are not checked). Empty when valid. */
+export function audioTrackFieldIssues(track: unknown): ValidationIssue[] {
+	if (typeof track !== 'object' || track === null) return [{ path: '', message: 'expected an object' }];
+	return issuesOf(audioTrack.safeParse({ ...track, clips: [] }));
 }
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; issues: ValidationIssue[] };

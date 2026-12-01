@@ -1,6 +1,6 @@
 // Default elements of the Elements panel (CF-208): pure node factories, sized and coloured for the
 // scene they go into. The editor inserts them (`Editor.insertElement`) as one undoable step.
-import { parseHexColor, type CFDocument, type ImageNode, type Node, type VideoNode, type NodeTransform, type PathNode, type ShapeNode, type TextNode } from '@canvasforge/core';
+import { parseHexColor, type AudioNode, type CFDocument, type ImageNode, type Node, type VideoNode, type NodeTransform, type PathNode, type ShapeNode, type TextNode } from '@canvasforge/core';
 
 /** Element kinds the Elements panel inserts without a file. Lines and arrows are `path` nodes. */
 export const ELEMENT_KINDS = ['rect', 'ellipse', 'polygon', 'star', 'line', 'arrow', 'text'] as const;
@@ -172,8 +172,9 @@ export const MAX_VIDEO_DURATION_MS = 5 * 60 * 1000;
 /**
  * A video node of intrinsic size `width`×`height` fitted into
  * `maxWidth`×`maxHeight` like {@link createImageElement}: whole media
- * (`trimInMs` 0, no `trimOutMs`), rate 1, no loop, muted (audio is CF-304),
- * volume 1. Pure.
+ * (`trimInMs` 0, no `trimOutMs`), rate 1, no loop, volume 1, muted unless
+ * `options.muted` is `false` (the editor unmutes videos with an audio track,
+ * CF-304). Pure.
  */
 export function createVideoElement(
 	id: string,
@@ -181,8 +182,73 @@ export function createVideoElement(
 	intrinsic: { width: number; height: number },
 	box: { maxWidth: number; maxHeight: number },
 	center: { x: number; y: number },
-	name?: string
+	name?: string,
+	options: { muted?: boolean } = {}
 ): VideoNode {
 	const { fit: _fit, type: _type, assetId: _assetId, ...frame } = createImageElement(id, assetId, intrinsic, box, center, name);
-	return { ...frame, type: 'video', assetId, trimInMs: 0, playbackRate: 1, loop: false, volume: 1, muted: true };
+	return { ...frame, type: 'video', assetId, trimInMs: 0, playbackRate: 1, loop: false, volume: 1, muted: options.muted ?? true };
+}
+
+/**
+ * Audio files `Editor.insertAudio` accepts (CF-304), by MIME type: WAV, MP3,
+ * Ogg (Vorbis, Opus), WebM (Opus) and M4A. Browsers name some of them
+ * differently, so the variants are listed; a file with an empty or generic
+ * type is accepted by its extension ({@link AUDIO_FILE_EXTENSIONS}), and so is
+ * a `.webm`, `.ogg` or `.m4a` file the browser types as video (browsers give
+ * every `.webm` file `video/webm`): the probe then checks it has decodable
+ * audio.
+ */
+export const AUDIO_MIME_TYPES = [
+	'audio/wav',
+	'audio/x-wav',
+	'audio/wave',
+	'audio/vnd.wave',
+	'audio/mpeg',
+	'audio/mp3',
+	'audio/ogg',
+	'audio/opus',
+	'audio/webm',
+	'audio/mp4',
+	'audio/x-m4a',
+	'audio/m4a'
+] as const;
+/** File extensions `Editor.insertAudio` accepts when the file has no specific MIME type. */
+export const AUDIO_FILE_EXTENSIONS = ['.wav', '.mp3', '.ogg', '.oga', '.opus', '.webm', '.weba', '.m4a'] as const;
+/** Video MIME types browsers give audio-only container files (`.webm` is always `video/webm`); accepted with an audio extension. */
+const AUDIO_CONTAINER_VIDEO_TYPES = ['video/webm', 'video/ogg', 'video/mp4'];
+/** `accept` attribute of an audio file input: {@link AUDIO_MIME_TYPES} and {@link AUDIO_FILE_EXTENSIONS}. */
+export const AUDIO_ACCEPT = [...AUDIO_MIME_TYPES, ...AUDIO_FILE_EXTENSIONS].join(',');
+/** Default largest audio file `Editor.insertAudio` reads (bytes): 50 MiB. */
+export const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
+/** Default longest audio `Editor.insertAudio` accepts (ms): 20 minutes. */
+export const MAX_AUDIO_DURATION_MS = 20 * 60 * 1000;
+
+/** Whether `file` looks like an audio file {@link AUDIO_MIME_TYPES} / {@link AUDIO_FILE_EXTENSIONS} cover. */
+export function isAcceptedAudioFile(file: { readonly type: string; readonly name?: string }): boolean {
+	const type = file.type.toLowerCase().split(';')[0]?.trim() ?? '';
+	if ((AUDIO_MIME_TYPES as readonly string[]).includes(type)) return true;
+	if (type !== '' && type !== 'application/octet-stream' && !AUDIO_CONTAINER_VIDEO_TYPES.includes(type)) return false;
+	const name = (file.name ?? '').toLowerCase();
+	return AUDIO_FILE_EXTENSIONS.some((extension) => name.endsWith(extension));
+}
+
+/**
+ * An audio node (CF-304): plays its whole media (`trimInMs` 0) from the
+ * scene start at volume 1. Audio nodes are never drawn; `center` is only
+ * where its (zero-size) origin sits, so it is listed in Layers and selected
+ * there. Pure.
+ */
+export function createAudioElement(id: string, assetId: string, center: { x: number; y: number }, name?: string): AudioNode {
+	return {
+		id,
+		...(name !== undefined && name.length > 0 ? { name: name.slice(0, 200) } : {}),
+		type: 'audio',
+		visible: true,
+		locked: false,
+		transform: identity(Math.round(center.x), Math.round(center.y)),
+		opacity: 1,
+		assetId,
+		trimInMs: 0,
+		volume: 1
+	};
 }

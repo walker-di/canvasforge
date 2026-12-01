@@ -24,6 +24,21 @@ The 3D kinds have their reference geometry in `src/transition3d.ts`. `transition
 | `flip3d` | One card, A on the front and B on the back, turns 180° about the frame's vertical centre line, its right edge coming towards the viewer. A shows before the middle, B (not mirrored) after it; at exactly 0.5 the card is edge-on and nothing covers the frame. |
 | `door3d` | B lies still behind A, full frame. A splits down the middle into two doors hinged on the frame's left and right edges that swing open towards the viewer by 90° and leave the frame at the end. |
 
+## Audio (CF-304)
+
+`resolveAudioSchedule(doc, assetDurations?)` (`src/audio.ts`, pure) lists what sounds when, as `AudioEvent`s (`id`, `source`, `assetId`, `startMs` / `endMs` in document ms, `mediaStartMs`, `playbackRate`, `gain`), sorted by start and then document order. Sources: `audio` nodes, `video` nodes that are not `muted` and whose asset has `hasAudio: true`, and the clips of `doc.audioTracks`. Rules:
+
+- A node sounds only while its scene is on and inside its own clip window and every ancestor group's (`isInsideClipWindow`); it starts at its own clip start. Hidden nodes, nodes in hidden groups or layers and guide layers are silent.
+- Media time follows `videoMediaTime`: `trimInMs + floor(elapsed × playbackRate)`, `trimOutMs` (0 = the asset end) capped at the asset duration. A non-looping source is silent after its trimmed span; a looping one is split into passes (`id`, `id#1`, …) that wrap at a whole ms.
+- Transitions (plan D6): the outgoing scene's audio plays until that scene ends, over the transition; the incoming scene's audio starts at its own scene start (the incoming picture is frozen at local 0, its sound is not delayed).
+- Track clips play `[startMs, startMs + durationMs)` from `trimInMs`, cut at the asset end and the document end.
+- Gain: `volume` (0..4, `MAX_AUDIO_VOLUME`; a node's volume may be keyframed) × fades. `fadeInMs` / `fadeOutMs` apply over the whole sounding span of the source (not per loop pass or per scene), each clamped to half of it, linear. `audioGainAt(event, ms)` samples it (0 outside the event); `audioGainPoints(event, { startMs, endMs, stepMs? })` gives the breakpoints for `linearRampToValueAtTime` (event and fade edges, keyframes, and, where the curve is not linear, steps of `AUDIO_GAIN_STEP_MS`, 20 ms at most, halved until the straight lines are within `AUDIO_GAIN_TOLERANCE` × the event's largest volume of the curve, for any keyframe spacing and easing). Audio nodes have no bounds (`nodeBounds` returns `null`), so they never stretch a group or selection box.
+- `audioAssetIds(doc)` lists the assets a document may play; `assetHasAudio(asset)` says whether an asset carries sound.
+
+The schema is unchanged (volume 0..4, fades in whole ms), so old documents stay valid.
+
+Commands (each validated, one undo step, `CommandError` on invalid input): `addAudio(store, parent, { asset, node }, index?)` adds an audio asset and node (`add-audio`); `addAudioTrack(store, track?, index?)` (`add-audio-track`, default name "Audio N", returns the id), `removeAudioTrack(store, trackId)`, `renameAudioTrack(store, trackId, name)` (consecutive renames coalesce), `addAudioClip(store, trackId, clip, index?)` (returns the clip index), `updateAudioClip(store, trackId, index, patch)` and `removeAudioClip(store, trackId, index)`. A clip must match the schema, name an existing audio asset (or a video asset with `hasAudio`) and fit inside it (`trimInMs + durationMs <= durationMs` of the asset, when known): `not_found` / `invalid` otherwise. `audioClipIssues(clip)` and `audioTrackFieldIssues(track)` validate without a store.
+
 ## Templates (CF-209)
 
 A document can be a template. It declares its variables in `CFDocument.variables` as `{ [name]: { type: 'text' | 'image' | 'color', default } }` and uses them in three ways:

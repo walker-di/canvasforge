@@ -1,4 +1,6 @@
 import {
+	audioClipIssues,
+	audioTrackFieldIssues,
 	MAX_FILTERS,
 	MAX_NODE_DEPTH,
 	MAX_SCENE_DURATION_MS,
@@ -13,7 +15,7 @@ import {
 	type ValidationIssue
 } from '../schema.js';
 import { normalizeRecolorMap, normalizeSvgColor } from '../svg/colors.js';
-import type { Animatable, AssetRef, CFDocument, Easing, Filter, GroupNode, ImageNode, Keyframe, Layer, Node, NodeTransform, Scene, SvgNode, VideoNode } from '../types.js';
+import type { Animatable, AssetRef, AudioClip, AudioNode, AudioTrack, CFDocument, Easing, Filter, GroupNode, ImageNode, Keyframe, Layer, Node, NodeTransform, Scene, SvgNode, VideoNode } from '../types.js';
 import { findLayer, findNode, findScene, iterateNodes, type NodeLocation } from './find.js';
 import { cloneJson, createId, remapNodeIds } from './ids.js';
 import type { CFDraft, DocumentStore } from './store.js';
@@ -1564,7 +1566,24 @@ export function addVideo(store: DocumentStore, parent: NodeParent, video: { read
 	return addMediaNode(store, parent, asset, node, 'add-video', index);
 }
 
-function addMediaNode(store: DocumentStore, parent: NodeParent, asset: AssetRef, node: ImageNode | VideoNode, label: 'add-image' | 'add-video', index?: number): string {
+/**
+ * Add an audio asset and an audio node playing it in ONE transaction
+ * labelled `add-audio` (the Elements panel's audio insert, CF-304), with the
+ * asset reuse and refusal rules of {@link addImage}. Audio nodes are never
+ * drawn; they sound in their scene (core `resolveAudioSchedule`).
+ * @param index Position in the parent's children (default on top).
+ * @returns The node id.
+ * @throws CommandError `not_found` (scene, layer, group) or `invalid` (not an
+ * audio asset and node, `node.assetId` differs from `asset.id`, asset id used
+ * by other content, node id in use, schema issues, bad index).
+ */
+export function addAudio(store: DocumentStore, parent: NodeParent, audio: { readonly asset: AssetRef; readonly node: AudioNode }, index?: number): string {
+	const { asset, node } = audio;
+	if (asset.kind !== 'audio' || node.type !== 'audio') fail('invalid', 'addAudio needs an audio asset and an audio node');
+	return addMediaNode(store, parent, asset, node, 'add-audio', index);
+}
+
+function addMediaNode(store: DocumentStore, parent: NodeParent, asset: AssetRef, node: ImageNode | VideoNode | AudioNode, label: 'add-image' | 'add-video' | 'add-audio', index?: number): string {
 	const kind = asset.kind;
 	if (node.assetId !== asset.id) fail('invalid', `node asset "${String(node.assetId)}" is not the added asset "${asset.id}"`);
 	if (typeof asset.src !== 'string' || asset.src.length === 0) fail('invalid', `the ${kind} asset has no src`);
@@ -1589,4 +1608,143 @@ function addMediaNode(store: DocumentStore, parent: NodeParent, asset: AssetRef,
 		draftChildren(root, target).splice(at, 0, value);
 	});
 	return value.id;
+}
+
+// ---------------------------------------------------------------------------
+// Document audio tracks (CF-304)
+
+function requireTrack(doc: CFDocument, trackId: string): number {
+	const index = doc.audioTracks.findIndex((track) => track.id === trackId);
+	if (index < 0) fail('not_found', `audio track "${trackId}" not found`);
+	return index;
+}
+
+/**
+ * Validate a document audio clip: schema fields (whole ms >= 0, `durationMs
+ * >= 1`, `volume` 0..4, no other keys), an asset that exists and can sound
+ * (`audio`, or `video` with `hasAudio: true`), and, when the asset duration
+ * is known, `trimInMs + durationMs <= durationMs` of the asset.
+ */
+function checkClip(doc: CFDocument, clip: AudioClip): void {
+	checkIssues(audioClipIssues(clip), 'audio clip');
+	const asset = doc.assets[clip.assetId];
+	if (!asset) fail('not_found', `asset "${clip.assetId}" not found`);
+	if (asset.kind !== 'audio' && !(asset.kind === 'video' && asset.hasAudio === true)) fail('invalid', `asset "${clip.assetId}" has no audio`);
+	if (asset.durationMs !== undefined && clip.trimInMs + clip.durationMs > asset.durationMs) {
+		fail('invalid', `audio clip trimInMs + durationMs (${clip.trimInMs + clip.durationMs}) is past the end of asset "${clip.assetId}" (${asset.durationMs} ms)`);
+	}
+}
+
+/**
+ * Add a document audio track (BGM, voice-over; CF-304), label
+ * `add-audio-track`. Its clips are validated like {@link addAudioClip}.
+ * @param index Position in `doc.audioTracks` (default last).
+ * @returns The track id.
+ * @throws CommandError `invalid` (id in use, bad name or clip, bad index) or `not_found` (a clip's asset).
+ */
+export function addAudioTrack(store: DocumentStore, track: Partial<AudioTrack> = {}, index?: number): string {
+	const doc = store.get();
+	const used = collectIds(doc);
+	const input = stripUndefined(cloneJson(track));
+	let id: string;
+	if (input.id !== undefined) {
+		claim(used, input.id, 'audio track');
+		id = input.id;
+	} else id = freshId(used, 'track');
+	const value: AudioTrack = { id, name: input.name ?? `Audio ${doc.audioTracks.length + 1}`, clips: input.clips ?? [] };
+	checkIssues(audioTrackFieldIssues(value), 'audio track');
+	for (const clip of value.clips) checkClip(doc, clip);
+	const at = index ?? doc.audioTracks.length;
+	checkIndex(at, doc.audioTracks.length, 'audio track index');
+	store.transact('add-audio-track', (draft) => {
+		draftDoc(draft).audioTracks.splice(at, 0, value);
+	});
+	return id;
+}
+
+/**
+ * Remove a document audio track and its clips, label `remove-audio-track`.
+ * @throws CommandError `not_found`.
+ */
+export function removeAudioTrack(store: DocumentStore, trackId: string): void {
+	const index = requireTrack(store.get(), trackId);
+	store.transact('remove-audio-track', (draft) => {
+		draftDoc(draft).audioTracks.splice(index, 1);
+	});
+}
+
+/**
+ * Rename a document audio track (at most 200 characters), label
+ * `rename-audio-track`, target the track id (typing coalesces).
+ * @throws CommandError `not_found` or `invalid`.
+ */
+export function renameAudioTrack(store: DocumentStore, trackId: string, name: string): void {
+	const doc = store.get();
+	const index = requireTrack(doc, trackId);
+	checkIssues(audioTrackFieldIssues({ ...doc.audioTracks[index], name }), 'audio track');
+	store.transact(
+		'rename-audio-track',
+		(draft) => {
+			(draftDoc(draft).audioTracks[index] as AudioTrack).name = name;
+		},
+		{ target: trackId }
+	);
+}
+
+/**
+ * Add a clip to a document audio track, label `add-audio-clip`. See
+ * {@link checkClip} for the validation (non-negative whole ms, a sounding
+ * asset, inside the asset when its duration is known).
+ * @param index Position in `track.clips` (default last).
+ * @returns The clip index.
+ * @throws CommandError `not_found` (track or asset) or `invalid`.
+ */
+export function addAudioClip(store: DocumentStore, trackId: string, clip: AudioClip, index?: number): number {
+	const doc = store.get();
+	const trackIndex = requireTrack(doc, trackId);
+	const value = stripUndefined(cloneJson(clip));
+	checkClip(doc, value);
+	const clips = (doc.audioTracks[trackIndex] as AudioTrack).clips;
+	const at = index ?? clips.length;
+	checkIndex(at, clips.length, 'audio clip index');
+	store.transact('add-audio-clip', (draft) => {
+		(draftDoc(draft).audioTracks[trackIndex] as AudioTrack).clips.splice(at, 0, value);
+	});
+	return at;
+}
+
+/**
+ * Change fields of a document audio clip (`undefined` removes an optional
+ * one), validated like {@link addAudioClip}. Label `update-audio-clip`,
+ * target `<trackId>/<index>` (repeated edits of one clip coalesce).
+ * @throws CommandError `not_found` (track, clip index or asset) or `invalid`.
+ */
+export function updateAudioClip(store: DocumentStore, trackId: string, index: number, patch: Partial<AudioClip>): void {
+	const doc = store.get();
+	const trackIndex = requireTrack(doc, trackId);
+	const clips = (doc.audioTracks[trackIndex] as AudioTrack).clips;
+	if (!Number.isInteger(index) || index < 0 || index >= clips.length) fail('not_found', `audio clip ${index} of track "${trackId}" not found`);
+	const next = merged(clips[index] as AudioClip, patch) as unknown as AudioClip;
+	checkClip(doc, next);
+	store.transact(
+		'update-audio-clip',
+		(draft) => {
+			(draftDoc(draft).audioTracks[trackIndex] as AudioTrack).clips[index] = cloneJson(next);
+		},
+		{ target: `${trackId}/${index}` }
+	);
+}
+
+/**
+ * Remove a clip of a document audio track, label `remove-audio-clip`.
+ * @throws CommandError `not_found` (track or clip index).
+ */
+export function removeAudioClip(store: DocumentStore, trackId: string, index: number): void {
+	const doc = store.get();
+	const trackIndex = requireTrack(doc, trackId);
+	const clips = (doc.audioTracks[trackIndex] as AudioTrack).clips;
+	if (!Number.isInteger(index) || index < 0 || index >= clips.length) fail('not_found', `audio clip ${index} of track "${trackId}" not found`);
+	store.transact('remove-audio-clip', (draft) => {
+		(draftDoc(draft).audioTracks[trackIndex] as AudioTrack).clips.splice(index, 1);
+	});
 }

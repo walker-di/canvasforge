@@ -2,6 +2,7 @@
 // value (or MIXED), their schema ranges, and the node edits one change makes. Every edit of a
 // multi-selection is one `setNodesProps` transaction; keyframed fields get a keyframe at the playhead.
 import {
+	MAX_AUDIO_VOLUME,
 	MAX_VIDEO_PLAYBACK_RATE,
 	MIN_VIDEO_PLAYBACK_RATE,
 	MIXED,
@@ -72,7 +73,10 @@ export type NumberFieldKey =
 	| 'fillAlpha'
 	| 'trimInMs'
 	| 'trimOutMs'
-	| 'playbackRate';
+	| 'playbackRate'
+	| 'volume'
+	| 'fadeInMs'
+	| 'fadeOutMs';
 
 /** Range and step of a numeric field (schema bounds; values outside are clamped by {@link clampField}). */
 export interface NumberFieldSpec {
@@ -117,7 +121,12 @@ export const NUMBER_FIELDS: Readonly<Record<NumberFieldKey, NumberFieldSpec>> = 
 	// Video (CF-303). `trimOutMs` 0 means "to the end of the media" (the field is then left out).
 	trimInMs: { min: 0, max: MAX_MEDIA_MS, step: 100, integer: true },
 	trimOutMs: { min: 0, max: MAX_MEDIA_MS, step: 100, integer: true },
-	playbackRate: { min: MIN_VIDEO_PLAYBACK_RATE, max: MAX_VIDEO_PLAYBACK_RATE, step: 0.1 }
+	playbackRate: { min: MIN_VIDEO_PLAYBACK_RATE, max: MAX_VIDEO_PLAYBACK_RATE, step: 0.1 },
+	// Audio of audio and video nodes (CF-304): volume 0..4 shown as percent (keyframable), fades in
+	// whole ms (0 = none: the field is then left out).
+	volume: { min: 0, max: MAX_AUDIO_VOLUME, step: 0.05, display: 100, animatable: true },
+	fadeInMs: { min: 0, max: MAX_MEDIA_MS, step: 100, integer: true },
+	fadeOutMs: { min: 0, max: MAX_MEDIA_MS, step: 100, integer: true }
 });
 
 /** Clamp `value` into the field's range (and round whole-number fields). Not finite → `null`. */
@@ -161,11 +170,16 @@ function rawNumber(node: Node, key: NumberFieldKey): Animatable<number> | undefi
 			return typeof fill === 'string' ? colorAlpha(fill) : undefined;
 		}
 		case 'trimInMs':
-			return node.type === 'video' ? node.trimInMs : undefined;
+			return node.type === 'video' || node.type === 'audio' ? node.trimInMs : undefined;
 		case 'trimOutMs':
-			return node.type === 'video' ? (node.trimOutMs ?? 0) : undefined;
+			return node.type === 'video' || node.type === 'audio' ? (node.trimOutMs ?? 0) : undefined;
 		case 'playbackRate':
 			return node.type === 'video' ? node.playbackRate : undefined;
+		case 'volume':
+			return node.type === 'video' || node.type === 'audio' ? node.volume : undefined;
+		case 'fadeInMs':
+		case 'fadeOutMs':
+			return node.type === 'video' || node.type === 'audio' ? (node[key] ?? 0) : undefined;
 		default:
 			return undefined;
 	}
@@ -253,7 +267,7 @@ export interface ValueFields {
 	autoHeight: boolean;
 	/** Video: play again from `trimInMs` after `trimOutMs` (CF-303). */
 	loop: boolean;
-	/** Video: silent (audio is CF-304; preview elements are always muted). */
+	/** Video: its sound is not played (CF-304; preview `<video>` elements are always muted, the audio graph plays the sound). */
 	muted: boolean;
 }
 
@@ -352,6 +366,7 @@ export function numberFieldPatch(node: Node, key: NumberFieldKey, value: number,
 	if (TRANSFORM_FIELDS.has(key)) return { transform: { [key]: next } };
 	switch (key) {
 		case 'opacity':
+		case 'volume':
 		case 'width':
 		case 'height':
 		case 'cornerRadius':
@@ -369,6 +384,9 @@ export function numberFieldPatch(node: Node, key: NumberFieldKey, value: number,
 			return { [key]: clamped };
 		case 'trimOutMs':
 			return { trimOutMs: clamped === 0 ? undefined : clamped };
+		case 'fadeInMs':
+		case 'fadeOutMs':
+			return { [key]: clamped === 0 ? undefined : clamped };
 		default:
 			return null;
 	}

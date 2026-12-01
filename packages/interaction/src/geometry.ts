@@ -93,6 +93,8 @@ export function nodeLocalRect(
 	sceneDurationMs: number,
 	measurer?: TextMeasurer
 ): Rect | null {
+	// Audio nodes are never drawn (CF-304): no box, so no outline, handles, snapping or hit area.
+	if (node.type === 'audio') return null;
 	if (node.type === 'path') return safePathBounds(node.d);
 	if (node.type === 'group') {
 		const textHeight = textHeightFn(measurer);
