@@ -26,7 +26,8 @@ export {
 	type SvgExportOptions,
 	type SvgExportOutput,
 	type SvgExportWarningInfo,
-	type TemplateValues
+	type TemplateValues,
+	type VideoExportOptions
 } from './editor.js';
 export {
 	anyColorSlotBound,
@@ -242,3 +243,14 @@ export {
 	type RendererOptions,
 	type RendererStats
 } from '@canvasforge/renderer-pixi';
+// Types of the video export (CF-305); the runtime stays in the lazily loaded @canvasforge/video chunk.
+export type {
+	LoudnessOptions,
+	VideoExportCapability,
+	VideoExportErrorCode,
+	VideoExportFormat,
+	VideoExportLimits,
+	VideoExportPlan,
+	VideoExportProgress,
+	VideoExportStage
+} from '@canvasforge/video';

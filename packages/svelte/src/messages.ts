@@ -46,6 +46,46 @@ export interface Messages {
 	exporting: string;
 	/** Status after a failed export. Placeholder: `{error}`. */
 	exportFailed: string;
+	/** Header button that opens the video export dialog (CF-305). */
+	exportVideo: string;
+	/** Title of the video export dialog. */
+	exportVideoTitle: string;
+	/** Description in the video export dialog. Placeholders: `{width}`, `{height}`, `{fps}`. */
+	exportVideoNote: string;
+	/** Label of the format select. */
+	exportVideoFormat: string;
+	/** MP4 option of the format select. */
+	exportVideoMp4: string;
+	/** WebM option of the format select. */
+	exportVideoWebm: string;
+	/** Shown while the dialog asks the browser which formats it can encode. */
+	exportVideoChecking: string;
+	/** Shown for a format this browser cannot encode. Placeholder: `{format}`. */
+	exportVideoUnavailable: string;
+	/** Button that starts the export. */
+	exportVideoStart: string;
+	/** Button that stops a running export. */
+	exportVideoCancel: string;
+	/** Button that closes the dialog. */
+	exportVideoClose: string;
+	/** `aria-label` of the progress bar. */
+	exportVideoProgressLabel: string;
+	/** Status while frames are encoded. Placeholders: `{done}`, `{total}`. */
+	exportVideoProgress: string;
+	/** Status while the sound is mixed and levelled. */
+	exportVideoAudio: string;
+	/** Status while the file is finished. */
+	exportVideoFinalize: string;
+	/** Status after a finished export (the file is downloaded). Placeholder: `{name}`. */
+	exportVideoDone: string;
+	/** Status after Cancel. */
+	exportVideoCancelled: string;
+	/** Shown for both formats when video export could not be loaded at all (not a missing codec). */
+	exportVideoLoadFailed: string;
+	/** Status when the file is too large to build in memory and this browser cannot save to a file directly. Placeholder: `{size}` (MB). */
+	exportVideoTooLarge: string;
+	/** Status after a large export was written straight into the file the user picked. Placeholder: `{name}`. */
+	exportVideoSaved: string;
 	/** Status while the editor starts. */
 	loading: string;
 	/** Alert when the editor cannot start. Placeholder: `{error}`. */
@@ -715,6 +755,26 @@ export const en: Messages = Object.freeze({
 	exportSvgWarnings: 'SVG exported; {count} element(s) could not be drawn as in the editor: {names}',
 	exporting: 'Exporting…',
 	exportFailed: 'Export failed: {error}',
+	exportVideo: 'Export video',
+	exportVideoTitle: 'Export video',
+	exportVideoNote: 'The whole document with its sound, {width} × {height} at {fps} fps, levelled to −14 LUFS. Edits made while it exports are not included.',
+	exportVideoFormat: 'Format',
+	exportVideoMp4: 'MP4',
+	exportVideoWebm: 'WebM',
+	exportVideoChecking: 'Checking which formats this browser can encode…',
+	exportVideoUnavailable: '{format} is not available in this browser.',
+	exportVideoStart: 'Export',
+	exportVideoCancel: 'Cancel export',
+	exportVideoClose: 'Close',
+	exportVideoProgressLabel: 'Export progress',
+	exportVideoProgress: 'Frame {done} of {total}',
+	exportVideoAudio: 'Mixing the sound…',
+	exportVideoFinalize: 'Finishing the file…',
+	exportVideoDone: 'Video exported: {name}',
+	exportVideoCancelled: 'Export cancelled',
+	exportVideoLoadFailed: 'Video export could not be loaded. Reload the page and try again.',
+	exportVideoTooLarge: 'This video would be about {size} MB, too large to build in memory. Use a browser that can save files directly (such as Chrome or Edge), or export a shorter or smaller video.',
+	exportVideoSaved: 'Video saved: {name}',
 	loading: 'Loading the editor…',
 	loadFailed: 'The editor could not start: {error}',
 	replaceFailed: 'The new document could not be opened: {error}',
@@ -1078,6 +1138,26 @@ export const ja: Messages = Object.freeze({
 	exportSvgWarnings: 'SVG を書き出しました。{count} 個の要素はエディターと同じには描けませんでした: {names}',
 	exporting: '書き出し中…',
 	exportFailed: '書き出しに失敗しました: {error}',
+	exportVideo: '動画を書き出す',
+	exportVideoTitle: '動画を書き出す',
+	exportVideoNote: 'ドキュメント全体を音声付きで、{width} × {height}、{fps} fps、−14 LUFS の音量で書き出します。書き出し中の編集は含まれません。',
+	exportVideoFormat: '形式',
+	exportVideoMp4: 'MP4',
+	exportVideoWebm: 'WebM',
+	exportVideoChecking: 'このブラウザーで書き出せる形式を確認しています…',
+	exportVideoUnavailable: '{format} はこのブラウザーでは使えません。',
+	exportVideoStart: '書き出す',
+	exportVideoCancel: '書き出しを中止',
+	exportVideoClose: '閉じる',
+	exportVideoProgressLabel: '書き出しの進行状況',
+	exportVideoProgress: '{total} フレーム中 {done} フレーム',
+	exportVideoAudio: '音声をミックスしています…',
+	exportVideoFinalize: 'ファイルを仕上げています…',
+	exportVideoDone: '動画を書き出しました: {name}',
+	exportVideoCancelled: '書き出しを中止しました',
+	exportVideoLoadFailed: '動画の書き出し機能を読み込めませんでした。ページを再読み込みしてもう一度お試しください。',
+	exportVideoTooLarge: 'この動画は約 {size} MB になり、メモリー内で作成するには大きすぎます。ファイルに直接保存できるブラウザー（Chrome や Edge など）を使うか、短く小さい動画にしてください。',
+	exportVideoSaved: '動画を保存しました: {name}',
 	loading: 'エディターを読み込んでいます…',
 	loadFailed: 'エディターを起動できませんでした: {error}',
 	replaceFailed: '新しいドキュメントを開けませんでした: {error}',
@@ -1441,6 +1521,26 @@ export const ptBR: Messages = Object.freeze({
 	exportSvgWarnings: 'SVG exportado; {count} elemento(s) não puderam ser desenhados como no editor: {names}',
 	exporting: 'Exportando…',
 	exportFailed: 'Falha ao exportar: {error}',
+	exportVideo: 'Exportar vídeo',
+	exportVideoTitle: 'Exportar vídeo',
+	exportVideoNote: 'O documento inteiro com o som, {width} × {height} a {fps} fps, nivelado em −14 LUFS. Edições feitas durante a exportação não são incluídas.',
+	exportVideoFormat: 'Formato',
+	exportVideoMp4: 'MP4',
+	exportVideoWebm: 'WebM',
+	exportVideoChecking: 'Verificando quais formatos este navegador consegue codificar…',
+	exportVideoUnavailable: '{format} não está disponível neste navegador.',
+	exportVideoStart: 'Exportar',
+	exportVideoCancel: 'Cancelar exportação',
+	exportVideoClose: 'Fechar',
+	exportVideoProgressLabel: 'Progresso da exportação',
+	exportVideoProgress: 'Quadro {done} de {total}',
+	exportVideoAudio: 'Mixando o som…',
+	exportVideoFinalize: 'Finalizando o arquivo…',
+	exportVideoDone: 'Vídeo exportado: {name}',
+	exportVideoCancelled: 'Exportação cancelada',
+	exportVideoLoadFailed: 'Não foi possível carregar a exportação de vídeo. Recarregue a página e tente de novo.',
+	exportVideoTooLarge: 'Este vídeo teria cerca de {size} MB, grande demais para ser montado na memória. Use um navegador que salve arquivos diretamente (como Chrome ou Edge) ou exporte um vídeo mais curto ou menor.',
+	exportVideoSaved: 'Vídeo salvo: {name}',
 	loading: 'Carregando o editor…',
 	loadFailed: 'Não foi possível iniciar o editor: {error}',
 	replaceFailed: 'Não foi possível abrir o novo documento: {error}',

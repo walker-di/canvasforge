@@ -3,6 +3,7 @@
 export { default as ColorField } from './ColorField.svelte';
 export { default as EditorProvider } from './EditorProvider.svelte';
 export { default as ElementsPanel } from './ElementsPanel.svelte';
+export { default as ExportVideo } from './ExportVideo.svelte';
 export { default as Inspector } from './Inspector.svelte';
 export { default as LayersPanel } from './LayersPanel.svelte';
 export { default as NumberField } from './NumberField.svelte';

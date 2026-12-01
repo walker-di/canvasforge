@@ -3,7 +3,9 @@
 Minimal editor shell: a header bar (title, Undo, Redo, Export PNG, Export
 JSON, Export SVG (only when `options.svgExporter` is set, CF-207: downloads
 `<title>-scene-<n>.svg` of the active scene; the status line reports
-elements drawn differently from the stage and failures), then Group, Ungroup and Delete for the stage selection, a "Crop"
+elements drawn differently from the stage and failures), Export video (CF-305:
+a dialog with MP4 / WebM, progress and Cancel, downloading `<title>.mp4` or
+`.webm` of the whole document; see `ExportVideo`), then Group, Ungroup and Delete for the stage selection, a "Crop"
 toggle (`aria-pressed`, crop mode for one selected image or video, CF-203)
 and "Reset crop", a "Snap to
 guides" toggle (`aria-pressed`, smart guides on stage drags), a text
@@ -72,6 +74,7 @@ to undo/redo (always with `history: 'external'`).
 	} from '@canvasforge/editor';
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import EditorProvider from './EditorProvider.svelte';
+	import ExportVideo from './ExportVideo.svelte';
 	import PlaybackBar from './PlaybackBar.svelte';
 	import SceneStrip from './SceneStrip.svelte';
 	import Stage from './Stage.svelte';
@@ -712,6 +715,9 @@ to undo/redo (always with `history: 'external'`).
 			{#if svgExportAvailable}
 				<button type="button" class="cf-studio__button" disabled={!editor || exporting} onclick={exportSvg}>{m.exportSvg}</button>
 			{/if}
+			{#if editor}
+				<ExportVideo {editor} {m} fileStem={fileStem()} buttonClass="cf-studio__export-video" disabled={exporting} />
+			{/if}
 			<button type="button" class="cf-studio__button" disabled={!editor || importing} onclick={() => svgInput?.click()}>{m.importSvg}</button>
 			<input
 				bind:this={svgInput}
@@ -1074,6 +1080,33 @@ to undo/redo (always with `history: 'external'`).
 	}
 
 	.cf-studio__button:focus-visible {
+		outline: 3px solid var(--cf-focus);
+		outline-offset: 2px;
+	}
+
+	/* The Export video button is rendered by ExportVideo (CF-305; the class is passed to it): the header button look. */
+	.cf-studio :global(.cf-studio__export-video) {
+		min-height: 32px;
+		padding: 4px 12px;
+		border: 1px solid var(--cf-border);
+		border-radius: 6px;
+		background: var(--cf-panel);
+		color: var(--cf-ink);
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.cf-studio :global(.cf-studio__export-video:hover:not(:disabled)) {
+		border-color: var(--cf-accent);
+	}
+
+	.cf-studio :global(.cf-studio__export-video:disabled) {
+		color: var(--cf-muted);
+		cursor: not-allowed;
+		opacity: 0.6;
+	}
+
+	.cf-studio :global(.cf-studio__export-video:focus-visible) {
 		outline: 3px solid var(--cf-focus);
 		outline-offset: 2px;
 	}

@@ -4,7 +4,7 @@
 // mediabunny).
 import type { AssetRef, CFDocument } from '@canvasforge/core';
 import type { AssetLoader } from '@canvasforge/renderer-pixi';
-import type { createAudioPlayer, createMediaPipeline, probeAudio, probeVideo } from '@canvasforge/video';
+import type { canExport, createAudioPlayer, createMediaPipeline, exportVideo, planExport, probeAudio, probeVideo } from '@canvasforge/video';
 
 /** What the editor uses of `@canvasforge/video`. */
 export interface MediaModule {
@@ -13,6 +13,11 @@ export interface MediaModule {
 	/** Audio (CF-304); a loader without it gives a silent editor. */
 	createAudioPlayer?: typeof createAudioPlayer;
 	probeAudio?: typeof probeAudio;
+	/** Video export (CF-305); a loader without it gives an editor whose `export.video` rejects with code `unsupported`. */
+	exportVideo?: typeof exportVideo;
+	canExport?: typeof canExport;
+	/** Checks export options before anything is allocated (CF-305); without it the editor leaves the checks to `exportVideo`. */
+	planExport?: typeof planExport;
 }
 
 /** Loads {@link MediaModule}, e.g. `() => import('@canvasforge/video')` (the default). */

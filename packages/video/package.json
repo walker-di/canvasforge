@@ -1,7 +1,7 @@
 {
   "name": "@canvasforge/video",
   "version": "0.0.0",
-  "description": "CanvasForge media pipeline: video preview sync with <video> elements and frame-exact decode with mediabunny.",
+  "description": "CanvasForge media pipeline: video preview sync with <video> elements, frame-exact decode, Web Audio mixing and MP4/WebM export with mediabunny.",
   "license": "MIT",
   "type": "module",
   "sideEffects": false,

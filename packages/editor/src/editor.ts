@@ -113,7 +113,7 @@ import {
 	type ElementKind
 } from './elements.js';
 import { SessionVideos, createGestureAudioContext, documentHasMedia, documentHasVideo, loadMediaModule, type GestureAudioContext, type MediaModule, type MediaModuleLoader } from './media.js';
-import type { AudioPlayer, MediaPipeline, PlayerAudioContext } from '@canvasforge/video';
+import type { AudioPlayer, ExportVideoOptions, LoudnessOptions, MediaPipeline, PlayerAudioContext, VideoExportCapability, VideoExportFormat, VideoExportLimits, VideoExportPlan, VideoExportProgress } from '@canvasforge/video';
 import { insertionLayer, layerHasLocks, type TreeMove } from './panels.js';
 import { fileStem, readSvgSource, withDataUrlAssets } from './svg.js';
 
@@ -184,6 +184,12 @@ export interface EditorState {
 	 * stage shows the template itself. See {@link Editor.setTemplatePreview}.
 	 */
 	readonly templatePreview: TemplateValues | null;
+	/**
+	 * Whether {@link EditorExport.video} is running (CF-305): playback is
+	 * paused and `play()` does nothing until it ends. Edits stay possible; the
+	 * export draws the document as it was when it started.
+	 */
+	readonly exportingVideo: boolean;
 	/** Increments by one each time a new state is published. Starts at 0. */
 	readonly revision: number;
 }
@@ -384,6 +390,38 @@ export interface SvgExportOptions {
 	variables?: TemplateValues | null;
 }
 
+/** Options of {@link EditorExport.video} (CF-305): those of `@canvasforge/video` `exportVideo`, minus what the editor supplies. */
+export interface VideoExportOptions {
+	/** `'mp4'` or `'webm'`; check {@link EditorExport.canVideo} first. */
+	format: VideoExportFormat;
+	/** Default the document's `fps`. */
+	fps?: number;
+	/** Output size; default the document size (odd sizes are rounded down to even). Scenes of another size are stretched to it, as in `renderAt`. */
+	width?: number;
+	height?: number;
+	/** Bits/s; default mediabunny `QUALITY_HIGH`. */
+	videoBitrate?: number;
+	audioBitrate?: number;
+	/** Write the document's audio (default `true`; no audio track when nothing sounds). */
+	audio?: boolean;
+	/** Loudness target and true-peak ceiling (default -14 LUFS, -1 dBTP), or `false` to keep the mix level. */
+	loudness?: LoudnessOptions | false;
+	/** Overrides of the export limits (3840 x 2160, 60 fps, 20 minutes, 1.5 GB in memory). */
+	limits?: Partial<VideoExportLimits>;
+	/**
+	 * Where to write the file instead of memory, e.g. a `FileSystemWritableFileStream`
+	 * (see `exportVideo`; needed when {@link EditorExport.planVideo} says `needsTarget`). The
+	 * export then resolves `null`; it closes the stream only after a complete file and aborts it on
+	 * any rejection (abort, error, `destroy()`).
+	 */
+	target?: ExportVideoOptions['target'];
+	/** Aborts the export (as does {@link Editor.destroy}). */
+	signal?: AbortSignal;
+	onProgress?: (progress: VideoExportProgress) => void;
+	/** Template values to draw, as {@link PngExportOptions.variables} (default the stage preview, `null` the template view). */
+	variables?: TemplateValues | null;
+}
+
 /** Export helpers of {@link Editor.export}. */
 export interface EditorExport {
 	/**
@@ -411,6 +449,47 @@ export interface EditorExport {
 	 * variables)` instead (throws `TemplateError`).
 	 */
 	json(variables?: TemplateValues): string;
+	/** Whether {@link EditorExport.video} can be tried: media support is on (`EditorOptions.media` is not `false`). */
+	readonly videoAvailable: boolean;
+	/**
+	 * What this browser can export (`@canvasforge/video` `canExport`) for the
+	 * document at its size and frame rate (or `options`'), with audio when the
+	 * document has something to hear. Loads the media module.
+	 * @throws Error with `code` `'unsupported'` (rejects) when media support is off or cannot be loaded.
+	 */
+	canVideo(format: VideoExportFormat, options?: { width?: number; height?: number; fps?: number; audio?: boolean }): Promise<VideoExportCapability>;
+	/**
+	 * What {@link EditorExport.video} would write for the current document
+	 * (`@canvasforge/video` `planExport`: size, frames, audio, estimated
+	 * bytes and `needsTarget`, true when the file is too large to build in
+	 * memory and needs a `target`). Checks the options like `video` does and
+	 * allocates nothing. Loads the media module.
+	 * @throws (rejects) Error with `code` `'unsupported'` as {@link EditorExport.canVideo}; `VideoExportError` for options `video` would refuse.
+	 */
+	planVideo(options: Omit<VideoExportOptions, 'signal' | 'onProgress' | 'variables' | 'target'>): Promise<VideoExportPlan>;
+	/**
+	 * Export the whole document as an MP4 or WebM video (CF-305,
+	 * `@canvasforge/video` `exportVideo`): every frame drawn frame-exactly,
+	 * the document's audio mixed and brought to -14 LUFS. Resolves the file
+	 * as a `Blob`, or `null` when it was streamed into `target`.
+	 *
+	 * While it runs, playback is paused and held (`play()` does nothing,
+	 * {@link EditorState.exportingVideo} is `true`, no preview sound). The
+	 * export works on a snapshot: the document as it is when the call starts
+	 * (a stage drag is cancelled and inline text editing committed first),
+	 * drawn by a renderer of its own at the output size (resolution 1) with a
+	 * media pipeline of its own in exact mode, so edits made meanwhile do not
+	 * leak into the file and the stage keeps working. One export at a time.
+	 * The options and limits are checked (`planExport`) before the export
+	 * renderer is created. {@link Editor.destroy} aborts a running export
+	 * (it rejects with an `AbortError`, its encoders and renderer are
+	 * released and a `target` is aborted).
+	 * Loads the media module (and mediabunny) on first use.
+	 * @throws (rejects) Error with `code` `'unsupported'` when media support is off or cannot be loaded, `'busy'` while another video export runs;
+	 * `@canvasforge/video` `VideoExportError` (`unsupported`, `invalid`, `too_large`, `too_long`, `context_lost`); a `DOMException` `AbortError` on abort;
+	 * core `TemplateError` for invalid explicit `variables`.
+	 */
+	video(options: VideoExportOptions): Promise<Blob | null>;
 }
 
 /** Scene-strip commands. Each edits the document through one store transaction labelled by core. */
@@ -1010,6 +1089,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	let interactionState: InteractionState | null = null;
 	/** PNG exports drawing right now (they show every node, including one edited inline). */
 	let exporting = 0;
+	/** Video exports running (CF-305; at most one): playback is held paused meanwhile. */
+	let videoExports = 0;
+	/** Aborts of the running video exports, called by destroy(). */
+	const videoExportAborts = new Set<(reason: unknown) => void>();
 	/** Nodes the stage does not draw: the text node edited inline (its DOM box shows it). */
 	const stageHiddenNodes = (): string[] => {
 		const id = interactionState?.textEditing ?? null;
@@ -1091,6 +1174,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			textEditing: interactionState?.textEditing ?? null,
 			textStyle: interactionState?.textStyle ?? null,
 			templatePreview,
+			exportingVideo: videoExports > 0,
 			revision
 		});
 	}
@@ -1193,7 +1277,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	function syncAudio(): void {
 		if (!audioPlayer || destroyed) return;
 		try {
-			audioPlayer.update({ doc, timeMs: clock.timeMs, playing: clock.playing && clock.mode === 'realtime' && exporting === 0, rate: clock.rate });
+			audioPlayer.update({ doc, timeMs: clock.timeMs, playing: clock.playing && clock.mode === 'realtime' && exporting === 0 && videoExports === 0, rate: clock.rate });
 		} catch (error) {
 			report(error);
 		}
@@ -2157,8 +2241,106 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				rasterizer?.destroy();
 			}
 		},
-		json: (variables) => JSON.stringify(variables === undefined ? store.get() : applyTemplateVariables(store.get(), { ...variables }), null, 2)
+		json: (variables) => JSON.stringify(variables === undefined ? store.get() : applyTemplateVariables(store.get(), { ...variables }), null, 2),
+		videoAvailable: options.media !== false,
+		async canVideo(format, opts = {}) {
+			assertAlive();
+			const module = await exportModule();
+			const current = store.get();
+			return (module.canExport as NonNullable<MediaModule['canExport']>)(format, {
+				width: opts.width ?? current.width,
+				height: opts.height ?? current.height,
+				fps: opts.fps ?? current.fps,
+				audio: opts.audio ?? resolveAudioSchedule(current).length > 0
+			});
+		},
+		async planVideo(opts) {
+			assertAlive();
+			const module = await exportModule();
+			if (!module.planExport) throw Object.assign(new Error('export.planVideo: the media module has no planExport'), { code: 'unsupported' });
+			return module.planExport(store.get(), opts);
+		},
+		async video(opts) {
+			assertAlive();
+			if (videoExports > 0) throw Object.assign(new Error('export.video: another video export is running'), { code: 'busy' });
+			opts.signal?.throwIfAborted();
+			// The export draws the committed document of this moment: end a drag and inline editing first.
+			cancelDrag();
+			const values = exportValues(opts.variables);
+			const snapshotDoc = store.get();
+			videoExports++;
+			batch(() => {
+				if (clock.playing) {
+					clock.pause();
+					requestRender();
+				}
+				changed();
+			});
+			syncAudio();
+			let exportRenderer: Renderer | undefined;
+			// The export's own signal: aborted by the caller's signal or by destroy().
+			const controller = new AbortController();
+			const abort = (reason: unknown): void => controller.abort(reason);
+			const onCallerAbort = (): void => abort(opts.signal?.reason);
+			opts.signal?.addEventListener('abort', onCallerAbort, { once: true });
+			videoExportAborts.add(abort);
+			try {
+				const module = await exportModule();
+				controller.signal.throwIfAborted();
+				const { variables: _variables, signal: _signal, ...rest } = opts;
+				// Refuse bad options and sizes over the limits before allocating a renderer of that size.
+				const plan = module.planExport?.(snapshotDoc, { ...rest, streaming: rest.target !== undefined });
+				const width = plan?.width ?? Math.max(2, Math.floor(opts.width ?? snapshotDoc.width));
+				const height = plan?.height ?? Math.max(2, Math.floor(opts.height ?? snapshotDoc.height));
+				exportRenderer = await factory({
+					width: width - (width % 2),
+					height: height - (height % 2),
+					resolution: 1,
+					assets,
+					measurer,
+					...(options.fonts ? { fonts: options.fonts } : {})
+				});
+				controller.signal.throwIfAborted();
+				exportRenderer.setDocument(snapshotDoc);
+				if (values !== null) exportRenderer.setTemplateValues(values);
+				return await (module.exportVideo as NonNullable<MediaModule['exportVideo']>)(snapshotDoc, {
+					...rest,
+					renderer: exportRenderer,
+					assets,
+					signal: controller.signal,
+					// Held in manual mode (paused, play() a no-op) for the duration, restored afterwards.
+					clock
+				});
+			} catch (error) {
+				// The export never started (or the module threw before it touched the target): still discard the target.
+				if (opts.target && !opts.target.locked) await opts.target.abort(error).catch(() => undefined);
+				throw error;
+			} finally {
+				opts.signal?.removeEventListener('abort', onCallerAbort);
+				videoExportAborts.delete(abort);
+				exportRenderer?.destroy();
+				videoExports--;
+				if (!destroyed) {
+					changed();
+					syncAudio();
+				}
+			}
+		}
 	};
+
+	/** The media module with its export functions, or a rejection with code `unsupported`. */
+	async function exportModule(): Promise<MediaModule> {
+		const unsupported = (message: string): Error => Object.assign(new Error(message), { code: 'unsupported' });
+		if (options.media === false) throw unsupported('export.video: media support is off (EditorOptions.media is false)');
+		let module: MediaModule | undefined;
+		try {
+			module = await (mediaLoad ?? (options.media ?? loadMediaModule)());
+		} catch (error) {
+			throw unsupported(`export.video: the media module could not be loaded: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		if (!module || !module.exportVideo || !module.canExport) throw unsupported('export.video: the media module has no exportVideo');
+		return module;
+	}
 
 	const editor: Editor = {
 		store,
@@ -2307,7 +2489,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		seek,
 		play() {
 			assertAlive();
-			if (clock.playing) return;
+			if (clock.playing || videoExports > 0) return;
 			// Playing ends inline text editing (committing it) before the stage is disabled.
 			interaction?.endTextEdit();
 			batch(() => {
@@ -2395,6 +2577,9 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			interaction = null;
 			overlayElement = null;
 			destroyed = true;
+			// A running video export stops (rejects with an AbortError) and releases its encoders and renderer.
+			for (const abort of [...videoExportAborts]) abort(new DOMException('the editor was destroyed', 'AbortError'));
+			videoExportAborts.clear();
 			clock.destroy();
 			unsubscribeStore();
 			stateListeners.clear();
