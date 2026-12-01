@@ -53,10 +53,13 @@ to undo/redo (always with `history: 'external'`).
 		MAX_FONT_SIZE,
 		MIN_FONT_SIZE,
 		MIXED,
+		anyColorSlotBound,
 		createEditor,
 		cropBlocker,
 		findNode,
 		maskActionState,
+		placeholderVariableNames,
+		templatePlaceholder,
 		type AssetLoader,
 		type CFDocument,
 		type Editor,
@@ -78,6 +81,7 @@ to undo/redo (always with `history: 'external'`).
 	import Inspector from './Inspector.svelte';
 	import SvgColors from './SvgColors.svelte';
 	import LayersPanel from './LayersPanel.svelte';
+	import TemplatesPanel from './TemplatesPanel.svelte';
 	import { sameDocument } from './same-document.js';
 	import type { StudioEditorOptions, StudioTheme } from './types.js';
 
@@ -119,8 +123,8 @@ to undo/redo (always with `history: 'external'`).
 		 */
 		pageShortcuts?: boolean;
 		/**
-		 * Show the Elements and Layers panels (left) and the Inspector (right)
-		 * around the stage (CF-208). Default `true`; `false` keeps the stage
+		 * Show the Elements, Layers and Templates panels (left) and the Inspector
+		 * (right) around the stage (CF-208, CF-209). Default `true`; `false` keeps the stage
 		 * alone (the SVG colour group then sits in the header).
 		 */
 		panels?: boolean;
@@ -205,6 +209,20 @@ to undo/redo (always with `history: 'external'`).
 	/** `aria-pressed` of the Highlight toggle. */
 	const highlightPressed = $derived(textStyle?.background === MIXED ? 'mixed' : textStyle !== null && textStyle.background !== null ? 'true' : 'false');
 	const canStyleText = $derived(canEditSelection && textStyle !== null);
+	/**
+	 * Outside inline editing the Text colour writes `base.fill`: locked while a selected text binds it
+	 * to a colour variable (CF-209), since the binding would hide the edit.
+	 */
+	const textFillBound = $derived.by(() => {
+		const doc = snapshot?.document;
+		if (doc === undefined || (snapshot?.textEditing ?? null) !== null) return false;
+		return anyColorSlotBound(doc, selection.filter((id) => findNode(doc, id)?.node.type === 'text'), 'fill');
+	});
+	/** Placeholder names for the text toolbar's Insert placeholder (CF-209): keyboard-reachable with Alt+F10 during inline editing. */
+	const placeholderNames = $derived(snapshot ? placeholderVariableNames(snapshot.document) : []);
+	let placeholderChoice = $state('');
+	const placeholderName = $derived(placeholderNames.includes(placeholderChoice) ? placeholderChoice : (placeholderNames[0] ?? ''));
+	const canInsertPlaceholder = $derived(canEditSelection && (snapshot?.textEditing ?? null) !== null && placeholderName !== '');
 	const textToggles: readonly { key: TextToggle; label: 'bold' | 'italic' | 'underline' | 'strikethrough'; shortcut?: string }[] = [
 		{ key: 'bold', label: 'bold', shortcut: 'Control+B Meta+B' },
 		{ key: 'italic', label: 'italic', shortcut: 'Control+I Meta+I' },
@@ -390,6 +408,11 @@ to undo/redo (always with `history: 'external'`).
 
 	function styleText(patch: TextStylePatch): void {
 		editor?.setTextStyle(patch);
+	}
+
+	/** Insert the chosen `{{name}}` at the caret of the inline text session (focus returns to the text box). */
+	function insertPlaceholderAtCaret(): void {
+		if (placeholderName !== '') editor?.insertTemplatePlaceholder(placeholderName);
 	}
 
 	/** The size field's text for the current state (empty when mixed or nothing is targeted). */
@@ -752,7 +775,8 @@ to undo/redo (always with `history: 'external'`).
 					><span>{m.textColor}</span><input
 						type="color"
 						class="cf-studio__color"
-						disabled={!canStyleText}
+						disabled={!canStyleText || textFillBound}
+						title={textFillBound ? m.boundInSelection : undefined}
 						aria-label={textStyle?.fill === MIXED ? formatMessage(m.mixedField, { label: m.textColor }) : undefined}
 						value={colorValue(textStyle?.fill)}
 						onchange={(event) => styleText({ fill: (event.currentTarget as HTMLInputElement).value })}
@@ -776,6 +800,27 @@ to undo/redo (always with `history: 'external'`).
 					onmousedown={keepTextFocus}
 					onclick={toggleHighlight}>{m.highlight}</button
 				>
+				{#if placeholderNames.length > 0}
+					<label class="cf-studio__field"
+						><span>{m.placeholderField}</span><select
+							class="cf-studio__number cf-studio__placeholder"
+							disabled={!canInsertPlaceholder}
+							value={placeholderName}
+							data-cf-placeholder-choice=""
+							onchange={(event) => (placeholderChoice = (event.currentTarget as HTMLSelectElement).value)}
+						>
+							{#each placeholderNames as name (name)}<option value={name}>{templatePlaceholder(name)}</option>{/each}
+						</select></label
+					>
+					<button
+						type="button"
+						class="cf-studio__button"
+						disabled={!canInsertPlaceholder}
+						data-cf-toolbar-insert-placeholder=""
+						onmousedown={keepTextFocus}
+						onclick={insertPlaceholderAtCaret}>{m.insertPlaceholderGroup}</button
+					>
+				{/if}
 			</div>
 		{/if}
 		{#if svgTarget && !panels && editor}
@@ -819,6 +864,7 @@ to undo/redo (always with `history: 'external'`).
 					<div class="cf-studio__panel cf-studio__panel--left" data-cf-panel="left">
 						<ElementsPanel {editor} {messages} headingLevel={sectionLevel} />
 						<LayersPanel {editor} {messages} headingLevel={sectionLevel} />
+						<TemplatesPanel {editor} {messages} headingLevel={sectionLevel} />
 					</div>
 				{/if}
 				<!-- An SVG file (or SVG text) dropped on the stage imports it (CF-206). -->
@@ -996,6 +1042,11 @@ to undo/redo (always with `history: 'external'`).
 	.cf-studio__number {
 		width: 5em;
 		padding: 2px 6px;
+	}
+
+	.cf-studio__placeholder {
+		width: auto;
+		max-width: 12em;
 	}
 
 	.cf-studio__color {

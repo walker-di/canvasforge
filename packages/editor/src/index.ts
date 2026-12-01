@@ -22,8 +22,21 @@ export {
 	type SvgExportInput,
 	type SvgExportOptions,
 	type SvgExportOutput,
-	type SvgExportWarningInfo
+	type SvgExportWarningInfo,
+	type TemplateValues
 } from './editor.js';
+export {
+	anyColorSlotBound,
+	colorBinding,
+	defaultVariableValue,
+	imageAssets,
+	imageBinding,
+	placeholderVariableNames,
+	templateVariableRows,
+	variablesOfType,
+	type BindingValue,
+	type TemplateVariableRow
+} from './templates.js';
 export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
 export { withDataUrlAssets } from './svg.js';
 export {
@@ -68,6 +81,19 @@ export {
 export {
 	CommandError,
 	COLOR_FILTER_RANGES,
+	TemplateError,
+	VARIABLE_TYPES,
+	colorVarSlots,
+	isColor,
+	templatePlaceholder,
+	templateVariableUses,
+	variableNameIssue,
+	variableValueIssue,
+	type ColorVarSlot,
+	type ColorVars,
+	type VariableDef,
+	type VariableType,
+	type VariableUses,
 	MAX_SVG_RECOLOR_ENTRIES,
 	SVG_LIMITS,
 	SvgSanitizeError,

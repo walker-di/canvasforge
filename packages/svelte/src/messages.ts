@@ -1,4 +1,4 @@
-import type { BLEND_MODES, FILTER_TYPES, Node, Transition } from '@canvasforge/editor';
+import type { BLEND_MODES, FILTER_TYPES, Node, Transition, VariableType } from '@canvasforge/editor';
 
 /** Every transition kind of the document schema (`Scene.transitionIn.kind`). */
 export type TransitionKind = Transition['kind'];
@@ -16,7 +16,7 @@ export type BlendMode = (typeof BLEND_MODES)[number];
 export type FilterType = (typeof FILTER_TYPES)[number];
 
 /** Keys of {@link Messages} whose values are records (merged key by key by {@link resolveMessages}). */
-const NESTED = ['transitions', 'nodeTypes', 'elementKinds', 'blendModes', 'filterNames'] as const;
+const NESTED = ['transitions', 'nodeTypes', 'elementKinds', 'blendModes', 'filterNames', 'variableTypes'] as const;
 type NestedKey = (typeof NESTED)[number];
 
 /**
@@ -525,6 +525,98 @@ export interface Messages {
 	editFailed: string;
 	/** Option: none. */
 	noneOption: string;
+	/** Templates panel title (CF-209). */
+	templatesPanel: string;
+	/** Templates panel: what variables do. */
+	templatesHint: string;
+	/** Label of the new variable's name field. */
+	variableNameField: string;
+	/** Label of the new variable's type select. */
+	variableTypeField: string;
+	/** Button: add the variable. */
+	addVariable: string;
+	/** Label of a variable's default editor. Placeholder: `{name}`. */
+	variableDefault: string;
+	/** Label of the rename field. Placeholder: `{name}`. */
+	variableRename: string;
+	/** Visible text of the Rename button. */
+	renameShort: string;
+	/** Accessible name of the Rename button. Placeholder: `{name}`. */
+	renameVariable: string;
+	/** Visible text of the Remove button. */
+	removeShort: string;
+	/** Accessible name of the Remove button. Placeholder: `{name}`. */
+	removeVariable: string;
+	/** Visible text of the button that removes a used variable and writes its default into each use. */
+	removeInlineShort: string;
+	/** Accessible name of that button. Placeholder: `{name}`. */
+	removeVariableInline: string;
+	/** Button: close a question without doing anything. */
+	cancel: string;
+	/** Question when removing a used variable. Placeholders: `{name}`, `{count}`. */
+	variableInUse: string;
+	/** Visible text of the Declare button of a used but undeclared name. */
+	declareShort: string;
+	/** Accessible name of the Declare button. Placeholder: `{name}`. */
+	declareVariable: string;
+	/** Heading of the used but undeclared names. */
+	undeclaredHeading: string;
+	/** How often a variable is used. Placeholder: `{count}`. */
+	variableUses: string;
+	/** Empty state. Placeholder: `{example}` (a placeholder such as `{{name}}`). */
+	noVariables: string;
+	/** Preview toggle (draws the stage with the preview values; the document is unchanged). */
+	previewToggle: string;
+	/** Label of a variable's preview value. Placeholder: `{name}`. */
+	previewValue: string;
+	/** Preview image option: use the default. */
+	previewUseDefault: string;
+	/** Error: empty name. */
+	variableNameRequired: string;
+	/** Error: name syntax. */
+	invalidVariableName: string;
+	/** Error: name taken. Placeholder: `{name}`. */
+	variableNameTaken: string;
+	/** Error: text longer than allowed. */
+	invalidTextValue: string;
+	/** Image select option: no image. */
+	noImageOption: string;
+	/** Visible text of the image upload button. */
+	uploadImage: string;
+	/** Accessible name of the image upload button. Placeholder: `{name}`. */
+	uploadImageLabel: string;
+	/** `aria-label` of the insert-placeholder button group. */
+	insertPlaceholderGroup: string;
+	/** Accessible name of an insert-placeholder button. Placeholder: `{placeholder}`. */
+	insertPlaceholder: string;
+	/** Hint while no text is being edited. */
+	insertPlaceholderHint: string;
+	/** Status after adding a variable. Placeholder: `{name}`. */
+	variableAdded: string;
+	/** Status after removing a variable. Placeholder: `{name}`. */
+	variableRemoved: string;
+	/** Status after renaming a variable. Placeholders: `{from}`, `{to}`. */
+	variableRenamed: string;
+	/** Inspector: fill colour variable select. */
+	fieldFillVariable: string;
+	/** Inspector: stroke colour variable select. */
+	fieldStrokeVariable: string;
+	/** Inspector: text colour variable select. */
+	fieldTextFillVariable: string;
+	/** Inspector: image variable select. */
+	fieldImageVariable: string;
+	/** Inspector note of a bound slot. Placeholder: `{name}`. */
+	boundToVariable: string;
+	/** Inspector: the "no variable" option of a variable select. */
+	noVariableOption: string;
+	/** Inspector note when several elements are selected and one of them binds the slot (its colour fields are read-only). */
+	boundInSelection: string;
+	/** Templates panel: opacity field of a colour value. Placeholder: `{label}` (the colour field's label). */
+	variableOpacity: string;
+	/** Studio text toolbar: the placeholder select next to the Insert placeholder button ({@link Messages.insertPlaceholderGroup}). */
+	placeholderField: string;
+	/** Names of the variable types. */
+	variableTypes: Record<VariableType, string>;
 	/** Names of the Elements panel's element kinds (button text; `{element}` of {@link Messages.insertElement}). */
 	elementKinds: Record<ElementKind, string>;
 	/** Names of the blend modes (Inspector). */
@@ -533,7 +625,7 @@ export interface Messages {
 	filterNames: Record<FilterType, string>;
 }
 
-/** Partial overrides accepted by every component; the records (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`) are merged key by key. */
+/** Partial overrides accepted by every component; the records (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`) are merged key by key. */
 export type MessageOverrides = Partial<Omit<Messages, NestedKey>> & { [K in NestedKey]?: Partial<Messages[K]> };
 
 /** English messages (the default). */
@@ -811,6 +903,52 @@ export const en: Messages = Object.freeze({
 	lockedNote: 'Locked elements cannot be edited here. Unlock them first.',
 	editFailed: 'The change could not be applied: {error}',
 	noneOption: 'None',
+	templatesPanel: 'Templates',
+	templatesHint: 'Variables fill text placeholders, images and colours each time the template is used.',
+	variableNameField: 'New variable name',
+	variableTypeField: 'Type',
+	addVariable: 'Add variable',
+	variableDefault: 'Default of {name}',
+	variableRename: 'New name for {name}',
+	renameShort: 'Rename',
+	renameVariable: 'Rename {name}',
+	removeShort: 'Remove',
+	removeVariable: 'Remove {name}',
+	removeInlineShort: 'Remove, keep default',
+	removeVariableInline: 'Remove {name} and put its default in each place it is used',
+	cancel: 'Cancel',
+	variableInUse: '{name} is used {count} time(s). Remove it and put its default in each place?',
+	declareShort: 'Declare',
+	declareVariable: 'Declare {name}',
+	undeclaredHeading: 'Used but not declared',
+	variableUses: 'Used {count} time(s)',
+	noVariables: 'No variables yet. Add one here, or type a placeholder such as {example} in a text.',
+	previewToggle: 'Preview with values',
+	previewValue: 'Preview value of {name}',
+	previewUseDefault: 'Default',
+	variableNameRequired: 'Enter a name.',
+	invalidVariableName: 'A name starts with a letter or "_" and uses only letters, digits, "_", "." and "-".',
+	variableNameTaken: '{name} is already declared or used.',
+	invalidTextValue: 'Enter at most 20,000 characters.',
+	noImageOption: 'No image',
+	uploadImage: 'Upload…',
+	uploadImageLabel: 'Upload an image as the default of {name}',
+	insertPlaceholderGroup: 'Insert placeholder',
+	insertPlaceholder: 'Insert {placeholder} at the text caret',
+	insertPlaceholderHint: 'Edit a text on the stage to insert placeholders at the caret.',
+	variableAdded: 'Added {name}.',
+	variableRemoved: 'Removed {name}.',
+	variableRenamed: 'Renamed {from} to {to}.',
+	fieldFillVariable: 'Fill variable',
+	fieldStrokeVariable: 'Stroke variable',
+	fieldTextFillVariable: 'Text colour variable',
+	fieldImageVariable: 'Image variable',
+	boundToVariable: 'Bound to {name}: change its default in Templates.',
+	noVariableOption: 'None',
+	boundInSelection: 'A selected element takes this colour from a variable: select it alone to unbind it.',
+	variableOpacity: '{label}: opacity (%)',
+	placeholderField: 'Placeholder',
+	variableTypes: Object.freeze({ text: 'Text', image: 'Image', color: 'Colour' }),
 	elementKinds: Object.freeze({ rect: 'Rectangle', ellipse: 'Ellipse', polygon: 'Polygon', star: 'Star', line: 'Line', arrow: 'Arrow', text: 'Text', svg: 'SVG' }),
 	blendModes: Object.freeze({ normal: 'Normal', multiply: 'Multiply', screen: 'Screen', add: 'Add', overlay: 'Overlay' }),
 	filterNames: Object.freeze({ blur: 'Blur', color: 'Colour adjustment', color_matrix: 'Colour matrix', drop_shadow: 'Drop shadow', chroma_key: 'Chroma key' })
@@ -1091,6 +1229,52 @@ export const ja: Messages = Object.freeze({
 	lockedNote: 'ロックされた要素はここでは編集できません。先にロックを解除してください。',
 	editFailed: '変更を適用できませんでした: {error}',
 	noneOption: 'なし',
+	templatesPanel: 'テンプレート',
+	templatesHint: '変数は、テンプレートを使うたびにテキストのプレースホルダー、画像、色を埋めます。',
+	variableNameField: '新しい変数の名前',
+	variableTypeField: '種類',
+	addVariable: '変数を追加',
+	variableDefault: '{name} の既定値',
+	variableRename: '{name} の新しい名前',
+	renameShort: '名前を変更',
+	renameVariable: '{name} の名前を変更',
+	removeShort: '削除',
+	removeVariable: '{name} を削除',
+	removeInlineShort: '削除して既定値を残す',
+	removeVariableInline: '{name} を削除し、使われている箇所に既定値を入れる',
+	cancel: 'キャンセル',
+	variableInUse: '{name} は {count} か所で使われています。削除して各箇所に既定値を入れますか?',
+	declareShort: '宣言',
+	declareVariable: '{name} を宣言',
+	undeclaredHeading: '使われているが未宣言',
+	variableUses: '{count} か所で使用',
+	noVariables: '変数はまだありません。ここで追加するか、テキストに {example} のようなプレースホルダーを入力してください。',
+	previewToggle: '値でプレビュー',
+	previewValue: '{name} のプレビュー値',
+	previewUseDefault: '既定値',
+	variableNameRequired: '名前を入力してください。',
+	invalidVariableName: '名前は英字か「_」で始め、英数字・「_」・「.」・「-」だけを使います。',
+	variableNameTaken: '{name} はすでに宣言または使用されています。',
+	invalidTextValue: '20,000 文字以内で入力してください。',
+	noImageOption: '画像なし',
+	uploadImage: 'アップロード…',
+	uploadImageLabel: '{name} の既定値として画像をアップロード',
+	insertPlaceholderGroup: 'プレースホルダーを挿入',
+	insertPlaceholder: 'テキストのカーソル位置に {placeholder} を挿入',
+	insertPlaceholderHint: 'ステージでテキストを編集すると、カーソル位置にプレースホルダーを挿入できます。',
+	variableAdded: '{name} を追加しました。',
+	variableRemoved: '{name} を削除しました。',
+	variableRenamed: '{from} を {to} に名前変更しました。',
+	fieldFillVariable: '塗りの変数',
+	fieldStrokeVariable: '線の変数',
+	fieldTextFillVariable: '文字色の変数',
+	fieldImageVariable: '画像の変数',
+	boundToVariable: '{name} に連動しています。既定値はテンプレートで変更します。',
+	noVariableOption: 'なし',
+	boundInSelection: '選択中の要素にこの色を変数から取るものがあります。連動を解除するには、その要素だけを選択してください。',
+	variableOpacity: '{label}：不透明度（%）',
+	placeholderField: 'プレースホルダー',
+	variableTypes: Object.freeze({ text: 'テキスト', image: '画像', color: '色' }),
 	elementKinds: Object.freeze({ rect: '長方形', ellipse: '楕円', polygon: '多角形', star: '星', line: '線', arrow: '矢印', text: 'テキスト', svg: 'SVG' }),
 	blendModes: Object.freeze({ normal: '通常', multiply: '乗算', screen: 'スクリーン', add: '加算', overlay: 'オーバーレイ' }),
 	filterNames: Object.freeze({ blur: 'ぼかし', color: '色調補正', color_matrix: 'カラーマトリクス', drop_shadow: 'ドロップシャドウ', chroma_key: 'クロマキー' })
@@ -1371,6 +1555,52 @@ export const ptBR: Messages = Object.freeze({
 	lockedNote: 'Elementos bloqueados não podem ser editados aqui. Desbloqueie-os primeiro.',
 	editFailed: 'Não foi possível aplicar a alteração: {error}',
 	noneOption: 'Nenhum',
+	templatesPanel: 'Modelos',
+	templatesHint: 'As variáveis preenchem marcadores de texto, imagens e cores sempre que o modelo é usado.',
+	variableNameField: 'Nome da nova variável',
+	variableTypeField: 'Tipo',
+	addVariable: 'Adicionar variável',
+	variableDefault: 'Padrão de {name}',
+	variableRename: 'Novo nome para {name}',
+	renameShort: 'Renomear',
+	renameVariable: 'Renomear {name}',
+	removeShort: 'Remover',
+	removeVariable: 'Remover {name}',
+	removeInlineShort: 'Remover e manter o padrão',
+	removeVariableInline: 'Remover {name} e colocar o padrão em cada lugar onde é usada',
+	cancel: 'Cancelar',
+	variableInUse: '{name} é usada {count} vez(es). Remover e colocar o padrão em cada lugar?',
+	declareShort: 'Declarar',
+	declareVariable: 'Declarar {name}',
+	undeclaredHeading: 'Usadas mas não declaradas',
+	variableUses: 'Usada {count} vez(es)',
+	noVariables: 'Ainda não há variáveis. Adicione uma aqui ou digite um marcador como {example} em um texto.',
+	previewToggle: 'Pré-visualizar com valores',
+	previewValue: 'Valor de pré-visualização de {name}',
+	previewUseDefault: 'Padrão',
+	variableNameRequired: 'Digite um nome.',
+	invalidVariableName: 'Um nome começa com uma letra ou "_" e usa apenas letras, dígitos, "_", "." e "-".',
+	variableNameTaken: '{name} já está declarada ou em uso.',
+	invalidTextValue: 'Digite no máximo 20.000 caracteres.',
+	noImageOption: 'Sem imagem',
+	uploadImage: 'Enviar…',
+	uploadImageLabel: 'Enviar uma imagem como padrão de {name}',
+	insertPlaceholderGroup: 'Inserir marcador',
+	insertPlaceholder: 'Inserir {placeholder} no cursor do texto',
+	insertPlaceholderHint: 'Edite um texto no palco para inserir marcadores no cursor.',
+	variableAdded: '{name} adicionada.',
+	variableRemoved: '{name} removida.',
+	variableRenamed: '{from} renomeada para {to}.',
+	fieldFillVariable: 'Variável do preenchimento',
+	fieldStrokeVariable: 'Variável do contorno',
+	fieldTextFillVariable: 'Variável da cor do texto',
+	fieldImageVariable: 'Variável da imagem',
+	boundToVariable: 'Ligada a {name}: altere o padrão em Modelos.',
+	noVariableOption: 'Nenhuma',
+	boundInSelection: 'Um elemento selecionado usa esta cor de uma variável: selecione-o sozinho para desvinculá-lo.',
+	variableOpacity: '{label}: opacidade (%)',
+	placeholderField: 'Marcador',
+	variableTypes: Object.freeze({ text: 'Texto', image: 'Imagem', color: 'Cor' }),
 	elementKinds: Object.freeze({ rect: 'Retângulo', ellipse: 'Elipse', polygon: 'Polígono', star: 'Estrela', line: 'Linha', arrow: 'Seta', text: 'Texto', svg: 'SVG' }),
 	blendModes: Object.freeze({ normal: 'Normal', multiply: 'Multiplicação', screen: 'Tela', add: 'Adição', overlay: 'Sobreposição' }),
 	filterNames: Object.freeze({ blur: 'Desfoque', color: 'Ajuste de cor', color_matrix: 'Matriz de cor', drop_shadow: 'Sombra projetada', chroma_key: 'Chroma key' })
@@ -1381,7 +1611,7 @@ export const locales: Readonly<Record<'en' | 'ja' | 'pt-BR', Messages>> = Object
 
 /**
  * Merge overrides onto a base dictionary (default {@link en}). The records
- * (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`) are merged key by key; `undefined` values are ignored.
+ * (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`) are merged key by key; `undefined` values are ignored.
  */
 export function resolveMessages(overrides?: MessageOverrides, base: Messages = en): Messages {
 	if (!overrides) return base;

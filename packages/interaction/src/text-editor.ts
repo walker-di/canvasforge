@@ -91,6 +91,12 @@ export interface TextEditor {
 	setTextStyle(patch: TextStylePatch): boolean;
 	/** Toggle bold, italic, underline or strike on the selection (or the typing style). Refused during a composition. */
 	toggle(toggle: TextToggle): boolean;
+	/**
+	 * Replace the selection with plain `value` (CRLF normalised) as one edit,
+	 * like a paste, and put the caret after it (CF-209 placeholders). Refused
+	 * during a composition and for an empty value.
+	 */
+	insertText(value: string): boolean;
 	/** Step back through this session's edits. */
 	undo(): boolean;
 	/** Step forward again. */
@@ -340,6 +346,14 @@ export function createTextEditor(options: TextEditorOptions): TextEditor {
 		lastKind = null;
 		render();
 		changed();
+		return true;
+	}
+
+	function insertText(value: string): boolean {
+		if (composing || destroyed) return false;
+		const plain = normalizeNewlines(value);
+		if (plain.length === 0) return false;
+		edit(selection.start, selection.end, plain, 'other');
 		return true;
 	}
 
@@ -719,6 +733,7 @@ export function createTextEditor(options: TextEditorOptions): TextEditor {
 		styleState,
 		setTextStyle,
 		toggle,
+		insertText,
 		undo,
 		redo,
 		syncFromDom,

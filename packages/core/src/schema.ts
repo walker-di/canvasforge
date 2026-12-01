@@ -158,6 +158,23 @@ const textStyle = z.object({
 
 const variableRef = z.object({ var: z.string().min(1).max(80) });
 
+/** Longest variable name, UTF-16 code units. */
+export const MAX_VARIABLE_NAME_LENGTH = 80;
+/**
+ * A valid template variable name: `[A-Za-z_][A-Za-z0-9_.-]*`, at most
+ * {@link MAX_VARIABLE_NAME_LENGTH} characters (the names `{{ name }}`
+ * placeholders can carry). The editing commands enforce it; `parseDocument`
+ * enforces it for colour bindings only, so older documents stay valid.
+ */
+export const VARIABLE_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_.-]*$/u;
+const variableName = z.string().max(MAX_VARIABLE_NAME_LENGTH).regex(VARIABLE_NAME_PATTERN, 'expected a variable name');
+/** True when `value` is `#rrggbb` or `#rrggbbaa` (the schema's colour). */
+export function isColor(value: unknown): value is string {
+	return color.safeParse(value).success;
+}
+const strokeColorVars = z.object({ fill: variableName.optional(), stroke: variableName.optional() }).strict();
+const textColorVars = z.object({ fill: variableName.optional() }).strict();
+
 // The node tree is recursive through groups. `nodeSchema` is declared first
 // (lazily) so that `groupNode` can refer to it.
 const nodeSchema: z.ZodType<Node> = z.lazy(() => nodeUnion);
@@ -174,7 +191,8 @@ const shapeNode = z.object({
 	points: z.number().int().min(3).max(64).optional(),
 	innerRatio: unit.optional(),
 	fill: paint.optional(),
-	stroke: stroke.optional()
+	stroke: stroke.optional(),
+	colorVars: strokeColorVars.optional()
 });
 
 const pathNode = z.object({
@@ -182,7 +200,8 @@ const pathNode = z.object({
 	type: z.literal('path'),
 	d: z.string().min(1).max(200_000),
 	fill: paint.optional(),
-	stroke: stroke.optional()
+	stroke: stroke.optional(),
+	colorVars: strokeColorVars.optional()
 });
 
 const textNode = z
@@ -198,7 +217,8 @@ const textNode = z
 			align: z.enum(['left', 'center', 'right', 'justify']),
 			lineHeight: z.number().positive().max(10)
 		}),
-		base: textStyle
+		base: textStyle,
+		colorVars: textColorVars.optional()
 	})
 	.refine(
 		(node) =>
@@ -522,8 +542,21 @@ function semanticIssues(doc: CFDocument): ValidationIssue[] {
 				if ('assetId' in node) {
 					const ref = node.assetId;
 					if (typeof ref === 'string') needAsset(ref, `${nodePath}.assetId`);
-					else if (!(ref.var in doc.variables)) {
+					else if (!Object.hasOwn(doc.variables, ref.var)) {
 						issues.push({ path: `${nodePath}.assetId.var`, message: `unknown variable "${ref.var}"` });
+					} else if (doc.variables[ref.var]!.type !== 'image') {
+						issues.push({ path: `${nodePath}.assetId.var`, message: `variable "${ref.var}" is not an image variable` });
+					}
+				}
+				if ((node.type === 'shape' || node.type === 'path' || node.type === 'text') && node.colorVars) {
+					for (const [slot, name] of Object.entries(node.colorVars) as [string, string | undefined][]) {
+						if (name === undefined) continue;
+						const path = `${nodePath}.colorVars.${slot}`;
+						const def = Object.hasOwn(doc.variables, name) ? doc.variables[name] : undefined;
+						if (!def) issues.push({ path, message: `unknown variable "${name}"` });
+						else if (def.type !== 'color') issues.push({ path, message: `variable "${name}" is not a color variable` });
+						else if (!isColor(def.default)) issues.push({ path, message: `color variable "${name}" needs a #rrggbb or #rrggbbaa default` });
+						if (slot === 'stroke' && node.type !== 'text' && !node.stroke) issues.push({ path, message: 'a stroke binding needs a stroke' });
 					}
 				}
 				if (node.type === 'model3d' && node.source.kind === 'asset') {

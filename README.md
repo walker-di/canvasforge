@@ -12,6 +12,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 
 - **Document model**: `Document > Scene > Layer > Group > Node`, validated at runtime, with a published [JSON Schema](docs/schema/canvasforge-document-1.0.json).
 - **Editing**: resize, rotate, skew and crop handles, multi-select, smart guides, inline rich text with IME support, and Elements, Layers and Inspector panels (multi-selection edits, keyframes at the playhead).
+- **Templates**: text, image and colour variables (`{{headline}}` placeholders, image references, colour bindings) with a Templates panel that previews values on the stage without changing the document; exports and servers apply values with `applyTemplateVariables`.
 - **Rendering**: PixiJS v8 on the GPU; Three.js for glTF/GLB/OBJ models composed with 2D layers.
 - **Time**: multi-page slideshows, keyframes, scene transitions (including 3D ones), video and audio tracks.
 - **Export in the browser**: PNG, JPEG, WebP, vector SVG, PDF, MP4 and WebM.
@@ -23,7 +24,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 
 | Package | Purpose | State |
 |---|---|---|
-| `@canvasforge/core` | Schema, store and commands, timeline, effects, text layout, SVG sanitising, classification and recolour, `.cfz` bundles, templates | In progress |
+| `@canvasforge/core` | Schema, store and commands, timeline, effects, text layout, SVG sanitising, classification and recolour, `.cfz` bundles, templates and variables ([README](packages/core/README.md)) | In progress |
 | `@canvasforge/renderer-pixi` | Draws a document with PixiJS v8 (blur, colour, drop shadow and chroma key filters, masks, SVG as vectors or textures with recolour); PNG/JPEG/WebP export; single-node rasters for SVG export | In progress |
 | `@canvasforge/renderer-3d` | Three.js nodes | Planned |
 | `@canvasforge/interaction` | Selection, move/resize/rotate/skew handles, marquee, grouping, smart guides and snapping, non-destructive crop, use as mask / release mask, inline rich text editing with IME, and keyboard commands over a DOM overlay | In progress |

@@ -281,10 +281,14 @@ describe('<Studio> stage editing (CF-201)', () => {
 		page.getByRole('button', { name: 'Import SVG' }).element().focus();
 		await userEvent.tab();
 		expect(document.activeElement).toBe(page.getByRole('button', { name: 'Snap to guides' }).element());
-		// The Elements and Layers panels (CF-208) come next; the stage follows the layer tree's one tab stop.
+		// The Elements, Layers (CF-208) and Templates (CF-209) panels come next; the stage follows the
+		// Templates panel's last control, Add variable.
 		await userEvent.tab();
 		expect(host.querySelector('[data-cf-panel="left"]')!.contains(document.activeElement)).toBe(true);
 		host.querySelector<HTMLElement>('[data-cf-layers-tree] [tabindex="0"]')!.focus();
+		await userEvent.tab();
+		expect(host.querySelector('[data-cf-templates]')!.contains(document.activeElement)).toBe(true);
+		page.getByRole('button', { name: 'Add variable' }).element().focus();
 		await userEvent.tab();
 		expect(document.activeElement).toBe(editor.overlay);
 		expect(editor.overlay!.getAttribute('aria-label')).toMatch(/^Canvas editing area/);

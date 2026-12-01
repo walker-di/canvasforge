@@ -1,7 +1,7 @@
 // CF-207 toSVG in Node (no DOM): XML snapshots per node type and feature, determinism, output
 // safety with hostile documents, option errors and asset loading. Pixel parity with the renderer is
 // in parity.browser.test.ts / text-parity.browser.test.ts.
-import { createFixedMeasurer, parseXml, sanitizeSvgDetailed, type AssetRef, type Node, type TextStyle, type XmlElement } from '@canvasforge/core';
+import { applyTemplateVariables, createFixedMeasurer, parseXml, resolveTemplate, sanitizeSvgDetailed, type AssetRef, type Node, type TextStyle, type XmlElement } from '@canvasforge/core';
 import { describe, expect, it, vi } from 'vitest';
 import { SvgExportError, createOpenTypeMeasurer, documentFontFaces, toSVG, toSVGDetailed, type ToSvgOptions } from '../src/index.js';
 import { interRegular, notoJp } from './fonts.js';
@@ -152,6 +152,45 @@ describe('toSVG snapshots (one per node type and feature)', () => {
 		const svg = await toSVG(document, 's1', { measurer, variables: { name: 'Ada' } });
 		expect(svg).toContain('>Hi Ada<');
 		expectSafe(svg);
+	});
+
+	it('variables: colour variables with and without values (CF-209)', async () => {
+		// Literals are stale on purpose: the binding wins, as in the renderer.
+		const document = single(
+			[
+				shape('box', 'rect', { fill: '#ff0000', stroke: { color: '#ff0000', width: 2 }, colorVars: { fill: 'accent', stroke: 'edge' } }),
+				textNode('t', 'Hi {{name}}', { fontSize: 16, fill: '#ff0000' }, { colorVars: { fill: 'accent' } }, { y: 40 })
+			],
+			{
+				variables: {
+					accent: { type: 'color', default: '#00ff00' },
+					edge: { type: 'color', default: '#0000ff80' },
+					name: { type: 'text', default: 'there' }
+				}
+			}
+		);
+		const plain = await toSVG(document, 's1', { measurer });
+		expect(plain).toContain('#00ff00');
+		expect(plain).toContain('#0000ff');
+		expect(plain).not.toContain('#ff0000');
+		expect(plain).toContain('Hi {{name}}');
+		const filled = await toSVG(document, 's1', { measurer, variables: { accent: '#123456', edge: '#abcdef', name: 'Ada' } });
+		expect(filled).toContain('#123456');
+		expect(filled).toContain('#abcdef');
+		expect(filled).not.toContain('#00ff00');
+		expect(filled).toContain('>Hi Ada<');
+		expectSafe(filled);
+		// A document that already has values applied (the editor's export.svg with a preview, a
+		// render-server after applyTemplateVariables) keeps them: the template view must not reset
+		// the applied colours to the defaults.
+		const values = { accent: '#123456', edge: '#abcdef' };
+		for (const applied of [resolveTemplate(document, values), applyTemplateVariables(document, values)]) {
+			const out = await toSVG(applied, 's1', { measurer });
+			expect(out).toContain('#123456');
+			expect(out).toContain('#abcdef');
+			expect(out).not.toContain('#00ff00');
+		}
+		await expect(toSVG(document, 's1', { measurer, variables: { accent: 'green' } })).rejects.toMatchObject({ name: 'TemplateError', code: 'bad_value' });
 	});
 });
 

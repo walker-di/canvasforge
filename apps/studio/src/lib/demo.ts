@@ -114,7 +114,9 @@ function scene(id: string, name: string, background: string, children: Node[], e
  * not drawn; select the picture and use Release mask to see it). Scene 4
  * shows SVG (CF-206), all inline: a rocket icon drawn as vectors, the same
  * icon recoloured (select it to see its colours in the header), and a badge
- * with SVG text and a filter that is drawn as a texture.
+ * with SVG text and a filter that is drawn as a texture. Scene 1 is also a
+ * template (CF-209): `{{headline}}` text, the sun bound to the `accent` colour
+ * variable and a picture from the `photo` image variable.
  */
 export function demoDocument(fonts: DemoFonts): CFDocument {
 	return {
@@ -144,13 +146,32 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 			[DEMO_ICON_ASSET]: svgAsset(DEMO_ICON_ASSET, ICON_SVG),
 			[DEMO_BADGE_ASSET]: svgAsset(DEMO_BADGE_ASSET, BADGE_SVG)
 		},
-		variables: {},
+		// CF-209: the Cover scene is a template. Its title is `{{headline}}`, the sun's fill is bound to
+		// `accent` and the framed picture uses `photo`; the Templates panel's Preview shows other values.
+		variables: {
+			headline: { type: 'text', default: 'CanvasForge' },
+			accent: { type: 'color', default: '#ffb547' },
+			photo: { type: 'image', default: DEMO_PHOTO_ASSET }
+		},
 		scenes: [
 			scene('cover', 'Cover', '#101522', [
 				shape('cover-band', 'rect', 0, 520, W, 200, {
 					fill: { type: 'linear', angle: 0, stops: [{ offset: 0, color: '#3446c7' }, { offset: 1, color: '#9a3fc4' }] }
 				}),
-				shape('cover-sun', 'ellipse', 900, 120, 260, 260, { fill: '#ffb547' }),
+				shape('cover-sun', 'ellipse', 900, 120, 260, 260, { fill: '#ffb547', colorVars: { fill: 'accent' } }),
+				{
+					id: 'cover-photo',
+					name: 'Photo',
+					type: 'image',
+					visible: true,
+					locked: false,
+					transform: at(960, 560),
+					opacity: 1,
+					assetId: { var: 'photo' },
+					width: 240,
+					height: 135,
+					fit: 'cover'
+				},
 				// Rotated 18° about its centre (anchor 0.5, so x/y is the centre).
 				shape('cover-star', 'star', 1155, 465, 90, 90, {
 					fill: '#ffffff',
@@ -159,7 +180,7 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 					transform: at(1155, 465, { rotation: 18, anchorX: 0.5, anchorY: 0.5 })
 				}),
 				group('cover-heading', 'Heading', [
-					text('cover-title', 'CanvasForge', 96, 200, 800, 112, 700, '#ffffff'),
+					text('cover-title', '{{headline}}', 96, 200, 800, 112, 700, '#ffffff'),
 					// Styled runs (CF-204): "open-source" bold and white, "video" underlined, so the text toolbar shows mixed states.
 					text('cover-subtitle', 'An open-source engine for design and video editors', 100, 350, 760, 36, 400, '#c9d1e6', 'left', [
 						{ start: 3, end: 14, style: { fontWeight: 700, fill: '#ffffff' } },

@@ -39,7 +39,7 @@ export interface Keyframe<T> {
 
 export type Animatable<T> = T | { keyframes: Keyframe<T>[] };
 
-/** Reference to a template variable, replaced before rendering. */
+/** Reference to an `image` template variable (`ImageNode.assetId`), replaced before rendering. */
 export interface Var {
 	var: string;
 }
@@ -68,9 +68,50 @@ export interface FontRef {
 	assetId: Id;
 }
 
+/**
+ * A template variable (RF-10, CF-209), declared in `CFDocument.variables`
+ * under its name (`[A-Za-z_][A-Za-z0-9_.-]*`, at most 80 characters).
+ *
+ * - `text`: replaces `{{ name }}` placeholders in `TextNode.text`. `default`
+ *   is any text (at most 20,000 characters).
+ * - `image`: `ImageNode.assetId = { var: name }`. `default` is the id of an
+ *   asset in `CFDocument.assets` (`""` means "no image yet"; the node then
+ *   draws a placeholder).
+ * - `color`: a colour slot bound through a node's `colorVars`
+ *   (see {@link ColorVars}). `default` is `#rrggbb` or `#rrggbbaa` whenever
+ *   a node binds the variable.
+ */
 export interface VariableDef {
 	type: 'text' | 'image' | 'color';
 	default: string;
+}
+
+/** Variable types, in display order. */
+export const VARIABLE_TYPES = ['text', 'image', 'color'] as const;
+export type VariableType = (typeof VARIABLE_TYPES)[number];
+
+/** A colour slot a node can bind to a colour variable (see {@link ColorVars}). */
+export type ColorVarSlot = 'fill' | 'stroke';
+
+/**
+ * Colour variable bindings of a node (CF-209): slot -> name of a `color`
+ * variable. The variable's value (a template value, else its default)
+ * replaces the slot when the document is rendered or exported:
+ *
+ * - `fill` of a shape or path: the solid `fill` (a gradient is replaced too);
+ * - `stroke` of a shape or path: `stroke.color` (the node must have a stroke);
+ * - `fill` of a text node: `base.fill` (runs with their own `fill` keep it).
+ *
+ * The literal colour in the slot stays in the document: the editing commands
+ * keep it equal to the variable's default (binding, changing the default and
+ * unbinding write it), so tools that ignore templates still see the colour
+ * the template shows by default. A binding wins over a stale literal.
+ * Chosen over `{ var }` inside `Paint`/`Color` so that every reader of
+ * `fill`, `stroke.color` and `base.fill` keeps reading a colour.
+ */
+export interface ColorVars {
+	fill?: string | undefined;
+	stroke?: string | undefined;
 }
 
 export const FPS_VALUES = [24, 25, 30, 50, 60] as const;
@@ -328,6 +369,8 @@ export interface ShapeNode extends NodeBase {
 	innerRatio?: number | undefined;
 	fill?: Paint | undefined;
 	stroke?: Stroke | undefined;
+	/** Colour variable bindings of `fill` and `stroke` (CF-209, {@link ColorVars}). */
+	colorVars?: ColorVars | undefined;
 }
 
 export interface PathNode extends NodeBase {
@@ -335,6 +378,8 @@ export interface PathNode extends NodeBase {
 	d: string;
 	fill?: Paint | undefined;
 	stroke?: Stroke | undefined;
+	/** Colour variable bindings of `fill` and `stroke` (CF-209, {@link ColorVars}). */
+	colorVars?: ColorVars | undefined;
 }
 
 export interface TextNode extends NodeBase {
@@ -346,6 +391,8 @@ export interface TextNode extends NodeBase {
 	runs: TextRun[];
 	paragraph: ParagraphStyle;
 	base: TextStyle;
+	/** Colour variable binding of `base.fill` (CF-209, {@link ColorVars}; only `fill`). */
+	colorVars?: Pick<ColorVars, 'fill'> | undefined;
 }
 
 export interface ImageNode extends NodeBase {

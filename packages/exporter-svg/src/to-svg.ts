@@ -7,6 +7,7 @@
 import {
 	PathDataError,
 	applyTemplateVariables,
+	resolveTemplate,
 	cameraTransform,
 	clampCornerRadius,
 	colorAdjustmentMatrix,
@@ -189,7 +190,13 @@ export interface ToSvgOptions {
 	 * does). Default `false`: the whole scene canvas, like `renderScene`.
 	 */
 	camera?: boolean;
-	/** Template values (core `applyTemplateVariables`) applied before export. Default: none (text is drawn as written, image variables use their defaults, like the renderer). */
+	/**
+	 * Template values (core `applyTemplateVariables`, strict: a value that does
+	 * not fit its variable rejects with core `TemplateError`) applied before
+	 * export. Default: none, the template view of the renderer (core
+	 * `resolveTemplate(doc, null)`): text is drawn as written, image variables
+	 * and colour bindings use their defaults.
+	 */
 	variables?: Record<string, string>;
 	/** Output `width` attribute, px; default the scene width. The `viewBox` stays the scene, so the scene is stretched (like a renderer of that size). */
 	width?: number;
@@ -1345,7 +1352,7 @@ export function fontFaceProblem(face: SvgFontFace): string | undefined {
  */
 export async function toSVGDetailed(doc: CFDocument, sceneId: string, options: ToSvgOptions = {}): Promise<SvgExportResult> {
 	validateOptions(options);
-	const source = options.variables ? applyTemplateVariables(doc, options.variables) : doc;
+	const source = options.variables ? applyTemplateVariables(doc, options.variables) : resolveTemplate(doc, null);
 	const scene = source.scenes.find((candidate) => candidate.id === sceneId);
 	if (!scene) throw new SvgExportError('unknown_scene', `scene "${sceneId}" is not in the document`);
 	const exporter = new Exporter(source, scene, options.localMs ?? 0, options);

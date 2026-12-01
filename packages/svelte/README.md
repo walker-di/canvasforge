@@ -1,6 +1,6 @@
 # @canvasforge/svelte
 
-Svelte 5 (runes) bindings for CanvasForge (plan §2.11, CF-107, CF-201, CF-202, CF-203, CF-204, CF-205, CF-206, CF-207, CF-208): a stage with direct manipulation (selection, handles, smart guides, crop, inline text editing, marquee, grouping), SVG import and recolour, Elements, Layers and Inspector panels, a scene strip, a playback bar and a minimal `<Studio>` shell over the framework-free [`@canvasforge/editor`](../editor/README.md) controller.
+Svelte 5 (runes) bindings for CanvasForge (plan §2.11, CF-107, CF-201, CF-202, CF-203, CF-204, CF-205, CF-206, CF-207, CF-208, CF-209): a stage with direct manipulation (selection, handles, smart guides, crop, inline text editing, marquee, grouping), SVG import and recolour, Elements, Layers, Inspector and Templates panels, a scene strip, a playback bar and a minimal `<Studio>` shell over the framework-free [`@canvasforge/editor`](../editor/README.md) controller.
 
 Peer dependencies: `svelte` `^5.0.0` and `pixi.js` `^8.23.0`. Components ship as `.svelte` files with `<script lang="ts">` (Svelte 5 compiles TypeScript natively), resolved through the `svelte` export condition like other Svelte libraries.
 
@@ -23,7 +23,7 @@ Peer dependencies: `svelte` `^5.0.0` and `pixi.js` `^8.23.0`. Components ship as
 
 | Component | Props | |
 |---|---|---|
-| `<Studio>` | `document`, `assets`, `fonts?`, `messages?`, `theme?` (`'light' \| 'dark' \| 'auto'`), `onchange?(doc)`, `options?` (other `createEditor` options), `bind:editor?`, `actions?` (snippet at the end of the header), `headingLevel?` (1-6, default 2), `pageShortcuts?` (default `false`), `panels?` (default `true`) | Header bar (title, Undo, Redo, Export PNG, Export JSON, Export SVG when `options.svgExporter` is set; Group, Ungroup, Use as mask, Release mask and Delete selected, enabled by the stage selection while paused, moving focus to the stage when they disable themselves; a "Snap to guides" toggle button (`aria-pressed`, disabled while playing); a status row with two live regions, one for export and document errors, one announcing the selection), the Elements and Layers panels on the left, the stage, the Inspector on the right (CF-208; `panels={false}` leaves the stage alone), the playback bar and the scene strip. Below 900 px of width the panels move under the stage, side by side; below 560 px they stack. Creates the editor on mount and destroys it on unmount. Fills its parent's height. Renders no page landmarks (`header`, `main`, `footer`) so it fits inside a host layout; the title is an `h{headingLevel}`. |
+| `<Studio>` | `document`, `assets`, `fonts?`, `messages?`, `theme?` (`'light' \| 'dark' \| 'auto'`), `onchange?(doc)`, `options?` (other `createEditor` options), `bind:editor?`, `actions?` (snippet at the end of the header), `headingLevel?` (1-6, default 2), `pageShortcuts?` (default `false`), `panels?` (default `true`) | Header bar (title, Undo, Redo, Export PNG, Export JSON, Export SVG when `options.svgExporter` is set; Group, Ungroup, Use as mask, Release mask and Delete selected, enabled by the stage selection while paused, moving focus to the stage when they disable themselves; a "Snap to guides" toggle button (`aria-pressed`, disabled while playing); a status row with two live regions, one for export and document errors, one announcing the selection), the Elements, Layers and Templates panels on the left, the stage, the Inspector on the right (CF-208; `panels={false}` leaves the stage alone), the playback bar and the scene strip. Below 900 px of width the panels move under the stage, side by side; below 560 px they stack. Creates the editor on mount and destroys it on unmount. Fills its parent's height. Renders no page landmarks (`header`, `main`, `footer`) so it fits inside a host layout; the title is an `h{headingLevel}`. |
 | `<Stage>` | `editor`, `zoom?` (default `'fit'`), `messages?` | Moves `editor.canvas` and the editor's selection overlay into itself on a checkerboard backdrop. `role="group"` with an `aria-label` naming the active scene; the overlay inside is focusable (Tab reaches it) and shows a focus ring outside the canvas, on the stage backdrop. The canvas fits inside a 32 px margin, so selection handles and the rotate handle of a node at the canvas edge stay on screen. Fills its flex parent; it needs a definite size, because `'fit'` measures it. |
 | `<SceneStrip>` | `editor`, `messages?` | Scenes with number, name, duration and transition. Click, Enter or Space selects; Left/Right/Home/End move focus (roving tabindex, one tab stop); `aria-current="true"` on the active scene. Add, Duplicate, Delete (disabled on the last scene), Move left/right act on the active scene. |
 | `<PlaybackBar>` | `editor`, `messages?` | Play/Pause, `current / total` timecode and a range input over the document time (step = one frame). |
@@ -31,6 +31,7 @@ Peer dependencies: `svelte` `^5.0.0` and `pixi.js` `^8.23.0`. Components ship as
 | `<ElementsPanel>` | `editor?`, `messages?`, `defaults?` (`ElementDefaults`), `headingLevel?` (default 3) | Insert buttons (CF-208), see below. |
 | `<LayersPanel>` | `editor?`, `messages?`, `headingLevel?` | The active scene as a tree (CF-208), see below. |
 | `<Inspector>` | `editor?`, `messages?`, `headingLevel?` | Properties of the selection, or of the scene and document (CF-208), see below. |
+| `<TemplatesPanel>` | `editor?`, `messages?`, `headingLevel?` | Template variables and preview (CF-209), see below. |
 | `<NumberField>`, `<ColorField>`, `<SvgColors>` | see the components | The Inspector's labelled number field (commit on Enter or blur, Escape reverts, arrows step, clamped, `aria-invalid` for text that is not a number), colour field and SVG recolour group, for custom panels. |
 
 `<Studio>` updates: `onchange(doc)` runs after every committed change (commands, undo, redo, direct store edits, and once per stage drag when it commits; the live updates during a drag are not reported). A new `document` prop that is not the document last reported replaces the editor's document (`replaceDocument`, history reset); passing back what `onchange` gave is a no-op. The editor works on a copy of the prop (`$state.snapshot`), so `$state` and `$state.raw` documents both work and the host's object is never frozen; the documents `onchange` reports are new and deep-frozen. A document the editor refuses (for example one without scenes) leaves the editor as it was and shows the error in the header status line.
@@ -75,11 +76,43 @@ Performance: with 300 elements and one selected, a transform transaction updates
 
 Narrow layouts: below 900 px wide (container query on the Studio) the panels sit side by side under the stage, below 560 px stacked; they keep at least 280 px (320 px and 420 px on phones) and scroll inside, and the Studio body scrolls when stage and panels do not fit.
 
+## Templates (CF-209)
+
+`<TemplatesPanel>` takes the editor from `useEditor()` or its `editor` prop, like the other panels, so it works on its own:
+
+```svelte
+<EditorProvider {editor}>
+	<TemplatesPanel />
+</EditorProvider>
+```
+
+It lists the document's variables (core templates, see the [core README](../core/README.md#templates-cf-209)). Each row shows the name, the type and how often it is used, with an editor for the default value that fits the type:
+
+- text: a text field;
+- colour: a `<ColorField>`, which also rewrites every bound colour, and an opacity field (`#rrggbbaa`); the picker keeps the value's alpha;
+- image: a picker over the document's image assets, plus Upload (PNG, JPEG, GIF or WebP, through `editor.setImageVariableFile`). "No image" is offered only while no element uses the variable.
+
+Names used in the document but not declared (placeholders such as `{{headline}}`) are listed below the variables. One click on Declare declares a name with the type its uses suggest.
+
+- **Add, Rename and Remove** check the name against the placeholder grammar and existing names. An invalid name or value is marked `aria-invalid`, with its error linked by `aria-errormessage` and kept outside the field's label, and is never written. Remove is refused while the variable is in use; the panel then offers "Remove, keep default", which writes the default into every use.
+- **Preview with values** (a checkbox) shows a preview value for each variable. The stage draws those values through `editor.setTemplatePreview`, which never changes the document or the undo history. While a text is edited inline, its box shows the raw placeholders. Export PNG and Export SVG draw the preview; Export JSON never includes it.
+- **Insert placeholder** inserts `{{name}}` at the caret of the text being edited. The session stays open, because the buttons sit in a `data-cf-text-toolbar` group. With one text element selected and no session open, it inserts at the end of that text. From the keyboard, `<Studio>`'s text toolbar has the same names in a Placeholder select and an Insert placeholder button: press Alt+F10 in the text box, Tab to them and press Enter to insert at the caret.
+
+Bindings are in the `<Inspector>`, for one selected element at a time:
+
+- Fill variable and Stroke variable on shapes and paths;
+- Text colour variable on text;
+- Image variable on images.
+
+Choosing a variable binds the element and writes the default as its colour. Choosing "None" unbinds it and keeps the colour. A bound field is disabled and says "Bound to {name}". The controls that would write a bound slot's colour (fill type, fill colour, fill opacity, the Stroke checkbox, stroke colour, text fill outside inline editing, and `<Studio>`'s toolbar Text colour) are also disabled when several elements are selected and any of them binds that slot; a note says to select the element alone to unbind it.
+
+Every change is one undo step. Strings are in `en`, `ja` and `pt-BR` (the `variableTypes` record merges key by key).
+
 ## Helpers
 
 - `setEditorContext(editor)` / `useEditor()`: Svelte context; `useEditor()` throws when no ancestor provided an editor.
 - `editorState(editor)`: `{ current }`, reactive in runes code (`svelte/store`'s `fromStore`). Inside a component `$editor` works too, because `editor.subscribe` follows the store contract.
-- `en` (default), `ja`, `ptBR`, `locales` (`{ en, ja, 'pt-BR' }`): every visible string and `aria-label`. Components take partial overrides (`MessageOverrides`; the records `transitions`, `nodeTypes`, `elementKinds`, `blendModes` and `filterNames` merge key by key). `resolveMessages(overrides, base?)` and `formatMessage(template, values)` are exported.
+- `en` (default), `ja`, `ptBR`, `locales` (`{ en, ja, 'pt-BR' }`): every visible string and `aria-label`. Components take partial overrides (`MessageOverrides`; the records `transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames` and `variableTypes` merge key by key). `resolveMessages(overrides, base?)` and `formatMessage(template, values)` are exported.
 
 ## Theming
 
@@ -94,4 +127,4 @@ Pure CSS custom properties, no Tailwind: `--cf-bg`, `--cf-panel`, `--cf-ink`, `-
 
 ## Not yet
 
-Scene thumbnails in the strip (follow-up); importing an SVG at the drop point (it is centred in the view), several files per import, recolouring gradients as a whole and `currentColor`; font family and letter-spacing controls in the header text group (the Inspector has them); Inspector sections for video, 3D and animation (keyframe list, effects), gradient stops added or removed in the Inspector, filters edited over several elements at once; timeline tracks, board, ekonte and animatic views (later milestones).
+Scene thumbnails in the strip (follow-up); importing an SVG at the drop point (it is centred in the view), several files per import, recolouring gradients as a whole and `currentColor`; font family and letter-spacing controls in the header text group (the Inspector has them); Inspector sections for video, 3D and animation (keyframe list, effects), gradient stops added or removed in the Inspector, filters edited over several elements at once; template bindings over several elements at once, colour variables on styled text runs and image uploads for preview values (preview picks existing assets); timeline tracks, board, ekonte and animatic views (later milestones).

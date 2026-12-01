@@ -67,6 +67,12 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		sampleNumber,
 		valueField,
 		valueFieldEdits,
+		anyColorSlotBound,
+		colorBinding,
+		imageBinding,
+		variablesOfType,
+		type BindingValue,
+		type ColorVarSlot,
 		type Editor,
 		type Filter,
 		type GradientPaint,
@@ -348,6 +354,33 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 
 	const tint = $derived(vf('tint'));
 
+	// Template variable bindings (CF-209), for one element at a time.
+	const colorVariables = $derived(variablesOfType(document, 'color'));
+	const imageVariables = $derived(variablesOfType(document, 'image'));
+	const painted1 = $derived(single && (single.type === 'shape' || single.type === 'path') ? single : undefined);
+	const fillBinding = $derived(painted1 ? colorBinding(document, [painted1.id], 'fill') : undefined);
+	const strokeBinding = $derived(painted1?.stroke ? colorBinding(document, [painted1.id], 'stroke') : undefined);
+	const textFillBinding = $derived(single?.type === 'text' ? colorBinding(document, [single.id], 'fill') : undefined);
+	const imageVariable = $derived(single?.type === 'image' ? imageBinding(document, [single.id]) : undefined);
+	const isBound = (binding: { value: BindingValue } | undefined): boolean => typeof binding?.value === 'string' && binding.value !== MIXED;
+	// A slot bound on ANY selected element locks the controls that write its literal (the binding
+	// would hide the edit), for one element or several. Shapes/paths and texts are counted apart.
+	const paintedIds = $derived(nodes.filter((node) => node.type === 'shape' || node.type === 'path').map((node) => node.id));
+	const textIds = $derived(nodes.filter((node) => node.type === 'text').map((node) => node.id));
+	const fillBound = $derived(anyColorSlotBound(document, paintedIds, 'fill'));
+	const strokeBound = $derived(anyColorSlotBound(document, paintedIds, 'stroke'));
+	const textFillBound = $derived(anyColorSlotBound(document, textIds, 'fill'));
+
+	function bindColor(slot: ColorVarSlot, name: string | null): void {
+		const node = single;
+		if (node) run(() => editor.commands.bindColorVariable(node.id, slot, name));
+	}
+
+	function bindImage(name: string | null): void {
+		const node = single;
+		if (node) run(() => editor.commands.bindImageVariable(node.id, name));
+	}
+
 	// Filters ----------------------------------------------------------------
 
 	const filters = $derived(single?.filters ?? []);
@@ -485,7 +518,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	}
 </script>
 
-{#snippet num(key: NumberFieldKey, label: string)}
+{#snippet num(key: NumberFieldKey, label: string, off: boolean = false)}
 	{@const field = numberField(document, nodes, key, sampleMs)}
 	{#if field}
 		{@const spec = NUMBER_FIELDS[key]}
@@ -497,7 +530,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			step={spec.step}
 			integer={spec.integer ?? false}
 			display={spec.display ?? 1}
-			disabled={playing || field.locked}
+			disabled={playing || field.locked || off}
 			mixedText={m.mixed}
 			invalidText={invalidText(label)}
 			keyframed={field.keyframed}
@@ -557,6 +590,32 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			onchange={(event) => onchange((event.currentTarget as HTMLInputElement).value)}
 		/>
 	</label>
+{/snippet}
+
+{#snippet binding(label: string, current: { value: BindingValue } | undefined, names: readonly string[], key: string, onchange: (name: string | null) => void)}
+	{#if current && (names.length > 0 || isBound(current))}
+		{@const value = typeof current.value === 'string' ? current.value : ''}
+		<div class="cf-inspector__field">
+			<label class="cf-inspector__label" for="{uid}-bind-{key}">{label}</label>
+			<select
+				id="{uid}-bind-{key}"
+				class="cf-inspector__select"
+				disabled={playing || allLocked}
+				value={value}
+				data-cf-bind={key}
+				aria-describedby={isBound(current) ? `${uid}-bound-${key}` : undefined}
+				onchange={(event) => {
+					const raw = (event.currentTarget as HTMLSelectElement).value;
+					onchange(raw === '' ? null : raw);
+				}}
+			>
+				<option value="">{m.noVariableOption}</option>
+				{#each names as name (name)}<option value={name}>{name}</option>{/each}
+				{#if value !== '' && !names.includes(value)}<option {value}>{value}</option>{/if}
+			</select>
+		</div>
+		{#if isBound(current)}<p id="{uid}-bound-{key}" class="cf-inspector__note cf-inspector__field--wide">{formatMessage(m.boundToVariable, { name: value })}</p>{/if}
+	{/if}
 {/snippet}
 
 {#snippet section(title: string, key: string)}
@@ -707,19 +766,21 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 							{ value: 'linear', label: m.fillLinear },
 							{ value: 'radial', label: m.fillRadial }
 						],
-						playing || paintLocked,
+						playing || paintLocked || fillBound,
 						setFillType
 					)}
+					{@render binding(m.fieldFillVariable, fillBinding, colorVariables, 'fill', (name) => bindColor('fill', name))}
+					{#if !single && fillBound}<p class="cf-inspector__note cf-inspector__field--wide" data-cf-bound-in-selection="fill">{m.boundInSelection}</p>{/if}
 					{#if fillType === 'solid'}
 						{@const fill = vf('fill')}
 						<ColorField
 							label={m.fieldFillColor}
 							value={fill?.value}
 							mixedLabel={mixedLabel(m.fieldFillColor)}
-							disabled={playing || paintLocked}
+							disabled={playing || paintLocked || fillBound}
 							oninput={(color) => editValue('fill', color, true)}
 						/>
-						{@render num('fillAlpha', m.fieldFillAlpha)}
+						{@render num('fillAlpha', m.fieldFillAlpha, fillBound)}
 					{:else if fillType === 'linear' || fillType === 'radial'}
 						{#if sharedGradient}
 							{@const gradient = sharedGradient}
@@ -764,15 +825,17 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			<section class="cf-inspector__section" aria-labelledby="{uid}-stroke" data-cf-section="stroke">
 				{@render section(m.strokeSection, 'stroke')}
 				<div class="cf-inspector__grid">
-					{@render checkbox(m.fieldStroke, stroked, playing || paintLocked, (on) => editValue('strokeColor', on ? '#000000' : 'none'))}
+					{@render checkbox(m.fieldStroke, stroked, playing || paintLocked || strokeBound, (on) => editValue('strokeColor', on ? '#000000' : 'none'))}
+					{#if !single && strokeBound}<p class="cf-inspector__note cf-inspector__field--wide" data-cf-bound-in-selection="stroke">{m.boundInSelection}</p>{/if}
 					{#if stroked !== false && strokeColor}
 						<ColorField
 							label={m.fieldStrokeColor}
 							value={strokeColor.value === 'none' ? undefined : strokeColor.value}
 							mixedLabel={mixedLabel(m.fieldStrokeColor)}
-							disabled={playing || paintLocked}
+							disabled={playing || paintLocked || strokeBound}
 							oninput={setStrokeColor}
 						/>
+						{@render binding(m.fieldStrokeVariable, strokeBinding, colorVariables, 'stroke', (name) => bindColor('stroke', name))}
 						{@render num('strokeWidth', m.fieldStrokeWidth)}
 						{@const dash = vf('strokeDash')}
 						<!-- Hint and error sit outside the <label>, so they are never part of the field's name. -->
@@ -855,9 +918,11 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 						label={m.fieldTextFill}
 						value={style.fill}
 						mixedLabel={mixedLabel(m.fieldTextFill)}
-						disabled={playing || allLocked}
+						disabled={playing || allLocked || (textEditing === null && textFillBound)}
 						onchange={(fill) => styleText({ fill })}
 					/>
+					{#if textEditing === null}{@render binding(m.fieldTextFillVariable, textFillBinding, colorVariables, 'text-fill', (name) => bindColor('fill', name))}{/if}
+					{#if textEditing === null && !single && textFillBound}<p class="cf-inspector__note cf-inspector__field--wide" data-cf-bound-in-selection="text-fill">{m.boundInSelection}</p>{/if}
 					<NumberField
 						label={m.fieldLetterSpacing}
 						value={style.letterSpacing}
@@ -903,6 +968,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 						playing || allLocked,
 						(fit) => editValue('fit', fit)
 					)}
+					{@render binding(m.fieldImageVariable, imageVariable, imageVariables, 'image', bindImage)}
 					{@render checkbox(m.fieldTintOn, tinted, playing || allLocked, (on) => editValue('tint', on ? '#ffffff' : 'none'))}
 					{#if tinted !== false && tint}
 						<ColorField

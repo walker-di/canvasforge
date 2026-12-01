@@ -77,7 +77,8 @@ export type FakeCall =
 	| { kind: 'renderScene'; sceneId: string; localMs: number; hideGuides: boolean }
 	| { kind: 'resize'; width: number; height: number }
 	| { kind: 'extract'; format: string; scale: number }
-	| { kind: 'setHiddenNodes'; ids: string[] };
+	| { kind: 'setHiddenNodes'; ids: string[] }
+	| { kind: 'setTemplateValues'; values: Readonly<Record<string, string>> | null };
 
 interface Deferred {
 	resolve(): void;
@@ -122,6 +123,7 @@ export function fakeRendererFactory(): { factory: (options: RendererOptions) => 
 		};
 		const calls: FakeCall[] = [];
 		let hidden: string[] = [];
+		let templateValues: Readonly<Record<string, string>> | null = null;
 		const render = (call: FakeCall): Promise<void> => {
 			if (fake.destroyed) return Promise.reject(new Error('renderer destroyed'));
 			calls.push(call);
@@ -175,6 +177,11 @@ export function fakeRendererFactory(): { factory: (options: RendererOptions) => 
 				calls.push({ kind: 'setHiddenNodes', ids: [...hidden] });
 			},
 			hiddenNodes: () => [...hidden],
+			setTemplateValues(values) {
+				templateValues = values;
+				calls.push({ kind: 'setTemplateValues', values });
+			},
+			templateValues: () => templateValues,
 			whenReady: () => Promise.resolve(),
 			resize(width, height) {
 				calls.push({ kind: 'resize', width, height });

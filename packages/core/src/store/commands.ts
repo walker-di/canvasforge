@@ -5,6 +5,7 @@ import {
 	MIN_SCENE_DURATION_MS,
 	documentFieldIssues,
 	filterSchema,
+	isColor,
 	layerFieldIssues,
 	nodeIssues,
 	sceneFieldIssues,
@@ -30,8 +31,11 @@ import type { CFDraft, DocumentStore } from './store.js';
  * node or audio track id already in the document.
  */
 
-/** Error codes thrown by commands. */
-export type CommandErrorCode = 'not_found' | 'invalid' | 'last_scene' | 'mixed_parents' | 'not_ungroupable';
+/**
+ * Error codes thrown by commands. `in_use`: a template variable cannot be
+ * removed or retyped while the document uses it (CF-209).
+ */
+export type CommandErrorCode = 'not_found' | 'invalid' | 'last_scene' | 'mixed_parents' | 'not_ungroupable' | 'in_use';
 
 /** Thrown by a command on misuse. State is never changed when it is thrown. */
 export class CommandError extends Error {
@@ -629,6 +633,8 @@ export function removeNodes(store: DocumentStore, ids: string[]): void {
  * `transform` a plain object. `filters` is validated like {@link setFilters}
  * (schema ranges, at most `MAX_FILTERS`), and `mask` (after the one-level merge)
  * like {@link setMask}: `{ nodeId, inverse? }` whose target passes {@link maskBlocker}.
+ * Colour variable bindings (`colorVars`) are validated and a bound stroke that
+ * is removed loses its binding (see `settleColorVars`).
  *
  * Label `opts.label ?? "set-props"`, target `opts.target ?? id`, so rapid
  * edits of one node (dragging a slider) coalesce into one undo step.
@@ -649,6 +655,8 @@ export function setNodeProps(
 	checkNodeFields(patch);
 	if (patch['filters'] !== undefined) checkFilters(patch['filters']);
 	if (patch['mask'] !== undefined) checkMaskPatch(store.get(), id, current['mask'], patch['mask']);
+	const mergedNode = mergeNodePatch(current, patch);
+	const settled = settleColorVars(store.get(), mergedNode, patch, id);
 	store.transact(
 		opts.label ?? 'set-props',
 		(draft) => {
@@ -659,6 +667,10 @@ export function setNodeProps(
 				if (value === undefined) delete node[key];
 				else if (isPlainObject(value) && isPlainObject(existing)) assignShallow(existing, value);
 				else node[key] = cloneJson(value);
+			}
+			if (settled !== mergedNode) {
+				if (settled['colorVars'] === undefined) delete node['colorVars'];
+				else node['colorVars'] = cloneJson(settled['colorVars']);
 			}
 		},
 		{ target: opts.target ?? id }
@@ -1394,6 +1406,42 @@ export interface NodePropsEdit {
 	readonly patch: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * Keep an edited node's colour variable bindings (`colorVars`, CF-209) within
+ * the rules `parseDocument` checks, for {@link setNodeProps} and
+ * {@link setNodesProps}. `value` is the node after the merge. A patch that
+ * sets `colorVars` is validated: only shapes, paths (`fill`, `stroke`) and
+ * texts (`fill`) bind, every name must be a declared colour variable with a
+ * valid default, and a `stroke` binding needs a stroke (`invalid` otherwise).
+ * A patch that removes the stroke of a node whose stroke is bound drops that
+ * binding instead (the inspector's Stroke checkbox on a mixed selection), so
+ * the edit never leaves a document `parseDocument` rejects. Returns `value`
+ * itself when nothing is dropped.
+ */
+function settleColorVars(doc: CFDocument, value: AnyRecord, patch: Readonly<Record<string, unknown>>, id: string): AnyRecord {
+	const vars = value['colorVars'];
+	if (vars === undefined) return value;
+	if (!isPlainObject(vars)) fail('invalid', `node "${id}": "colorVars" must be an object`);
+	const slots = value['type'] === 'shape' || value['type'] === 'path' ? ['fill', 'stroke'] : value['type'] === 'text' ? ['fill'] : [];
+	if ('colorVars' in patch) {
+		for (const [slot, name] of Object.entries(vars)) {
+			if (name === undefined) continue;
+			if (!slots.includes(slot)) fail('invalid', `node "${id}" has no "${slot}" colour slot to bind`);
+			const def = typeof name === 'string' && Object.hasOwn(doc.variables, name) ? doc.variables[name] : undefined;
+			if (!def) fail('invalid', `node "${id}": unknown variable ${JSON.stringify(name)} in colorVars.${slot}`);
+			if (def.type !== 'color') fail('invalid', `node "${id}": variable "${name as string}" is not a color variable`);
+			if (!isColor(def.default)) fail('invalid', `node "${id}": color variable "${name as string}" needs a #rrggbb or #rrggbbaa default`);
+			if (slot === 'stroke' && value['stroke'] === undefined) fail('invalid', `node "${id}": a stroke binding needs a stroke`);
+		}
+		return value;
+	}
+	if (vars['stroke'] === undefined || value['stroke'] !== undefined) return value;
+	const { stroke: _dropped, ...rest } = vars;
+	const out: AnyRecord = { ...value, colorVars: rest };
+	if (Object.values(rest).every((name) => name === undefined)) delete out['colorVars'];
+	return out;
+}
+
 /** The node after a {@link setNodeProps}-style merge of `patch` (a plain copy; the input is untouched). */
 function mergeNodePatch(node: AnyRecord, patch: Readonly<Record<string, unknown>>): AnyRecord {
 	const out: AnyRecord = { ...node };
@@ -1414,7 +1462,9 @@ function mergeNodePatch(node: AnyRecord, patch: Readonly<Record<string, unknown>
  * validated), and then every resulting node is validated against the
  * document schema ({@link nodeIssues}: ranges, colours, paints, strokes, text
  * runs), so the command never writes a document `parseDocument` would reject
- * at the node level. One failing edit refuses the whole command. Several
+ * at the node level. Colour variable bindings are checked against
+ * `doc.variables` and removing a bound stroke drops its binding, as in
+ * {@link setNodeProps}. One failing edit refuses the whole command. Several
  * edits of the same id apply in order.
  *
  * Label `opts.label ?? "set-props"`; `opts.target` makes consecutive calls
@@ -1437,7 +1487,7 @@ export function setNodesProps(store: DocumentStore, edits: readonly NodePropsEdi
 		checkNodeFields(patch as AnyRecord);
 		if (patch['filters'] !== undefined) checkFilters(patch['filters']);
 		if (patch['mask'] !== undefined) checkMaskPatch(doc, id, previous['mask'], patch['mask']);
-		results.set(id, { location, value: mergeNodePatch(previous, patch) });
+		results.set(id, { location, value: settleColorVars(doc, mergeNodePatch(previous, patch), patch, id) });
 	}
 	for (const [id, { value }] of results) checkIssues(nodeIssues(value), `node "${id}"`);
 	// Only changed keys are written (copied, so the caller's objects are never frozen); untouched

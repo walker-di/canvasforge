@@ -61,3 +61,16 @@ export {
 	type NodePropsEdit,
 	type NodeParent
 } from './commands.js';
+export {
+	bindColorVariable,
+	bindImageVariable,
+	colorVarSlots,
+	conflictingUses,
+	defineVariable,
+	insertPlaceholder,
+	removeVariable,
+	renameVariable,
+	setVariableImage,
+	updateVariable,
+	variableNameIssue
+} from './variables.js';

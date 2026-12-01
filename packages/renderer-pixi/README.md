@@ -2,6 +2,10 @@
 
 Draws a CanvasForge document with PixiJS v8 (WebGL, WebGPU when available) and exports PNG, JPEG or WebP. `createRenderer(options)` returns a `Renderer` with `setDocument`, `applyPatches`, `renderAt`, `renderScene`, `extract`, `readPixels`, `setHiddenNodes` and `stats`; see the JSDoc in `src/renderer.ts`.
 
+## Templates (CF-209)
+
+The renderer draws a template with its variables resolved (core `createTemplateResolver`): image references and colour bindings (`colorVars`) use their defaults, and text keeps its `{{name}}` placeholders. A change to a variable's default re-renders what uses it. `setTemplateValues(values | null)` draws preview values instead, leniently, so a bad value falls back to the default; `templateValues()` returns the current ones. `applyPatches` resolves through the same memoised resolver as `setDocument`, so patch sync draws exactly what a full sync draws (tested for text, colour and image edits, with and without values).
+
 ## Filters (CF-205)
 
 A node's `filters` run in list order on the node and its children, after its transform and before its blend mode: a filtered node is drawn into a texture with its children blending normally, and its own (or inherited) blend mode then blends the filter output with the scene, through a last pass (a pass-through `AlphaFilter` drawn with the blend mode, or PixiJS's `OverlayBlend` filter for `overlay`). Before CF-207 the blend ran inside that texture, over a transparent backdrop: `multiply` and `overlay` drew black and `screen` and `add` drew as `normal`. Lengths are node-local px, like SVG and CSS: a blur of 4 on a node scaled 2 blurs 8 output px, and a drop shadow offset turns and scales with the node, its groups and the camera. Render resolution and export scale do not change the look. Filters that can never change a pixel (blur 0, an all-neutral colour filter, an identity matrix, a shadow with zero opacity, a chroma key with every parameter 0) are skipped, so they cost nothing and keep anti-aliased edges identical.

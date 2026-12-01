@@ -1,6 +1,7 @@
 import {
 	FULL_NORM_RECT,
 	cameraTransform,
+	createTemplateResolver,
 	parseHexColor,
 	resolveFrame,
 	sampleNormRect,
@@ -124,8 +125,26 @@ export interface Renderer {
 	 * replacement fails.
 	 */
 	readonly contextLost: boolean;
-	/** Full sync: drop every display, release assets the new document no longer references. */
+	/**
+	 * Full sync: drop every display, release assets the new document no longer references.
+	 *
+	 * Template variables (CF-209) are resolved before drawing through core
+	 * `resolveTemplate`: without {@link Renderer.setTemplateValues} values,
+	 * image variables and colour bindings draw their defaults and text
+	 * placeholders draw as written (the template view).
+	 */
 	setDocument(doc: CFDocument): void;
+	/**
+	 * Draw template `values` (CF-209 preview): text placeholders replaced,
+	 * images and colours swapped, through core `resolveTemplate` (lenient: a
+	 * value that does not fit its variable draws the default). `null` returns
+	 * to the template view. The document itself is not changed. A call with a
+	 * different object rebuilds the displays (a full sync); later
+	 * `applyPatches` stay incremental. Takes effect from the next render.
+	 */
+	setTemplateValues(values: Readonly<Record<string, string>> | null): void;
+	/** The values set by {@link Renderer.setTemplateValues} (`null` for the template view). */
+	templateValues(): Readonly<Record<string, string>> | null;
 	/**
 	 * Incremental sync with the patches (immer, from the store) that turned the
 	 * previous document into `doc`. Produces exactly the pixels `setDocument(doc)`
@@ -348,7 +367,12 @@ const MIME: Readonly<Record<NonNullable<ExtractOptions['format']>, string>> = {
 };
 
 class PixiRenderer implements Renderer {
+	/** The document as drawn: `source` with template variables resolved (core `resolveTemplate`). */
 	private doc: CFDocument | undefined;
+	/** The document as given to `setDocument` / `applyPatches`. */
+	private source: CFDocument | undefined;
+	private values: Readonly<Record<string, string>> | null = null;
+	private readonly resolveTemplate = createTemplateResolver();
 	private version = 0;
 	private destroyed = false;
 	private readonly scenes = new Map<string, SceneEntry>();
@@ -548,9 +572,11 @@ class PixiRenderer implements Renderer {
 		this.dirtyScenes.clear();
 		this.dirtyLayers.clear();
 		this.dirtyNodes.clear();
-		this.doc = doc;
+		const resolved = this.resolveTemplate(doc, this.values);
+		this.source = doc;
+		this.doc = resolved;
 		this.version++;
-		this.assets.sync(doc.assets, referencedAssets(doc));
+		this.assets.sync(doc.assets, referencedAssets(resolved));
 		if (!this.options.fonts) {
 			if (this.fontLoader) this.retiredFontLoaders.push(this.fontLoader);
 			this.fontLoader = createBrowserFontLoader(doc, this.options.assets);
@@ -564,18 +590,31 @@ class PixiRenderer implements Renderer {
 			this.setDocument(doc);
 			return;
 		}
-		const plan = planPatches(doc, patches);
+		const resolved = this.resolveTemplate(doc, this.values);
+		const plan = planPatches(resolved, patches);
 		if (plan.full) {
 			this.setDocument(doc);
 			return;
 		}
-		this.doc = doc;
+		this.source = doc;
+		this.doc = resolved;
 		this.version++;
 		for (const id of plan.scenes) this.dirtyScenes.add(id);
 		for (const id of plan.layers) this.dirtyLayers.add(id);
 		for (const id of plan.nodes) this.dirtyNodes.add(id);
 		const alive = new Set(doc.scenes.map((scene) => scene.id));
 		for (const id of [...this.scenes.keys()]) if (!alive.has(id)) this.destroyScene(id);
+	}
+
+	setTemplateValues(values: Readonly<Record<string, string>> | null): void {
+		this.assertAlive();
+		if (values === this.values) return;
+		this.values = values;
+		if (this.source) this.setDocument(this.source);
+	}
+
+	templateValues(): Readonly<Record<string, string>> | null {
+		return this.values;
 	}
 
 	/** Whether reconciling `scene` would build or destroy anything. */

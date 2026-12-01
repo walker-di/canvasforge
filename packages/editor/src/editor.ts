@@ -1,6 +1,20 @@
 import {
 	CommandError,
 	SVG_LIMITS,
+	applyTemplateVariables,
+	resolveTemplate,
+	bindColorVariable as coreBindColorVariable,
+	bindImageVariable as coreBindImageVariable,
+	defineVariable as coreDefineVariable,
+	removeVariable as coreRemoveVariable,
+	insertPlaceholder as coreInsertPlaceholder,
+	setVariableImage as coreSetVariableImage,
+	renameVariable as coreRenameVariable,
+	updateVariable as coreUpdateVariable,
+	templatePlaceholder,
+	variableNameIssue,
+	type ColorVarSlot,
+	type VariableDef,
 	addFilter as coreAddFilter,
 	addImage as coreAddImage,
 	addNode as coreAddNode,
@@ -138,9 +152,17 @@ export interface EditorState {
 	 * `'mixed'`. See `InteractionState.textStyle`.
 	 */
 	readonly textStyle: TextStyleState | null;
+	/**
+	 * Template preview values the stage draws (CF-209), or `null` when the
+	 * stage shows the template itself. See {@link Editor.setTemplatePreview}.
+	 */
+	readonly templatePreview: TemplateValues | null;
 	/** Increments by one each time a new state is published. Starts at 0. */
 	readonly revision: number;
 }
+
+/** Template variable values by name (CF-209): text, an image asset id, or a `#rrggbb[aa]` colour. */
+export type TemplateValues = Readonly<Record<string, string>>;
 
 /** Shared empty selection of {@link EditorState.selection}. */
 const NO_SELECTION: readonly string[] = Object.freeze([]);
@@ -224,6 +246,15 @@ export interface PngExportOptions {
 	scale?: number;
 	/** Default `'png'`. */
 	format?: 'png' | 'jpeg' | 'webp';
+	/**
+	 * Template values to draw (CF-209). Default: the stage's preview values
+	 * ({@link EditorState.templatePreview}), so the export shows what the
+	 * stage shows; `null` exports the template view (placeholders as
+	 * written, variable defaults for images and colours). Explicit values are
+	 * checked first with core `applyTemplateVariables` (rejects with
+	 * `TemplateError`).
+	 */
+	variables?: TemplateValues | null;
 }
 
 /** What the editor hands an {@link SvgExporter}: the arguments of exporter-svg `toSVGDetailed(document, sceneId, input)`. */
@@ -262,6 +293,13 @@ export type SvgExporter = (input: SvgExportInput) => Promise<SvgExportOutput>;
 export interface SvgExportOptions {
 	/** Scene to export; default the active scene. */
 	sceneId?: string;
+	/**
+	 * Template values (CF-209), as {@link PngExportOptions.variables}: default
+	 * the stage's preview values, `null` for the template view. With values,
+	 * the exporter receives the document with them applied (core
+	 * `resolveTemplate`, after explicit values passed `applyTemplateVariables`).
+	 */
+	variables?: TemplateValues | null;
 }
 
 /** Export helpers of {@link Editor.export}. */
@@ -284,8 +322,13 @@ export interface EditorExport {
 	 * @throws Error (rejects) without an `svgExporter` or after `destroy`; CommandError `not_found` for an unknown `sceneId`; the exporter's errors.
 	 */
 	svg(opts?: SvgExportOptions): Promise<SvgExportOutput>;
-	/** The current document as JSON, indented with 2 spaces. */
-	json(): string;
+	/**
+	 * The current document as JSON, indented with 2 spaces: always the
+	 * template (variables and placeholders kept), never preview values.
+	 * With `variables`, the JSON of core `applyTemplateVariables(document,
+	 * variables)` instead (throws `TemplateError`).
+	 */
+	json(variables?: TemplateValues): string;
 }
 
 /** Scene-strip commands. Each edits the document through one store transaction labelled by core. */
@@ -417,6 +460,38 @@ export interface EditorCommands extends SceneCommands {
 	removeLayer(layerId: string): void;
 	/** Remove nodes; locked ones stay (interaction `removeSelection`, label `remove-nodes`). @returns The removed ids. */
 	removeNodes(ids: readonly string[]): string[];
+	/**
+	 * Declare a template variable (core `defineVariable`, label
+	 * `define-variable`). @throws CommandError `invalid` / `in_use`.
+	 */
+	defineVariable(name: string, def: VariableDef): void;
+	/**
+	 * Change a variable's type or default (core `updateVariable`, label
+	 * `update-variable`, coalescing per variable; a colour default rewrites the
+	 * bound literals). @throws CommandError `not_found` / `invalid` / `in_use`.
+	 */
+	updateVariable(name: string, patch: Partial<VariableDef>): void;
+	/** Rename a variable and every use (core `renameVariable`, label `rename-variable`). @throws CommandError `not_found` / `invalid`. */
+	renameVariable(from: string, to: string): void;
+	/**
+	 * Remove a variable (core `removeVariable`, label `remove-variable`):
+	 * refused with `in_use` while used, unless `inline` writes its default
+	 * into every use. Preview values of the name are dropped.
+	 * @throws CommandError `not_found` / `in_use` / `invalid`.
+	 */
+	removeVariable(name: string, options?: { inline?: boolean }): void;
+	/** Bind an image node to an image variable, `null` unbinds (core `bindImageVariable`, label `bind-variable`). @throws CommandError. */
+	bindImageVariable(nodeId: string, name: string | null): void;
+	/** Bind a colour slot to a colour variable, `null` unbinds (core `bindColorVariable`, label `bind-variable`). @throws CommandError. */
+	bindColorVariable(nodeId: string, slot: ColorVarSlot, name: string | null): void;
+	/**
+	 * Insert a `{{name}}` placeholder into a text node at UTF-16 offset `at`
+	 * (default the end) without inline editing (core `insertPlaceholder`,
+	 * label `insert-placeholder`). While editing inline use
+	 * {@link Editor.insertTemplatePlaceholder}, which inserts at the caret.
+	 * @throws CommandError `not_found` / `invalid`.
+	 */
+	insertPlaceholder(nodeId: string, name: string, at?: number): void;
 	/** Run a layers-panel reorder planned by `planTreeDrop` / `planTreeNudge` (core `moveNode`, label `move-node`, or `moveLayer`, label `move-layer`). @throws CommandError `not_found` / `invalid`. */
 	moveInTree(move: TreeMove): void;
 }
@@ -540,6 +615,27 @@ export interface Editor {
 	 */
 	resetCrop(id?: string): boolean;
 	/**
+	 * Template preview (CF-209): draw the stage with these values (text
+	 * placeholders replaced, images and colours swapped; core
+	 * `resolveTemplate`, so a value that does not fit its variable shows the
+	 * default), or `null` to show the template. Not stored in the document and
+	 * not in the history; kept across document changes, undo and redo
+	 * (renaming a variable copies its value to the new name and keeps the old
+	 * one, removing keeps it, so undoing either finds the value again). Selection, transforms and text
+	 * editing keep working on the real document: the text being edited inline
+	 * shows its raw `{{placeholders}}` (the editing box shows the document
+	 * text). `export.png` / `export.svg` draw the preview by default;
+	 * `export.json` never includes it.
+	 */
+	setTemplatePreview(values: TemplateValues | null): void;
+	/**
+	 * While a text is edited inline, insert the `{{name}}` placeholder at the
+	 * caret (replacing the text selection) and focus the box again. Returns
+	 * `false` without an inline session, during an IME composition, or for an
+	 * invalid name (core `variableNameIssue`).
+	 */
+	insertTemplatePlaceholder(name: string): boolean;
+	/**
 	 * Import an SVG (CF-206) from markup or a `Blob`/`File`: core `importSvg`
 	 * (sanitised, measured, classified; a `Blob` larger than the limit is
 	 * refused before it is read) then core `addImportedSvg` (asset and node in
@@ -581,6 +677,14 @@ export interface Editor {
 	 * @throws (rejects) Error with `code` `'too_large'`, `'unsupported'` (not a raster image) or `'decode'` (the browser cannot decode it); CommandError as {@link Editor.insertElement}.
 	 */
 	insertImage(file: Blob, options?: EditorInsertOptions & { name?: string }): Promise<{ nodeId: string; assetId: string }>;
+	/**
+	 * Make an image file (PNG, JPEG, GIF or WebP up to 25 MiB, read like
+	 * {@link Editor.insertImage}) the default of image variable `name` (core
+	 * `setVariableImage`: asset and default in one undo step, label
+	 * `update-variable`). Resolves with the asset id.
+	 * @throws (rejects) Error with `code` `unsupported` / `too_large` / `decode`; CommandError `not_found` / `invalid`.
+	 */
+	setImageVariableFile(name: string, file: Blob): Promise<string>;
 	/** Select nodes on the stage (interaction `setSelection`); `false` without an interaction. Ends a text session first. */
 	select(ids: readonly string[]): boolean;
 	/** Current state (the same object until something changes). */
@@ -822,6 +926,8 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	let revision = 0;
 	let batchDepth = 0;
 	let stateDirty = false;
+	/** Template preview values the stage draws (CF-209); never in the document or the history. */
+	let templatePreview: TemplateValues | null = null;
 
 	function snapshot(): EditorState {
 		const playing = clock.playing;
@@ -845,6 +951,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			snapping,
 			textEditing: interactionState?.textEditing ?? null,
 			textStyle: interactionState?.textStyle ?? null,
+			templatePreview,
 			revision
 		});
 	}
@@ -925,6 +1032,23 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				if (!destroyed) report(error);
 			}
 		});
+	}
+
+	/** Set the stage's template preview values (a frozen copy), redraw and publish. */
+	function setPreview(values: TemplateValues | null): void {
+		const next = values === null ? null : Object.freeze({ ...values });
+		if (next === null && templatePreview === null) return;
+		templatePreview = next;
+		if (exporting === 0) renderer.setTemplateValues(next);
+		requestRender();
+		changed();
+	}
+
+	/** The values an export draws: `undefined` = the stage preview. Explicit values are checked with core (throws `TemplateError`). */
+	function exportValues(values: TemplateValues | null | undefined): TemplateValues | null {
+		if (values === undefined) return templatePreview;
+		if (values !== null) applyTemplateVariables(doc, { ...values });
+		return values;
 	}
 
 	function exclusive<T>(task: () => Promise<T>): Promise<T> {
@@ -1355,16 +1479,11 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		return id;
 	}
 
-	async function insertImage(file: Blob, opts: EditorInsertOptions & { name?: string } = {}): Promise<{ nodeId: string; assetId: string }> {
-		assertAlive();
+	/** A PNG, JPEG, GIF or WebP file as a content-addressed `data:` image asset (errors carry `code`: unsupported, too_large, decode). */
+	async function readImageAsset(file: Blob): Promise<AssetRef> {
 		const fail = (code: string, message: string): never => {
 			throw Object.assign(new Error(message), { code });
 		};
-		const name = opts.name ?? fileStem(file);
-		if (file.type === 'image/svg+xml' || /\.svg$/iu.test((file as { name?: string }).name ?? '')) {
-			const imported = await importSvgInto(file, { ...opts, ...(name !== undefined ? { name } : {}) });
-			return { nodeId: imported.nodeId, assetId: imported.assetId };
-		}
 		if (!(IMAGE_MIME_TYPES as readonly string[]).includes(file.type)) fail('unsupported', `insertImage: "${file.type || 'unknown'}" is not a PNG, JPEG, GIF or WebP image`);
 		if (file.size > MAX_IMAGE_BYTES) fail('too_large', `insertImage: the image is larger than ${MAX_IMAGE_BYTES} bytes`);
 		const bytes = new Uint8Array(await file.arrayBuffer());
@@ -1379,13 +1498,22 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			fail('decode', 'insertImage: the image could not be decoded');
 		}
 		if (!(width > 0 && height > 0)) fail('decode', 'insertImage: the image has no size');
-		assertAlive();
 		const sha256 = await sha256Hex(bytes);
+		return { id: `img-${sha256.slice(0, 16)}`, kind: 'image', src: `data:${file.type};base64,${encodeBase64(bytes)}`, mime: file.type, bytes: bytes.length, sha256, width, height };
+	}
+
+	async function insertImage(file: Blob, opts: EditorInsertOptions & { name?: string } = {}): Promise<{ nodeId: string; assetId: string }> {
+		assertAlive();
+		const name = opts.name ?? fileStem(file);
+		if (file.type === 'image/svg+xml' || /\.svg$/iu.test((file as { name?: string }).name ?? '')) {
+			const imported = await importSvgInto(file, { ...opts, ...(name !== undefined ? { name } : {}) });
+			return { nodeId: imported.nodeId, assetId: imported.assetId };
+		}
+		const asset = await readImageAsset(file);
+		const { width = 0, height = 0, id: assetId } = asset;
 		assertAlive();
 		cancelDrag();
 		const target = insertTarget(opts);
-		const assetId = `img-${sha256.slice(0, 16)}`;
-		const asset: AssetRef = { id: assetId, kind: 'image', src: `data:${file.type};base64,${encodeBase64(bytes)}`, mime: file.type, bytes: bytes.length, sha256, width, height };
 		const node = createImageElement(freshNodeId(), assetId, { width, height }, { maxWidth: target.size.width * 0.8, maxHeight: target.size.height * 0.8 }, target.center, name);
 		const nodeId = coreAddImage(store, { sceneId: target.sceneId, layerId: target.layer.id }, { asset, node });
 		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
@@ -1486,6 +1614,47 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			cancelDrag();
 			coreSetSvgColor(store, nodeId, from, to);
 		},
+		defineVariable(name, def) {
+			assertAlive();
+			cancelDrag();
+			coreDefineVariable(store, name, def);
+		},
+		updateVariable(name, patch) {
+			assertAlive();
+			cancelDrag();
+			coreUpdateVariable(store, name, patch);
+		},
+		renameVariable(from, to) {
+			assertAlive();
+			cancelDrag();
+			coreRenameVariable(store, from, to);
+			// The value is copied, not moved: undo brings `from` back and finds its value again.
+			if (templatePreview && Object.hasOwn(templatePreview, from) && to !== from) {
+				setPreview({ ...templatePreview, [to]: templatePreview[from]! });
+			}
+		},
+		removeVariable(name, options = {}) {
+			assertAlive();
+			cancelDrag();
+			// The preview value is kept, so undoing the removal shows it again (a value of an
+			// unused name draws nothing).
+			coreRemoveVariable(store, name, options);
+		},
+		bindImageVariable(nodeId, name) {
+			assertAlive();
+			cancelDrag();
+			coreBindImageVariable(store, nodeId, name);
+		},
+		bindColorVariable(nodeId, slot, name) {
+			assertAlive();
+			cancelDrag();
+			coreBindColorVariable(store, nodeId, slot, name);
+		},
+		insertPlaceholder(nodeId, name, at) {
+			assertAlive();
+			cancelDrag();
+			coreInsertPlaceholder(store, nodeId, name, at);
+		},
 		setNodesProps(edits, opts = {}) {
 			assertAlive();
 			cancelDrag();
@@ -1544,8 +1713,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			const scale = opts.scale ?? 1;
 			if (!Number.isFinite(scale) || scale <= 0) return Promise.reject(new Error(`export.png: scale must be a finite number > 0, got ${scale}`));
 			const sceneId = opts.sceneId ?? activeSceneId;
+			let values: TemplateValues | null;
 			try {
 				requireSceneIndex(doc, sceneId);
+				values = exportValues(opts.variables);
 			} catch (error) {
 				return Promise.reject(error);
 			}
@@ -1560,11 +1731,13 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				// the hidden set alone until the export is done, which then applies the current one.
 				exporting++;
 				if (renderer.hiddenNodes().length > 0) renderer.setHiddenNodes([]);
+				if (values !== renderer.templateValues()) renderer.setTemplateValues(values);
 				try {
 					await renderer.renderScene(scene.id, localMs, { hideGuides: true });
 					return await renderer.extract({ format: opts.format ?? 'png', scale: scale / resolution });
 				} finally {
 					exporting--;
+					if (exporting === 0 && !destroyed && renderer.templateValues() !== templatePreview) renderer.setTemplateValues(templatePreview);
 					const stage = stageHiddenNodes();
 					if (exporting === 0 && !destroyed && stage.join('\n') !== renderer.hiddenNodes().join('\n')) renderer.setHiddenNodes(stage);
 				}
@@ -1578,9 +1751,11 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			if (destroyed) throw new Error('editor destroyed');
 			const svgExporter = options.svgExporter;
 			if (!svgExporter) throw new Error('export.svg: no svgExporter was passed to createEditor');
-			const document = doc;
 			const sceneId = opts.sceneId ?? activeSceneId;
-			requireSceneIndex(document, sceneId);
+			requireSceneIndex(doc, sceneId);
+			const values = exportValues(opts.variables);
+			// Explicit values were checked strictly by exportValues; preview values draw leniently, as on the stage.
+			const document = values === null ? doc : resolveTemplate(doc, values);
 			const localMs = sceneId === activeSceneId ? sceneLocalMs : 0;
 			let rasterizer: NodeRasterizer | undefined;
 			try {
@@ -1599,7 +1774,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				rasterizer?.destroy();
 			}
 		},
-		json: () => JSON.stringify(store.get(), null, 2)
+		json: (variables) => JSON.stringify(variables === undefined ? store.get() : applyTemplateVariables(store.get(), { ...variables }), null, 2)
 	};
 
 	const editor: Editor = {
@@ -1652,6 +1827,23 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		toggleTextStyle(toggle) {
 			assertAlive();
 			return interaction?.toggleTextStyle(toggle) ?? false;
+		},
+		async setImageVariableFile(name, file) {
+			assertAlive();
+			const asset = await readImageAsset(file);
+			assertAlive();
+			cancelDrag();
+			coreSetVariableImage(store, name, asset);
+			return asset.id;
+		},
+		setTemplatePreview(values) {
+			assertAlive();
+			setPreview(values);
+		},
+		insertTemplatePlaceholder(name) {
+			assertAlive();
+			if (!interaction || variableNameIssue(name) !== undefined) return false;
+			return interaction.insertText(templatePlaceholder(name));
 		},
 		resetCrop(id) {
 			assertAlive();

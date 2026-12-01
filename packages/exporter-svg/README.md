@@ -39,7 +39,7 @@ A warning never fails the export. Errors reject with `SvgExportError`, whose `co
 | `loadAsset(asset)` | none | Bytes (or a `data:` URL) of an asset whose `src` is not a `data:` URL. The exporter never fetches anything itself: `asset:` bundle paths, `https:` and blob URLs reach it only through this callback. |
 | `includeGuides` | `false` | Export `guide` layers too. |
 | `camera` | `false` | Apply the scene camera at `localMs`, as `Renderer.renderAt` does. The default matches `renderScene`, which shows the whole scene. |
-| `variables` | none | Template values (core `applyTemplateVariables`) applied first. |
+| `variables` | none | Template values applied first with core `applyTemplateVariables` (strict: a bad value throws `TemplateError`). Without it the template view is drawn (core `resolveTemplate(doc, null)`): colour bindings (`colorVars`) and image variables use their defaults, text keeps its placeholders. |
 | `width`, `height` | scene size | Output size. The `viewBox` stays the scene, which is stretched as a renderer of that size would stretch it. |
 | `background` | `true` | Paint the scene background. Pass `false` to match a transparent renderer. |
 | `fontFaces` | none | `@font-face` rules with `data:` font URLs. An SVG shown as an image cannot reach the page's fonts. `documentFontFaces(doc, { sceneId, loadAsset })` builds them from `doc.fonts`, leaving out faces `toSVG` would reject (a family name with no letter or digit, such as `★`), so one odd font never fails the export. |

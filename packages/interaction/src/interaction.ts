@@ -258,6 +258,14 @@ export interface Interaction {
 	 * off when the whole target already has it, otherwise on.
 	 */
 	toggleTextStyle(toggle: TextToggle): boolean;
+	/**
+	 * While editing text inline: replace the text selection with plain
+	 * `value`, put the caret after it and focus the box (part of the
+	 * session's one history entry). Returns `false` when no session is open, during an IME
+	 * composition or for an empty value. Used to insert `{{name}}` template
+	 * placeholders (CF-209).
+	 */
+	insertText(value: string): boolean;
 	/** Whether moves and resizes snap (see {@link InteractionOptions.smartGuides}). */
 	readonly snapping: boolean;
 	/**
@@ -1713,6 +1721,14 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 				if (entry && config.onCommit) config.onCommit(entry);
 				applied = entry !== null;
 			}
+			render();
+			publish();
+			return applied;
+		},
+		insertText(value) {
+			if (destroyed || textEditor === null) return false;
+			const applied = textEditor.insertText(value);
+			if (applied) textEditor.focus();
 			render();
 			publish();
 			return applied;
