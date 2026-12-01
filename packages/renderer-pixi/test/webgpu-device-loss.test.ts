@@ -77,11 +77,27 @@ async function webgpuRenderer(context: { skip(note?: string): never }, options: 
 	if (!gpu || !(await gpu.requestAdapter())) unavailable(context, `no WebGPU adapter (navigator.gpu ${gpu ? 'present' : 'missing'}); check the renderer-pixi launch args`);
 	const renderer = await makeRenderer({ preference: 'webgpu', ...options });
 	if (devices.length === 0) expect.fail('Pixi did not request a WebGPU device (fell back to WebGL?)');
+	// Probe frame: on a Linux runner Dawn may lose the SwiftShader device on its own (and offer no
+	// adapter to replace it); the renderer reports that, and the test cannot simulate a loss then.
+	renderer.setDocument(doc([scene('probe', [rect('p', { width: 64, height: 64 })])]));
+	await renderer.renderAt(0);
+	await renderer.whenReady();
+	await new Promise((resolve) => setTimeout(resolve, 100));
+	assertDeviceAlive(context, renderer);
+	expectPixel(await renderer.readPixels(), 32, 32, [255, 0, 0, 255]);
 	return renderer;
 }
 
+/** Skip (Linux) or fail when the device was lost without the test destroying it. */
+function assertDeviceAlive(context: { skip(note?: string): never }, renderer: Renderer): void {
+	const error = renderer.getErrors().find((item) => item.assetId === GPU_DEVICE_ERROR_ID);
+	if (error) unavailable(context, error.message);
+	if (renderer.contextLost) unavailable(context, 'the WebGPU device was lost on its own');
+}
+
 /** Destroy the renderer's device and wait until the renderer reports the loss; Pixi's replacement waits for `restore`. */
-async function loseDevice(renderer: Renderer): Promise<{ restore(): Promise<void>; fail(): Promise<void> }> {
+async function loseDevice(context: { skip(note?: string): never }, renderer: Renderer): Promise<{ restore(): Promise<void>; fail(): Promise<void> }> {
+	assertDeviceAlive(context, renderer);
 	let release!: (outcome: 'restore' | 'fail') => void;
 	const released = new Promise<'restore' | 'fail'>((resolve) => (release = resolve));
 	const gate = { released, release };
@@ -98,7 +114,9 @@ async function loseDevice(renderer: Renderer): Promise<{ restore(): Promise<void
 	return {
 		async restore() {
 			finish('restore');
-			await vi.waitFor(() => expect(devices.length).toBeGreaterThan(count));
+			// The real adapter may still be missing (Linux runner): Pixi's replacement then fails.
+			await vi.waitFor(() => expect(devices.length > count || renderer.getErrors().some((item) => item.assetId === GPU_DEVICE_ERROR_ID)).toBe(true));
+			assertDeviceAlive(context, renderer);
 			await vi.waitFor(() => expect(renderer.contextLost).toBe(false));
 			await renderer.whenReady();
 		},
@@ -138,7 +156,7 @@ describe('WebGPU device loss', () => {
 		expectPixel(before, 8, 8, [255, 0, 0, 255]);
 		expectPixel(before, 40, 8, BLUE);
 
-		const lost = await loseDevice(renderer);
+		const lost = await loseDevice(context, renderer);
 		await expect(renderer.renderAt(500)).resolves.toBeUndefined();
 		await expect(renderer.readPixels()).rejects.toThrow('context lost');
 		await expect(renderer.extract()).rejects.toThrow('context lost');
@@ -161,7 +179,7 @@ describe('WebGPU device loss', () => {
 		const mover = rect('r', { width: 16, height: 16, transform: { ...identity, x: { keyframes: [{ atMs: 0, value: 0 }, { atMs: 1000, value: 48 }] } } });
 		renderer.setDocument(doc([scene('s', [mover], { background: '#000000' })]));
 		await renderer.renderAt(0);
-		const lost = await loseDevice(renderer);
+		const lost = await loseDevice(context, renderer);
 		await renderer.renderAt(1000);
 		await lost.restore();
 		const pixels = await renderer.readPixels();
@@ -173,13 +191,13 @@ describe('WebGPU device loss', () => {
 		const renderer = await webgpuRenderer(context);
 		renderer.setDocument(doc([scene('s', [rect('r', { width: 64, height: 64 })])]));
 		await renderer.renderAt(0);
-		const first = await loseDevice(renderer);
+		const first = await loseDevice(context, renderer);
 		renderer.setDocument(doc([scene('s', [rect('r', { width: 64, height: 64, fill: '#ffff00' })])]));
 		await renderer.renderAt(0);
 		await first.restore();
 		expectPixel(await renderer.readPixels(), 32, 32, [255, 255, 0, 255]);
 
-		const second = await loseDevice(renderer);
+		const second = await loseDevice(context, renderer);
 		renderer.setDocument(doc([scene('s', [rect('r', { width: 64, height: 64, fill: '#00ffff' })])]));
 		await renderer.renderAt(0);
 		await second.restore();
@@ -190,7 +208,7 @@ describe('WebGPU device loss', () => {
 		const renderer = await webgpuRenderer(context);
 		renderer.setDocument(doc([scene('s', [rect('r', { width: 64, height: 64 })])]));
 		await renderer.renderAt(0);
-		const lost = await loseDevice(renderer);
+		const lost = await loseDevice(context, renderer);
 		const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 		try {
 			await lost.fail();
@@ -212,7 +230,7 @@ describe('WebGPU device loss', () => {
 		const renderer = await webgpuRenderer(context);
 		renderer.setDocument(doc([scene('s', [rect('r')])]));
 		await renderer.renderAt(0);
-		await loseDevice(renderer);
+		await loseDevice(context, renderer);
 		expect(() => renderer.destroy()).not.toThrow();
 		expect(renderer.contextLost).toBe(true);
 		expect(() => renderer.stats()).toThrow('renderer destroyed');
