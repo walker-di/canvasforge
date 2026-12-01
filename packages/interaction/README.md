@@ -1,13 +1,13 @@
 # @canvasforge/interaction
 
-Direct manipulation for CanvasForge (plan §2.5, CF-201, CF-202, CF-203): hit testing, selection boxes, transform handles (move, resize, rotate, skew), smart guides and snapping, non-destructive crop of images and videos, marquee, grouping and keyboard commands. It depends on `@canvasforge/core` only: geometry comes from core (`resolveNodeState`, `localMatrix`, `nodeIntrinsicSize`, `nodeBounds`), never from renderer display objects, and the overlay is DOM/SVG laid over the canvas, so exports never contain it.
+Direct manipulation for CanvasForge (plan §2.5, CF-201, CF-202, CF-203, CF-204): hit testing, selection boxes, transform handles (move, resize, rotate, skew), smart guides and snapping, non-destructive crop of images and videos, inline rich text editing, marquee, grouping and keyboard commands. It depends on `@canvasforge/core` only: geometry comes from core (`resolveNodeState`, `localMatrix`, `nodeIntrinsicSize`, `nodeBounds`), never from renderer display objects, and the overlay is DOM/SVG laid over the canvas, so exports never contain it.
 
 The package has two layers:
 
-- **Pure modules** (run anywhere, Node-tested): `hitTest`, `marqueeHits`, `selectionBox`, `computeTransform` / `applyTransformEdits`, the smart guides (`collectSnapTargets`, `snapMove`, `snapResize`, `smartSnap`, `createSnapHook`), the crop maths (`cropLayout`, `cropFromExtent`, `panCrop`, `scaleCrop`, `cropBlocker`), the selection commands and `resolveKeyCommand`.
-- **DOM layer** (browser-tested): `createInteraction`, which draws the overlay and turns pointer and keyboard input into store gestures and transactions.
+- **Pure modules** (run anywhere, Node-tested): `hitTest`, `marqueeHits`, `selectionBox`, `computeTransform` / `applyTransformEdits`, the smart guides (`collectSnapTargets`, `snapMove`, `snapResize`, `smartSnap`, `createSnapHook`), the crop maths (`cropLayout`, `cropFromExtent`, `panCrop`, `scaleCrop`, `cropBlocker`), the text commands (`commitTextEdit`, `styleTextNodes`, `toggleTextNodes`, `textNodesStyleState`; the run maths itself is core's `rich-edit`), the selection commands and `resolveKeyCommand`.
+- **DOM layer** (browser-tested): `createInteraction`, which draws the overlay and turns pointer and keyboard input into store gestures and transactions, and `createTextEditor` with the run/DOM mapping helpers (`renderRichText`, `readDomText`, `domToOffset`, `offsetToDom`, `textStyleCss`, `paragraphCss`).
 
-Inline text editing (CF-204), panels (CF-208) and clipboard copy/paste are not part of this package yet.
+Panels (CF-208), clipboard copy/paste and a text tool that creates new text nodes are not part of this package yet.
 
 ## `createInteraction(config): Interaction`
 
@@ -24,7 +24,7 @@ const interaction = createInteraction({
 	options: { smartGuides: true, nudge: 1, bigNudge: 10, dragThreshold: 3 },
 	onCommit: (entry) => hostHistory.push(entry) // optional, for history: 'external'
 });
-interaction.subscribe((state) => render(state)); // { selection, enteredGroupId, tool, hoverId, gesture, snapping }
+interaction.subscribe((state) => render(state)); // { selection, enteredGroupId, tool, hoverId, gesture, snapping, cropTarget, textEditing, textStyle }
 window.addEventListener('keydown', (e) => {
 	if (!interaction.handleKeydown(e)) hostShortcuts(e);
 });
@@ -39,24 +39,27 @@ interaction.destroy();
 | `viewport` | `HTMLElement` | Element exactly over the canvas (same CSS box). It receives the pointer events; an `aria-hidden` SVG and a visually hidden `aria-live` region are appended to it. A `position: static` viewport is made `relative`; `touch-action: none` and `user-select: none` are set; it gets `tabindex="0"` and an `aria-label` (from messages) unless it already has them. All of this is undone by `destroy()`. |
 | `getView` | `() => InteractionView` | `{ sceneId, localMs, displayScale, enabled }`. Read on every event and on `refresh()`. `displayScale` is CSS px per scene px (the editor's `state.displayScale`). `enabled: false` (playing) hides the overlay, cancels a drag and ignores input. |
 | `measurer` | `TextMeasurer` | Optional. Without it `autoHeight` text uses `node.height ?? 0`. |
-| `messages` | `InteractionMessageOverrides` | `viewport`, `selectionNone`, `selectionOne` (`{name}`: the node name, or its type from `nodeTypes`), `selectionMany` (`{count}`), `cropStart` / `cropEnd` (`{name}`: crop mode announcements), `groupName` (name of a group made by Ctrl/Cmd+G), `nodeTypes` (merged key by key). English defaults in `defaultInteractionMessages`; `resolveInteractionMessages` merges. |
+| `messages` | `InteractionMessageOverrides` | `viewport`, `selectionNone`, `selectionOne` (`{name}`: the node name, or its type from `nodeTypes`), `selectionMany` (`{count}`), `cropStart` / `cropEnd` (`{name}`: crop mode announcements), `textEditStart` / `textEditEnd` (`{name}`: text editing announcements), `textEditor` (accessible name of the text box when the node has no name), `groupName` (name of a group made by Ctrl/Cmd+G), `nodeTypes` (merged key by key). English defaults in `defaultInteractionMessages`; `resolveInteractionMessages` merges. |
 | `options.smartGuides` | `boolean` | Initial snapping state (see Smart guides below). Default `true`; change it later with `setSnapping`. |
 | `options.snap` | `SnapHook` | A host hook that adjusts the pointer delta of moves and resizes. When given it replaces the built-in smart guides (and draws no guides); it runs only while snapping is on. Default none. |
 | `options.nudge` / `bigNudge` | `number` | Arrow / Shift+arrow step in scene px. Defaults 1 / 10. |
 | `options.dragThreshold` | `number` | CSS px of travel before a press becomes a drag. Default 3. |
+| `options.keepsTextSession` | `(target: Element) => boolean` | Optional. Focus moving to an element it accepts keeps an inline text session open (host toolbars), in addition to elements inside `[data-cf-text-toolbar]` (`TEXT_TOOLBAR_ATTR`), which always do. Editor hosts pass it as `options.interaction.keepsTextSession`. |
 | `options.announce` | `boolean` | Default `true`. `false` keeps the overlay's live region empty, for hosts that announce the selection in their own status line (the Svelte `Studio`). |
 | `onCommit` | `(entry: HistoryEntry) => void` | Called with the history entry of every committed drag (also with external history, where the store records nothing). |
 
 | `Interaction` | |
 |---|---|
-| `selection`, `enteredGroupId`, `tool`, `snapping`, `cropTarget` | Current values (getters). |
+| `selection`, `enteredGroupId`, `tool`, `snapping`, `cropTarget`, `textEditing` | Current values (getters). |
 | `overlay` | The overlay `SVGSVGElement`. |
-| `getState()` / `subscribe(fn)` | Svelte store contract over `InteractionState` `{ selection, enteredGroupId, tool, hoverId, gesture, snapping, cropTarget }`; `gesture` is `null` or `'move' \| 'resize' \| 'rotate' \| 'skew' \| 'marquee' \| 'pan' \| 'crop-pan' \| 'crop-scale'` once a drag passed the threshold. |
+| `getState()` / `subscribe(fn)` | Svelte store contract over `InteractionState` `{ selection, enteredGroupId, tool, hoverId, gesture, snapping, cropTarget, textEditing, textStyle }` (`textEditing`: the text node being edited or `null`; `textStyle`: the `TextStyleState` of the text selection while editing, else of the selected text nodes, else `null`); `gesture` is `null` or `'move' \| 'resize' \| 'rotate' \| 'skew' \| 'marquee' \| 'pan' \| 'crop-pan' \| 'crop-scale'` once a drag passed the threshold. |
 | `setSelection(ids)` / `clearSelection()` / `selectAll()` | Unknown ids and ids outside the view's scene are dropped. Locked nodes can be selected (outline, no handles). `selectAll` takes the selectable nodes at the current level. |
 | `enterGroup(id \| null)` | Make a group's children the pick level, or leave. Non-groups are ignored. |
 | `setSnapping(on)` | Turn snapping (smart guides, or the host `snap` hook) on or off. A drag in progress follows at once: its guides are cleared, or its targets are collected on the next pointer move. |
 | `setTool('select' \| 'crop' \| 'pan')` | `pan`: dragging scrolls the nearest scrollable ancestor. No zoom gestures. `crop` enters crop mode on the one selected node (ignored unless it can be cropped); another tool leaves it. |
 | `beginCrop(id?)` / `endCrop()` | Enter crop mode on `id` (default the only selected node; it becomes the selection) / leave it. `beginCrop` returns `false` while disabled, outside the view's scene, or when `cropBlocker` names a reason (see Crop). |
+| `beginTextEdit(id?)` / `endTextEdit({ commit? })` | Start inline editing of text node `id` (default the only selected node; all its text is selected) / end it, committing unless `commit: false`. `beginTextEdit` returns `false` while disabled, outside the view's scene, or for a non-text or locked node. |
+| `setTextStyle(patch)` / `toggleTextStyle(toggle)` | While editing: style the text selection (or set the typing style at a collapsed caret), committed with the session. Otherwise: style the whole selected text nodes as one `text-style` entry. Return whether something applied. |
 | `handleKeydown(e)` | Returns whether the key was handled (then `preventDefault()` was called). Route keys here first. |
 | `execute(command)` | Run a `KeyCommand` directly (toolbar buttons: `{ type: 'group' }`, `{ type: 'ungroup' }`, `{ type: 'delete' }`, …) with the same rules as `handleKeydown`. Returns whether it did something. |
 | `cancelGesture()` | Cancel a drag (document restored). Returns whether one was running. |
@@ -72,6 +75,7 @@ interaction.destroy();
 - Handles: 8 square resize handles (Shift keeps the ratio on corners: one signed factor for both axes, so they flip or clamp together; Alt resizes about the centre), a round rotate handle 24 CSS px above the top edge (the host leaves room for it around the canvas; magnetic 15° snap within 2°, Shift snaps to 45°, applied to the stored rotation, also under a mirrored parent), Ctrl/Cmd on an edge handle skews (±80°). Only corner handles are drawn when the box is under 12 CSS px; cursors follow the box rotation.
 - Every overlay stroke (outlines, hover, selection box, marquee) is `OVERLAY_STROKE` (#1d3a9e) over a wider `OVERLAY_HALO` (white) stroke: any scene colour has at least 3:1 contrast with one of the two.
 - Double-click a group: enter it and select the child under the pointer. A press outside the entered group leaves it.
+- Double-click a selected text node: edit it inline with the caret at the pointer (see Inline text editing).
 - A drag is one store gesture (label `transform`, target `selectionKey(selection)`), committed on `pointerup`, cancelled by Escape, `pointercancel` or a lost pointer capture. A press without 3 CSS px of travel commits nothing.
 
 ### Smart guides (CF-202)
@@ -100,7 +104,7 @@ Crop is "adjust the image inside its frame": only `node.crop` (normalised to the
 | Keys | Effect | History |
 |---|---|---|
 | Escape | Cancel a drag; else leave crop mode; else leave the entered group (selecting it); else clear the selection. Returns `false` when there is nothing to do. | — |
-| Enter | Enter crop mode on the one selected croppable node, or leave crop mode. Returns `false` otherwise. | — |
+| Enter | Edit the one selected unlocked text node inline; enter crop mode on the one selected croppable node, or leave crop mode. Returns `false` otherwise. | — |
 | Delete / Backspace | Remove the selection (locked nodes stay) | `remove-nodes` |
 | Arrows / Shift+arrows | Nudge 1 / 10 scene px (in crop mode: move the image inside its frame) | `nudge`, target `nudge:<selectionKey>` (repeats coalesce); in crop mode `crop`, target `crop:<id>` |
 | Ctrl/Cmd+A | Select all at the current level | — |
@@ -109,6 +113,18 @@ Crop is "adjust the image inside its frame": only `node.crop` (normalised to the
 | Ctrl/Cmd+] / [ (Shift: to front / back) | Z-order | `bring-forward`, `send-backward`, `bring-to-front`, `send-to-back` |
 
 While a drag runs, every shortcut except Escape is swallowed (returns `true`, does nothing). Undo/redo (Ctrl/Cmd+Z) are not handled: they stay with the host.
+
+### Inline text editing (CF-204)
+
+Plan D8: a `contenteditable` box (`[data-cf-text-editor]`, `role="textbox"`, `aria-multiline="true"`, named after the node) is laid over the text node inside the viewport with the node's world matrix as a CSS transform at the display scale, and the renderer hides the node while it is open (the editor calls `renderer.setHiddenNodes`). The box renders one span per run (`white-space: pre-wrap`, line breaks as literal `\n`); the document model, not the DOM, is the source of truth.
+
+- Enter: double-click a selected text node (caret at the pointer), Enter with one unlocked text node selected or `beginTextEdit(id?)` (all text selected). Leave, committing: Escape, Ctrl/Cmd+Enter, a press outside the box, another selection, a tool change, a scene change, disabling the view, locking the node, `endTextEdit()`, or focus moving anywhere except a `[data-cf-text-toolbar]` element or one `options.keepsTextSession` accepts. A window blur keeps the session. A mouse press on a toolbar's non-focusable parts (label text, gaps, padding) does not move focus, and a press on a label focuses its field, so neither ends the session. Removing the node discards it. Start and end are announced (`textEditStart`, `textEditEnd`).
+- Input goes through `beforeinput`: typed text takes the style of the character before the caret (the next one at the start of a line) or the typing style set at a collapsed caret, and text typed over a selection the style of its first character; Enter inserts a line break; paste and drop take plain text (`\r\n` normalised); Backspace and Delete remove whole grapheme clusters (emoji sequences, combining marks); word and line deletes use the browser's target ranges. Text past `MAX_TEXT_LENGTH` (20000) is cut.
+- IME: while a composition runs nothing is re-rendered or recorded, and the model selection (with a typing style set there) stays where the composition started; on `compositionend` the box's text is diffed against the model, anchored on that selection and widened to whole graphemes (a changed half of a surrogate pair or a new combining mark never loses text), and the change is applied as one edit, within `MAX_TEXT_LENGTH`.
+- Alt+F10 moves focus to the first enabled control of the first `[data-cf-text-toolbar]` element, keeping the session and the text selection; Escape on a toolbar control brings focus back to the box with that selection.
+- Ctrl/Cmd+B / I / U toggle bold, italic and underline on the text selection; Ctrl/Cmd+Z, Shift+Ctrl/Cmd+Z and Ctrl+Y step the session's own undo stack (typing coalesces). Keys never reach `handleKeydown` while editing.
+- The whole session is one history entry labelled `text` (target `text:<id>`) written as a single-update store gesture, so it never merges with another session; a session that changes nothing records nothing. Toolbar changes on whole nodes (`styleTextNodes`, `toggleTextNodes`) are one `text-style` entry each: the value goes to `base` and is removed from the runs. Every style command makes its values schema-valid first (core `sanitizeTextStylePatch`: size 1-2000 px, weight 100-900, invalid colours and types ignored); `background: null` removes a highlight, also over a base highlight. `InteractionState.textStyle` leaves out locked nodes (commands skip them), so it is `null` when only locked text is selected.
+- The browser lays the box out with its own line breaker, so wrapping can differ slightly from core's `layoutText` while typing; the committed node is always drawn by the renderer from the model.
 
 ## Store gestures (`@canvasforge/core`)
 

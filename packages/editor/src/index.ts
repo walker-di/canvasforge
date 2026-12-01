@@ -22,6 +22,10 @@ export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
 // renderer-pixi is re-exported here.
 export {
 	CommandError,
+	MAX_FONT_SIZE,
+	MIN_FONT_SIZE,
+	MIXED,
+	NO_BACKGROUND,
 	DIRECTIONAL_TRANSITION_KINDS,
 	MAX_SCENE_DURATION_MS,
 	MIN_SCENE_DURATION_MS,
@@ -54,6 +58,12 @@ export {
 	type ResolvedFrame,
 	type Scene,
 	type TextMeasurer,
+	type TextNode,
+	type TextRun,
+	type TextStyle,
+	type TextStylePatch,
+	type TextStyleState,
+	type TextToggle,
 	type TimelineClock,
 	type TimelineSegment,
 	type Transition,
@@ -73,7 +83,8 @@ export {
 	type KeyCommand,
 	type KeyLike,
 	type SnapHook,
-	type SnapProposal
+	type SnapProposal,
+	TEXT_TOOLBAR_ATTR
 } from '@canvasforge/interaction';
 export {
 	createBrowserFontLoader,

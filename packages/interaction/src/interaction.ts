@@ -1,9 +1,26 @@
-import { StoreError, findNode, findScene, type CFDocument, type DocumentStore, type Gesture, type HistoryEntry, type Matrix, type Rect, type TextMeasurer } from '@canvasforge/core';
+import {
+	StoreError,
+	findNode,
+	findScene,
+	sameTextStyleState,
+	type CFDocument,
+	type DocumentStore,
+	type Gesture,
+	type HistoryEntry,
+	type Matrix,
+	type Rect,
+	type TextMeasurer,
+	type TextNode,
+	type TextStylePatch,
+	type TextStyleState,
+	type TextToggle
+} from '@canvasforge/core';
 import {
 	TRANSFORM_LABEL,
 	duplicateSelection,
 	editableSelection,
 	groupSelection,
+	isLockedInDocument,
 	nudgeSelection,
 	removeSelection,
 	reorderSelection,
@@ -32,6 +49,8 @@ import { resolveKeyCommand, type KeyCommand, type KeyLike } from './keyboard.js'
 import { formatInteractionMessage, resolveInteractionMessages, type InteractionMessageOverrides, type InteractionMessages } from './messages.js';
 import { RESIZE_HANDLES, boxOfBoxes, handleDirection, handlePoint, nodeBox, type OrientedBox, type ResizeHandle } from './selection-box.js';
 import { collectSnapTargets, createSnapHook, type SnapResult, type SnapTargets } from './smart-guides.js';
+import { commitTextEdit, editableTextNodes, styleTextNodes, textNodeOf, textNodesStyleState, toggleTextNodes } from './text-commands.js';
+import { createTextEditor, type TextEditor, type TextEditorFinish } from './text-editor.js';
 import { applyTransformEdits, computeTransform, transformKind, type Modifiers, type SnapHook, type TransformHandle } from './transform-math.js';
 
 /** What the host is showing, read through `getView()` on every event and {@link Interaction.refresh}. */
@@ -72,6 +91,17 @@ export interface InteractionState {
 	readonly snapping: boolean;
 	/** The node in crop mode (then `tool` is `crop` and it is the only selected node), or `null`. */
 	readonly cropTarget: string | null;
+	/** The text node being edited inline (CF-204; then it is the only selected node), or `null`. */
+	readonly textEditing: string | null;
+	/**
+	 * Effective text style for a toolbar's pressed states: of the text
+	 * selection (or the typing style at the caret) while editing, else of the
+	 * selected unlocked text nodes as a whole (when every selected node is
+	 * text and at least one is unlocked; locked ones are left out, as style
+	 * commands skip them); `null` otherwise, so a toolbar can disable its
+	 * controls. Properties that differ are `'mixed'`.
+	 */
+	readonly textStyle: TextStyleState | null;
 }
 
 /** Tuning options of {@link createInteraction}. */
@@ -102,6 +132,13 @@ export interface InteractionOptions {
 	 * pass `false` so screen readers hear each change once.
 	 */
 	announce?: boolean | undefined;
+	/**
+	 * Whether focus moving to `element` keeps an inline text editing session
+	 * open (a host toolbar's controls), in addition to elements inside an
+	 * element with the `data-cf-text-toolbar` attribute (`TEXT_TOOLBAR_ATTR`),
+	 * which always do. Default none.
+	 */
+	keepsTextSession?: ((element: Element) => boolean) | undefined;
 }
 
 /** Arguments of {@link createInteraction}. */
@@ -177,6 +214,48 @@ export interface Interaction {
 	beginCrop(id?: string): boolean;
 	/** Leave crop mode (a crop drag in progress is cancelled). Returns whether crop mode was on. */
 	endCrop(): boolean;
+	/** The text node being edited inline, or `null` (see {@link InteractionState.textEditing}). */
+	readonly textEditing: string | null;
+	/**
+	 * Start inline text editing (CF-204, plan decision D8) on text node `id`
+	 * (default: the only selected node): it becomes the selection, and a
+	 * visible `contenteditable` box (`role="textbox"`, `aria-multiline`,
+	 * named after the node) is laid over it with the node's world matrix as
+	 * its CSS transform, holding the text with its style runs; the whole
+	 * text is selected and the box focused. Hosts hide the node's GPU
+	 * drawing while {@link InteractionState.textEditing} names it. Refused
+	 * (returns `false`) while disabled or destroyed, during a drag, for a
+	 * non-text node, a node outside the stage's scene and a locked node.
+	 *
+	 * The session ends, committing, on Escape, Ctrl/Cmd+Enter, focus leaving
+	 * the box (except to a text toolbar, see
+	 * {@link InteractionOptions.keepsTextSession}), a press outside the
+	 * box, another selection, a scene change, playing, a tool change,
+	 * {@link Interaction.endTextEdit} and destroy; an edit that removes the
+	 * node discards it. A session is ONE history entry labelled `text`
+	 * (never merged with another), committed when it ends; a session that
+	 * changed nothing records nothing.
+	 */
+	beginTextEdit(id?: string): boolean;
+	/**
+	 * End inline text editing: commit (default) or discard. Focus returns to
+	 * the viewport when it was in the box. Returns whether a session was open.
+	 */
+	endTextEdit(options?: { commit?: boolean }): boolean;
+	/**
+	 * Toolbar style command (bold = `fontWeight` 700/400, italic, underline,
+	 * strike, `fontSize`, `fill`, `background`; `null` removes a property).
+	 * While editing it applies to the text selection, keeping it (or sets the
+	 * typing style at a collapsed caret); otherwise to the whole of each
+	 * selected, unlocked text node as one history entry labelled
+	 * `text-style`. Returns whether it applied.
+	 */
+	setTextStyle(patch: TextStylePatch): boolean;
+	/**
+	 * Toggle bold, italic, underline or strike like {@link Interaction.setTextStyle}:
+	 * off when the whole target already has it, otherwise on.
+	 */
+	toggleTextStyle(toggle: TextToggle): boolean;
 	/** Whether moves and resizes snap (see {@link InteractionOptions.smartGuides}). */
 	readonly snapping: boolean;
 	/**
@@ -408,6 +487,9 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	let toolBeforeCrop: InteractionTool = 'select';
 	/** The `cropEnd` text of crop mode that ended in this task: a selection announcement right after it keeps it in front. */
 	let pendingCropEnd: string | null = null;
+	/** Text node in inline editing (CF-204), and its editor, or `null`. */
+	let textId: string | null = null;
+	let textEditor: TextEditor | null = null;
 	/** Where each crop scale handle was last drawn, overlay CSS px. */
 	const cropHandleAt = new Map<CropCorner, Point>();
 	let drag: Drag | null = null;
@@ -482,7 +564,17 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	// ---------------------------------------------------------------- state
 
 	function snapshot(): InteractionState {
-		return Object.freeze({ selection, enteredGroupId, tool, hoverId, gesture: drag?.started ? drag.kind : null, snapping, cropTarget: cropId });
+		return Object.freeze({
+			selection,
+			enteredGroupId,
+			tool,
+			hoverId,
+			gesture: drag?.started ? drag.kind : null,
+			snapping,
+			cropTarget: cropId,
+			textEditing: textId,
+			textStyle: currentTextStyle()
+		});
 	}
 	let state = snapshot();
 
@@ -495,7 +587,9 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			next.hoverId === state.hoverId &&
 			next.gesture === state.gesture &&
 			next.snapping === state.snapping &&
-			next.cropTarget === state.cropTarget
+			next.cropTarget === state.cropTarget &&
+			next.textEditing === state.textEditing &&
+			sameTextStyleState(next.textStyle, state.textStyle)
 		) {
 			return;
 		}
@@ -540,6 +634,8 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		if (sameIds(next, selection)) return;
 		// Selecting anything but the cropped node alone leaves crop mode.
 		if (cropId !== null && !(next.length === 1 && next[0] === cropId)) exitCrop();
+		// Likewise for inline text editing (it commits).
+		if (textId !== null && !(next.length === 1 && next[0] === textId)) exitText(true);
 		selection = next;
 		announce();
 	}
@@ -583,6 +679,97 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		return true;
 	}
 
+	/** {@link InteractionState.textStyle} for the current state. */
+	function currentTextStyle(): TextStyleState | null {
+		if (textEditor !== null) return textEditor.styleState();
+		if (selection.length === 0) return null;
+		const doc = store.get();
+		if (!selection.every((id) => textNodeOf(doc, id) !== undefined)) return null;
+		// Locked nodes take no style command: they do not count (only locked nodes: no toolbar state).
+		const editable = editableTextNodes(doc, selection);
+		return editable.length === 0 ? null : textNodesStyleState(doc, editable);
+	}
+
+	/** Whether node `id` can be edited as text on the stage's scene of `doc`. */
+	function canEditText(doc: CFDocument, id: string): boolean {
+		return inScene(doc, id, view.sceneId) && textNodeOf(doc, id) !== undefined && !isLockedInDocument(doc, id);
+	}
+
+	/**
+	 * Start inline text editing on `id` (see {@link Interaction.beginTextEdit}).
+	 * `at`: client point for the caret (double-click); otherwise all the text is selected.
+	 */
+	function enterText(id: string | undefined, at?: { x: number; y: number }): boolean {
+		if (id === undefined || drag) return false;
+		const doc = store.get();
+		if (!canEditText(doc, id)) return false;
+		if (textId === id) return true;
+		if (cropId !== null) exitCrop();
+		if (textId !== null) exitText(true);
+		select([id]);
+		const node = textNodeOf(doc, id) as TextNode;
+		const editor = createTextEditor({
+			host: viewport,
+			node,
+			label: node.name || messages.textEditor,
+			keepsSession: tuning.keepsTextSession,
+			outline: { stroke: OVERLAY_STROKE, halo: OVERLAY_HALO },
+			onFinish: (reason) => finishText(reason),
+			onChange: () => {
+				if (!destroyed) publish();
+			}
+		});
+		textId = id;
+		textEditor = editor;
+		hoverId = null;
+		render();
+		if (at) editor.caretAtPoint(at.x, at.y);
+		else editor.setSelection(0, node.text.length, true);
+		say(formatInteractionMessage(messages.textEditStart, { name: nodeName(doc, id) }));
+		return true;
+	}
+
+	/** The editor asked to finish (Escape, Ctrl/Cmd+Enter, focus left it): commit and leave. */
+	function finishText(reason: TextEditorFinish): void {
+		if (destroyed || textEditor === null) return;
+		exitText(true, reason !== 'blur');
+		render();
+		publish();
+	}
+
+	/**
+	 * Leave inline text editing: commit (when the node still exists) or
+	 * discard, remove the box, and move focus to the viewport when it was in
+	 * the box (or `focusStage`). Returns whether a session was open.
+	 */
+	function exitText(commit: boolean, focusStage = false): boolean {
+		const editor = textEditor;
+		const id = textId;
+		if (editor === null || id === null) return false;
+		textEditor = null;
+		textId = null;
+		// A composition still running when the session is ended from outside: keep what it shows.
+		if (editor.composing) editor.syncFromDom();
+		const hadFocus = editor.element.contains(editor.element.ownerDocument.activeElement);
+		const value = { text: editor.text, runs: editor.runs };
+		const dirty = editor.dirty;
+		editor.destroy();
+		const doc = store.get();
+		const name = nodeName(doc, id);
+		if ((hadFocus || focusStage) && !destroyed) viewport.focus({ preventScroll: true });
+		if (commit && dirty && textNodeOf(doc, id) !== undefined) {
+			const entry = commitTextEdit(store, id, value);
+			if (entry && config.onCommit) config.onCommit(entry);
+		}
+		const text = formatInteractionMessage(messages.textEditEnd, { name });
+		say(text);
+		pendingCropEnd = text;
+		queueMicrotask(() => {
+			if (pendingCropEnd === text) pendingCropEnd = null;
+		});
+		return true;
+	}
+
 	/** The crop node placed at the view time, its crop frame and layout, or `null`. */
 	function cropView(doc: CFDocument, placed?: Map<string, PlacedNode>): { item: PlacedNode; frame: CropFrame; extent: Rect } | null {
 		if (cropId === null) return null;
@@ -617,6 +804,11 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		if (hoverId !== null && !inScene(doc, hoverId, view.sceneId)) hoverId = null;
 		// Undo, redo or another edit may remove the cropped node, lock it or drop its asset size.
 		if (cropId !== null && !canCrop(doc, cropId)) exitCrop();
+		// An edit that removes the edited text node discards the session; one that locks it commits it.
+		if (textId !== null) {
+			if (!inScene(doc, textId, view.sceneId) || textNodeOf(doc, textId) === undefined) exitText(false);
+			else if (isLockedInDocument(doc, textId)) exitText(true);
+		}
 	}
 
 	// ------------------------------------------------------------- drawing
@@ -668,18 +860,22 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		for (const item of members) {
 			const box = nodeBox(item);
 			if (!box) continue;
-			// In crop mode the crop overlay draws the node's frame instead.
-			if (item.node.id === cropId) continue;
+			// In crop mode the crop overlay draws the node's frame instead; the text box outlines itself.
+			if (item.node.id === cropId || item.node.id === textId) continue;
 			boxes.push(box);
 			outlineLayer.append(...stroked('polygon', { points: points(box.corners.map(toScreen)) }, 1.5, { 'data-cf-outline': item.node.id }));
 		}
 		const box = boxOfBoxes(boxes);
-		const showHandles = box !== null && members.some((item) => !item.locked) && drag?.mode !== 'marquee' && tool === 'select';
+		const showHandles = box !== null && members.some((item) => !item.locked) && drag?.mode !== 'marquee' && tool === 'select' && textId === null;
 		if (box && boxes.length > 1) {
 			outlineLayer.append(...stroked('polygon', { points: points(box.corners.map(toScreen)) }, 1, { 'stroke-dasharray': '4 3', 'data-cf-box': '' }));
 		}
 		if (box && showHandles) drawHandles(box, toScreen);
 		drawCrop(doc, placed, toScreen);
+		if (textEditor !== null && textId !== null) {
+			const item = placed.get(textId);
+			if (item && item.node.type === 'text') textEditor.place(item.node, item.worldMatrix, scale);
+		}
 		drawGuides(drag?.started ? drag.snapResult : null, scale);
 
 		if (drag?.mode === 'marquee' && drag.marquee) {
@@ -912,6 +1108,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		if (!view.enabled) {
 			endDrag(true);
 			exitCrop();
+			exitText(true);
 			hoverId = null;
 		}
 		return view.enabled;
@@ -1115,9 +1312,16 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 
 	// --------------------------------------------------------------- events
 
+	/** Whether an event comes from inside the inline text box (the browser handles it: caret, selection). */
+	function inTextBox(e: Event): boolean {
+		return textEditor !== null && e.target instanceof Node && textEditor.element.contains(e.target);
+	}
+
 	function onPointerDown(e: PointerEvent): void {
-		if (destroyed || e.button !== 0 || drag) return;
+		if (destroyed || e.button !== 0 || drag || inTextBox(e)) return;
 		if (!syncView()) return;
+		// A press outside the text box ends inline editing (committing), then acts as a normal press.
+		exitText(true);
 		// A pointer press is not keyboard navigation: no focus ring (the press itself is prevented,
 		// so without `focusVisible: false` the programmatic focus would show one).
 		viewport.focus({ preventScroll: true, focusVisible: false });
@@ -1192,7 +1396,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	}
 
 	function onPointerMove(e: PointerEvent): void {
-		if (destroyed) return;
+		if (destroyed || inTextBox(e)) return;
 		const current = drag;
 		if (!current) {
 			if (tool === 'crop' && e.buttons === 0) {
@@ -1250,13 +1454,23 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	}
 
 	function onDoubleClick(e: MouseEvent): void {
-		if (destroyed || tool !== 'select' || drag) return;
+		if (destroyed || tool !== 'select' || drag || inTextBox(e)) return;
 		if (!syncView()) return;
 		const doc = store.get();
 		const point = scenePoint(e);
 		const hit = hitTest(doc, view.sceneId, view.localMs, point, { measurer: config.measurer, enteredGroupId });
 		if (hit === null) return;
 		const type = findNode(doc, hit)?.node.type;
+		if (type === 'text') {
+			// Double-click on a selected text node edits it, with the caret under the pointer. The press
+			// of the double-click has already selected it (or, inside a group, the group: the group rule
+			// below never sees a text hit, since hits stop at the group until it is entered).
+			if (sameIds(selection, [hit]) && enterText(hit, { x: e.clientX, y: e.clientY })) {
+				render();
+				publish();
+			}
+			return;
+		}
 		if (type === 'image' || type === 'video') {
 			// Double-click on a selected image or video enters crop mode (refused when it cannot be cropped).
 			if (sameIds(selection, [hit]) && enterCrop(hit)) {
@@ -1300,7 +1514,8 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	// ------------------------------------------------------------- keyboard
 
 	function handleKeydown(event: KeyLike & { preventDefault?: () => void }): boolean {
-		if (destroyed) return false;
+		// While editing text, keys belong to the text box (it stops them itself); nothing here.
+		if (destroyed || textId !== null) return false;
 		const command = resolveKeyCommand(event, { nudge: tuning.nudge, bigNudge: tuning.bigNudge });
 		if (command === null) return false;
 		if (!syncView()) return false;
@@ -1315,6 +1530,8 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 
 	function execute(command: KeyCommand): boolean {
 		if (destroyed || !syncView()) return false;
+		// A toolbar command ends inline text editing first (committing it).
+		exitText(true);
 		const handled = run(command);
 		if (handled) {
 			render();
@@ -1346,7 +1563,10 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		try {
 			switch (command.type) {
 				case 'enter':
-					return selection.length === 1 && enterCrop(selection[0]);
+					if (selection.length !== 1) return false;
+					// Enter on one text node edits it (all the text selected); on an image or video, crops it.
+					if (textNodeOf(doc, selection[0]!) !== undefined) return enterText(selection[0]);
+					return enterCrop(selection[0]);
 				case 'escape':
 					if (enteredGroupId !== null) {
 						const group = enteredGroupId;
@@ -1451,6 +1671,51 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		get cropTarget() {
 			return cropId;
 		},
+		get textEditing() {
+			return textId;
+		},
+		beginTextEdit(id) {
+			if (destroyed || !syncView()) return false;
+			const entered = enterText(id ?? (selection.length === 1 ? selection[0] : undefined));
+			render();
+			publish();
+			return entered;
+		},
+		endTextEdit(options = {}) {
+			if (destroyed) return false;
+			const ended = exitText(options.commit !== false, true);
+			render();
+			publish();
+			return ended;
+		},
+		setTextStyle(patch) {
+			if (destroyed) return false;
+			let applied: boolean;
+			if (textEditor !== null) applied = textEditor.setTextStyle(patch);
+			else {
+				if (!syncView() || drag) return false;
+				const entry = styleTextNodes(store, selection, patch);
+				if (entry && config.onCommit) config.onCommit(entry);
+				applied = entry !== null;
+			}
+			render();
+			publish();
+			return applied;
+		},
+		toggleTextStyle(which) {
+			if (destroyed) return false;
+			let applied: boolean;
+			if (textEditor !== null) applied = textEditor.toggle(which);
+			else {
+				if (!syncView() || drag) return false;
+				const entry = toggleTextNodes(store, selection, which);
+				if (entry && config.onCommit) config.onCommit(entry);
+				applied = entry !== null;
+			}
+			render();
+			publish();
+			return applied;
+		},
 		beginCrop(id) {
 			if (destroyed || !syncView()) return false;
 			const entered = enterCrop(id ?? (selection.length === 1 ? selection[0] : undefined));
@@ -1475,6 +1740,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			}
 			endDrag(true);
 			exitCrop();
+			exitText(true);
 			tool = next;
 			hoverId = null;
 			viewport.style.cursor = next === 'pan' ? 'grab' : '';
@@ -1519,6 +1785,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		destroy() {
 			if (destroyed) return;
 			endDrag(true);
+			exitText(true);
 			destroyed = true;
 			unsubscribe();
 			viewport.removeEventListener('pointerdown', onPointerDown);

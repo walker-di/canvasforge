@@ -1,4 +1,4 @@
-import type { CFDocument, Node, Scene } from '@canvasforge/editor';
+import type { CFDocument, Node, Scene, TextRun } from '@canvasforge/editor';
 import { DEMO_PHOTO_HEIGHT, DEMO_PHOTO_WIDTH } from './demo-photo.js';
 
 /** Asset id of the demo picture (bytes from `demoPhotoPng`, given to the asset loader by the page). */
@@ -31,7 +31,18 @@ function shape(id: string, kind: 'rect' | 'ellipse' | 'polygon' | 'star', x: num
 	return { id, name: label(id), type: 'shape', shape: kind, visible: true, locked: false, transform: at(x, y), opacity: 1, width: w, height: h, ...extra } as Node;
 }
 
-function text(id: string, value: string, x: number, y: number, width: number, size: number, weight: number, fill: string, align: 'left' | 'center' = 'left'): Node {
+function text(
+	id: string,
+	value: string,
+	x: number,
+	y: number,
+	width: number,
+	size: number,
+	weight: number,
+	fill: string,
+	align: 'left' | 'center' = 'left',
+	runs: TextRun[] = []
+): Node {
 	return {
 		id,
 		name: label(id),
@@ -43,7 +54,7 @@ function text(id: string, value: string, x: number, y: number, width: number, si
 		width,
 		autoHeight: true,
 		text: value,
-		runs: [],
+		runs,
 		paragraph: { align, lineHeight: 1.2 },
 		base: { fontFamily: 'Inter', fontSize: size, fontWeight: weight, italic: false, fill, letterSpacing: 0 }
 	};
@@ -100,7 +111,11 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 				}),
 				group('cover-heading', 'Heading', [
 					text('cover-title', 'CanvasForge', 96, 200, 800, 112, 700, '#ffffff'),
-					text('cover-subtitle', 'An open-source engine for design and video editors', 100, 350, 760, 36, 400, '#c9d1e6')
+					// Styled runs (CF-204): "open-source" bold and white, "video" underlined, so the text toolbar shows mixed states.
+					text('cover-subtitle', 'An open-source engine for design and video editors', 100, 350, 760, 36, 400, '#c9d1e6', 'left', [
+						{ start: 3, end: 14, style: { fontWeight: 700, fill: '#ffffff' } },
+						{ start: 37, end: 42, style: { underline: true } }
+					])
 				])
 			]),
 			scene(

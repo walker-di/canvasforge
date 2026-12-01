@@ -1,4 +1,4 @@
-// @canvasforge/interaction: direct manipulation for CanvasForge (plan §2.5, CF-201, CF-202, CF-203).
+// @canvasforge/interaction: direct manipulation for CanvasForge (plan §2.5, CF-201, CF-202, CF-203, CF-204).
 // Pure modules (hit testing, selection boxes, transform maths, keyboard commands) run anywhere;
 // `createInteraction` is the DOM layer (overlay SVG, pointer and keyboard handling).
 export {
@@ -137,6 +137,38 @@ export {
 	type NudgeCropOptions,
 	type ScaleCropOptions
 } from './crop.js';
+export {
+	TEXT_LABEL,
+	TEXT_STYLE_LABEL,
+	commitTextEdit,
+	editableTextNodes,
+	styleTextNodes,
+	textHistoryTarget,
+	textNodeOf,
+	textNodesStyleState,
+	toggleTextNodes
+} from './text-commands.js';
+export {
+	END_ATTR,
+	RUN_ATTR,
+	applyCss,
+	cssFontFamily,
+	domToOffset,
+	offsetToDom,
+	paragraphCss,
+	readDomText,
+	renderRichText,
+	textStyleCss
+} from './text-dom.js';
+export {
+	TEXT_EDITOR_ATTR,
+	TEXT_TOOLBAR_ATTR,
+	createTextEditor,
+	type TextEditor,
+	type TextEditorFinish,
+	type TextEditorOptions,
+	type TextRange
+} from './text-editor.js';
 export { DEFAULT_BIG_NUDGE_PX, DEFAULT_NUDGE_PX, resolveKeyCommand, type KeyCommand, type KeyLike, type KeyOptions } from './keyboard.js';
 export {
 	defaultInteractionMessages,

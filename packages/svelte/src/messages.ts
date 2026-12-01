@@ -59,6 +59,36 @@ export interface Messages {
 	cropStart: string;
 	/** Status line when crop mode ends. Placeholder: `{name}`. */
 	cropEnd: string;
+	/** `aria-label` of the text toolbar (shown while a text element is selected or edited, CF-204). */
+	textToolbar: string;
+	/** Toggle button (`aria-pressed`, `mixed` when only part is bold): bold text (Ctrl/Cmd+B while editing). */
+	bold: string;
+	/** Toggle button: italic text (Ctrl/Cmd+I while editing). */
+	italic: string;
+	/** Toggle button: underlined text (Ctrl/Cmd+U while editing). */
+	underline: string;
+	/** Toggle button: strikethrough text. */
+	strikethrough: string;
+	/** Label of the font size field (px). */
+	fontSize: string;
+	/** Label of the text colour field. */
+	textColor: string;
+	/** Label of the highlight (text background) colour field. */
+	backgroundColor: string;
+	/** Toggle button (`aria-pressed`): highlight the text with the highlight colour, or remove the highlight. */
+	highlight: string;
+	/** Placeholder of a field whose value differs across the selected text. */
+	mixed: string;
+	/** Accessible name of a colour field whose value differs across the selected text. Placeholder: `{label}`. */
+	mixedField: string;
+	/** Accessible name of the highlight colour field when the text has no highlight. Placeholder: `{label}`. */
+	noneField: string;
+	/** Status line when inline text editing starts. Placeholder: `{name}`. */
+	textEditStart: string;
+	/** Status line when inline text editing ends. Placeholder: `{name}`. */
+	textEditEnd: string;
+	/** Accessible name of the inline text box of a text element without a name. */
+	textEditor: string;
 	/** Status line when the selection becomes empty (announced, then shown until the next change). */
 	selectionNone: string;
 	/** Status line for one selected element. Placeholder: `{name}` (the element's name, or its type from {@link Messages.nodeTypes}). */
@@ -131,6 +161,21 @@ export const en: Messages = Object.freeze({
 	cropNeedsSize: 'Cropping needs the image size (width and height) in its asset.',
 	cropStart: 'Cropping {name}: drag to move the image in its frame, drag a corner to resize it, Enter or Escape when done',
 	cropEnd: 'Finished cropping {name}.',
+	textToolbar: 'Text formatting',
+	bold: 'Bold',
+	italic: 'Italic',
+	underline: 'Underline',
+	strikethrough: 'Strikethrough',
+	fontSize: 'Size',
+	textColor: 'Text colour',
+	backgroundColor: 'Highlight colour',
+	highlight: 'Highlight',
+	mixed: 'Mixed',
+	mixedField: '{label} (mixed)',
+	noneField: '{label} (not applied)',
+	textEditStart: 'Editing text in {name}. Escape or a click outside finishes; Ctrl or Cmd with B, I or U formats the selection; Alt+F10 moves to the formatting toolbar.',
+	textEditEnd: 'Finished editing text in {name}.',
+	textEditor: 'Text',
 	selectionNone: 'No elements selected',
 	selectionOne: '1 element selected: {name}',
 	selectionMany: '{count} elements selected',
@@ -201,6 +246,21 @@ export const ja: Messages = Object.freeze({
 	cropNeedsSize: 'トリミングするには、アセットに画像のサイズ（幅と高さ）が必要です。',
 	cropStart: '{name} をトリミング中: ドラッグで枠内の画像を移動、角をドラッグで拡大・縮小、Enter または Esc で終了',
 	cropEnd: '{name} のトリミングを終了しました。',
+	textToolbar: '文字の書式',
+	bold: '太字',
+	italic: '斜体',
+	underline: '下線',
+	strikethrough: '取り消し線',
+	fontSize: 'サイズ',
+	textColor: '文字の色',
+	backgroundColor: 'マーカーの色',
+	highlight: 'マーカー',
+	mixed: '混在',
+	mixedField: '{label}（混在）',
+	noneField: '{label}（未適用）',
+	textEditStart: '{name} のテキストを編集中: Esc または枠の外をクリックで終了、Ctrl または Cmd と B・I・U で選択範囲を太字・斜体・下線にします。Alt+F10 で書式ツールバーに移動します。',
+	textEditEnd: '{name} のテキスト編集を終了しました。',
+	textEditor: 'テキスト',
 	selectionNone: '要素が選択されていません',
 	selectionOne: '1 個の要素を選択中: {name}',
 	selectionMany: '{count} 個の要素を選択中',
@@ -271,6 +331,21 @@ export const ptBR: Messages = Object.freeze({
 	cropNeedsSize: 'Para recortar, o recurso da imagem precisa informar o tamanho (largura e altura).',
 	cropStart: 'Recortando {name}: arraste para mover a imagem dentro do quadro, arraste um canto para redimensioná-la, Enter ou Esc para concluir',
 	cropEnd: 'Recorte de {name} concluído.',
+	textToolbar: 'Formatação do texto',
+	bold: 'Negrito',
+	italic: 'Itálico',
+	underline: 'Sublinhado',
+	strikethrough: 'Tachado',
+	fontSize: 'Tamanho',
+	textColor: 'Cor do texto',
+	backgroundColor: 'Cor do realce',
+	highlight: 'Realce',
+	mixed: 'Vários',
+	mixedField: '{label} (vários valores)',
+	noneField: '{label} (não aplicado)',
+	textEditStart: 'Editando o texto de {name}: Esc ou um clique fora conclui; Ctrl ou Cmd com B, I ou U formata a seleção; Alt+F10 leva à barra de formatação.',
+	textEditEnd: 'Edição do texto de {name} concluída.',
+	textEditor: 'Texto',
 	selectionNone: 'Nenhum elemento selecionado',
 	selectionOne: '1 elemento selecionado: {name}',
 	selectionMany: '{count} elementos selecionados',

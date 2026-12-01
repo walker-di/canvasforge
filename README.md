@@ -26,7 +26,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 | `@canvasforge/core` | Schema, store and commands, timeline, effects, text layout, `.cfz` bundles, templates | In progress |
 | `@canvasforge/renderer-pixi` | Draws a document with PixiJS v8; PNG/JPEG/WebP export | In progress |
 | `@canvasforge/renderer-3d` | Three.js nodes | Planned |
-| `@canvasforge/interaction` | Selection, move/resize/rotate/skew handles, marquee, grouping, smart guides and snapping, non-destructive crop, and keyboard commands over a DOM overlay; text editing to come | In progress |
+| `@canvasforge/interaction` | Selection, move/resize/rotate/skew handles, marquee, grouping, smart guides and snapping, non-destructive crop, inline rich text editing with IME, and keyboard commands over a DOM overlay | In progress |
 | `@canvasforge/video` | Media playback, browser video export | Planned |
 | `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene commands, PNG/JSON export | In progress |
 | `@canvasforge/svelte` | Svelte 5 bindings: `Studio`, `Stage`, `SceneStrip`, `PlaybackBar` | In progress |

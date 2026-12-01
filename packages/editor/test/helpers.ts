@@ -76,7 +76,8 @@ export type FakeCall =
 	| { kind: 'renderAt'; ms: number; hideGuides: boolean }
 	| { kind: 'renderScene'; sceneId: string; localMs: number; hideGuides: boolean }
 	| { kind: 'resize'; width: number; height: number }
-	| { kind: 'extract'; format: string; scale: number };
+	| { kind: 'extract'; format: string; scale: number }
+	| { kind: 'setHiddenNodes'; ids: string[] };
 
 interface Deferred {
 	resolve(): void;
@@ -120,6 +121,7 @@ export function fakeRendererFactory(): { factory: (options: RendererOptions) => 
 			}
 		};
 		const calls: FakeCall[] = [];
+		let hidden: string[] = [];
 		const render = (call: FakeCall): Promise<void> => {
 			if (fake.destroyed) return Promise.reject(new Error('renderer destroyed'));
 			calls.push(call);
@@ -168,6 +170,11 @@ export function fakeRendererFactory(): { factory: (options: RendererOptions) => 
 			},
 			readPixels: () => Promise.reject(new Error('not supported')),
 			nodeDisplay: () => undefined,
+			setHiddenNodes(ids) {
+				hidden = [...ids];
+				calls.push({ kind: 'setHiddenNodes', ids: [...hidden] });
+			},
+			hiddenNodes: () => [...hidden],
 			whenReady: () => Promise.resolve(),
 			resize(width, height) {
 				calls.push({ kind: 'resize', width, height });

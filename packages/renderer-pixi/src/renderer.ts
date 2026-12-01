@@ -156,6 +156,18 @@ export interface Renderer {
 	readPixels(): Promise<PixelData>;
 	/** Container of a node while its scene's display tree is built (rendered and still retained); `undefined` otherwise. */
 	nodeDisplay(id: string): Container | undefined;
+	/**
+	 * Hide nodes by id from every later frame without changing the document
+	 * (an editor hides the text node it edits inline in a DOM overlay, plan
+	 * decision D8). A hidden group hides its children. Unknown ids are kept
+	 * and apply once such a node exists. Replaces the previous set; pass an
+	 * empty list to show them again. Takes effect from the next render (the
+	 * caller re-renders). Hiding a node that is another node's mask target
+	 * also affects that mask while it is hidden.
+	 */
+	setHiddenNodes(ids: Iterable<string>): void;
+	/** Ids hidden by {@link Renderer.setHiddenNodes} (a copy). */
+	hiddenNodes(): string[];
 	/** Resolves when queued renders and every pending font / texture load have settled. */
 	whenReady(): Promise<void>;
 	/** Resize the output (canvas and offscreen targets). The next render draws at the new size. */
@@ -271,6 +283,7 @@ class PixiRenderer implements Renderer {
 	private destroyed = false;
 	private readonly scenes = new Map<string, SceneEntry>();
 	private readonly entries = new Map<string, NodeEntry>();
+	private hidden: ReadonlySet<string> = new Set();
 	private readonly dirtyScenes = new Set<string>();
 	private readonly dirtyLayers = new Set<string>();
 	private readonly dirtyNodes = new Set<string>();
@@ -721,6 +734,12 @@ class PixiRenderer implements Renderer {
 			if (!layerEntry.container.visible && !entry.crossMasks.targets.has(layerEntry)) continue;
 			for (const node of layer.children) applyNodeState(layerEntry.nodes.get(node.id) as NodeEntry, localMs, scene.durationMs);
 		}
+		// After the frame's own visibility: a node of another retained scene may be hidden too, which
+		// is harmless, since each draw sets every node's visibility again before this.
+		for (const id of this.hidden) {
+			const hiddenEntry = this.entries.get(id);
+			if (hiddenEntry) hiddenEntry.container.visible = false;
+		}
 		this.syncCrossLayerMasks(entry);
 		this.app.renderer.render({ container: entry.root, target, clear: true, clearColor: [0, 0, 0, 0] });
 	}
@@ -953,6 +972,15 @@ class PixiRenderer implements Renderer {
 
 	nodeDisplay(id: string): Container | undefined {
 		return this.entries.get(id)?.container;
+	}
+
+	setHiddenNodes(ids: Iterable<string>): void {
+		this.assertAlive();
+		this.hidden = new Set(ids);
+	}
+
+	hiddenNodes(): string[] {
+		return [...this.hidden];
 	}
 
 	async whenReady(): Promise<void> {

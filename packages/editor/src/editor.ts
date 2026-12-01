@@ -17,6 +17,9 @@ import {
 	type PatchSource,
 	type Scene,
 	type TextMeasurer,
+	type TextStylePatch,
+	type TextStyleState,
+	type TextToggle,
 	type TimelineClock
 } from '@canvasforge/core';
 import {
@@ -83,6 +86,16 @@ export interface EditorState {
 	readonly cropTarget: string | null;
 	/** Whether stage moves and resizes snap to smart guides (CF-202). See {@link Editor.setSnapping}. */
 	readonly snapping: boolean;
+	/** The text node being edited inline on the stage (CF-204), or `null`. See {@link Editor.beginTextEdit}. */
+	readonly textEditing: string | null;
+	/**
+	 * Effective text style for a toolbar (pressed states): of the text
+	 * selection while editing, else of the selected unlocked text nodes when
+	 * every selected node is text; `null` otherwise (then style commands do
+	 * nothing, e.g. only locked text is selected). Values that differ are
+	 * `'mixed'`. See `InteractionState.textStyle`.
+	 */
+	readonly textStyle: TextStyleState | null;
 	/** Increments by one each time a new state is published. Starts at 0. */
 	readonly revision: number;
 }
@@ -274,6 +287,24 @@ export interface Editor {
 	/** Leave crop mode. Returns whether it was on. */
 	endCrop(): boolean;
 	/**
+	 * Start inline text editing (CF-204; `Interaction.beginTextEdit`) on text
+	 * node `id`, default the only selected node: a `contenteditable` box laid
+	 * over the node, which the renderer stops drawing until editing ends.
+	 * Returns `false` without an interaction, while playing, or for a node
+	 * that is not an unlocked text node of the active scene.
+	 */
+	beginTextEdit(id?: string): boolean;
+	/** End inline text editing, committing (default) or discarding it as one undo entry. Returns whether a session was open. */
+	endTextEdit(options?: { commit?: boolean }): boolean;
+	/**
+	 * Text toolbar command (`Interaction.setTextStyle`): while editing, styles
+	 * the text selection (or the typing style at the caret); otherwise the
+	 * whole of each selected text node, as one undo entry. Returns whether it applied.
+	 */
+	setTextStyle(patch: TextStylePatch): boolean;
+	/** Toggle bold, italic, underline or strike like {@link Editor.setTextStyle} (off when the whole target has it). */
+	toggleTextStyle(toggle: TextToggle): boolean;
+	/**
 	 * Remove the crop of node `id` (default: the node in crop mode, else the
 	 * only selected node) in one transaction labelled `crop`, so the whole
 	 * source shows again; the node box does not change. Cancels a stage drag
@@ -452,6 +483,13 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	let interaction: Interaction | null = null;
 	let overlayElement: HTMLElement | null = null;
 	let interactionState: InteractionState | null = null;
+	/** PNG exports drawing right now (they show every node, including one edited inline). */
+	let exporting = 0;
+	/** Nodes the stage does not draw: the text node edited inline (its DOM box shows it). */
+	const stageHiddenNodes = (): string[] => {
+		const id = interactionState?.textEditing ?? null;
+		return id === null ? [] : [id];
+	};
 	/** Smart-guide snapping (CF-202); mirrors the interaction's once it exists. */
 	let snapping = options.snapping ?? options.interaction?.smartGuides ?? true;
 	let offInteraction: (() => void) | undefined;
@@ -523,6 +561,8 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			tool: interactionState?.tool ?? 'select',
 			cropTarget: interactionState?.cropTarget ?? null,
 			snapping,
+			textEditing: interactionState?.textEditing ?? null,
+			textStyle: interactionState?.textStyle ?? null,
 			revision
 		});
 	}
@@ -725,15 +765,27 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				previous.tool !== next.tool ||
 				previous.snapping !== next.snapping ||
 				previous.cropTarget !== next.cropTarget ||
+				previous.textEditing !== next.textEditing ||
+				previous.textStyle !== next.textStyle ||
 				previous.gesture !== next.gesture
 			) {
 				changed();
 			}
+			// The text node edited inline is drawn by its DOM box, not by the renderer (plan D8).
+			// A PNG export in progress draws every node: it applies the stage's set when it finishes.
+			if ((previous?.textEditing ?? null) !== next.textEditing) {
+				if (exporting === 0) renderer.setHiddenNodes(stageHiddenNodes());
+				requestRender();
+			}
 		});
 	}
 
-	/** Cancel a stage drag in progress (before anything that edits the store). Returns whether there was one. */
+	/**
+	 * Cancel a stage drag in progress (before anything that edits the store)
+	 * and end inline text editing, committing it. Returns whether there was a drag.
+	 */
 	function cancelDrag(): boolean {
+		interaction?.endTextEdit();
 		return interaction?.cancelGesture() ?? false;
 	}
 
@@ -744,6 +796,8 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	 * threshold returns `false`.
 	 */
 	function cancelEditingDrag(): boolean {
+		// A text session ends first (committed), so undo then steps back over it.
+		interaction?.endTextEdit();
 		const before = store.activeGesture();
 		cancelDrag();
 		return before !== null && !before.active;
@@ -971,8 +1025,19 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				const scene = doc.scenes[index] as Scene;
 				resizeRenderer(sceneSize(doc, scene));
 				const localMs = scene.id === activeSceneId ? sceneLocalMs : 0;
-				await renderer.renderScene(scene.id, localMs, { hideGuides: true });
-				return renderer.extract({ format: opts.format ?? 'png', scale: scale / resolution });
+				// The node being edited inline is hidden on the stage only, never in an export. Editing
+				// may start or end while the export waits for fonts and textures: the subscriber leaves
+				// the hidden set alone until the export is done, which then applies the current one.
+				exporting++;
+				if (renderer.hiddenNodes().length > 0) renderer.setHiddenNodes([]);
+				try {
+					await renderer.renderScene(scene.id, localMs, { hideGuides: true });
+					return await renderer.extract({ format: opts.format ?? 'png', scale: scale / resolution });
+				} finally {
+					exporting--;
+					const stage = stageHiddenNodes();
+					if (exporting === 0 && !destroyed && stage.join('\n') !== renderer.hiddenNodes().join('\n')) renderer.setHiddenNodes(stage);
+				}
 			});
 			// Draw the stage view again afterwards (the export replaced the canvas content).
 			result.then(requestRender, requestRender);
@@ -1016,6 +1081,22 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			assertAlive();
 			return interaction?.endCrop() ?? false;
 		},
+		beginTextEdit(id) {
+			assertAlive();
+			return interaction?.beginTextEdit(id) ?? false;
+		},
+		endTextEdit(opts) {
+			assertAlive();
+			return interaction?.endTextEdit(opts) ?? false;
+		},
+		setTextStyle(patch) {
+			assertAlive();
+			return interaction?.setTextStyle(patch) ?? false;
+		},
+		toggleTextStyle(toggle) {
+			assertAlive();
+			return interaction?.toggleTextStyle(toggle) ?? false;
+		},
 		resetCrop(id) {
 			assertAlive();
 			cancelDrag();
@@ -1047,7 +1128,11 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				set.delete(entry);
 			};
 		},
-		selectScene,
+		selectScene: (sceneId: string) => {
+			assertAlive();
+			interaction?.endTextEdit();
+			selectScene(sceneId);
+		},
 		nextScene: () => {
 			assertAlive();
 			return selectIndex(activeSceneIndex + 1);
@@ -1074,6 +1159,8 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		play() {
 			assertAlive();
 			if (clock.playing) return;
+			// Playing ends inline text editing (committing it) before the stage is disabled.
+			interaction?.endTextEdit();
 			batch(() => {
 				clock.play();
 				changed();

@@ -4,7 +4,15 @@ Minimal editor shell: a header bar (title, Undo, Redo, Export PNG, Export
 JSON, then Group, Ungroup and Delete for the stage selection, a "Crop"
 toggle (`aria-pressed`, crop mode for one selected image or video, CF-203)
 and "Reset crop", a "Snap to
-guides" toggle (`aria-pressed`, smart guides on stage drags), and a status
+guides" toggle (`aria-pressed`, smart guides on stage drags), a text
+formatting group shown while text elements are selected or one is edited
+inline (CF-204: Bold, Italic, Underline, Strikethrough and Highlight
+toggles with `aria-pressed`, `mixed` when only part of the text has it;
+font size, text colour and highlight colour fields; while editing they
+style the selected text and never end the editing session: the buttons
+keep focus and the text selection in the text box, the fields keep the
+session open, Alt+F10 in the text box moves into the group),
+and a status
 line with two live regions: export and document status, and the
 selection), the stage in the centre (with the
 editor's selection overlay: click, Shift-click, marquee, handles), and the
@@ -32,7 +40,22 @@ to undo/redo (always with `history: 'external'`).
 	let engagedStudio: object | undefined;
 </script>
 <script lang="ts">
-	import { createEditor, cropBlocker, findNode, type AssetLoader, type CFDocument, type Editor, type EditorState, type FontLoader, type KeyCommand } from '@canvasforge/editor';
+	import {
+		MAX_FONT_SIZE,
+		MIN_FONT_SIZE,
+		MIXED,
+		createEditor,
+		cropBlocker,
+		findNode,
+		type AssetLoader,
+		type CFDocument,
+		type Editor,
+		type EditorState,
+		type FontLoader,
+		type KeyCommand,
+		type TextStylePatch,
+		type TextToggle
+	} from '@canvasforge/editor';
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import EditorProvider from './EditorProvider.svelte';
 	import PlaybackBar from './PlaybackBar.svelte';
@@ -110,6 +133,8 @@ to undo/redo (always with `history: 'external'`).
 	let describedSelection: readonly string[] = [];
 	/** Crop target the status line last saw (not reactive on purpose). */
 	let describedCrop: string | null = null;
+	/** Text node in inline editing the status line last saw (not reactive on purpose). */
+	let describedText: string | null = null;
 	/** The document the editor and the host last agreed on (not reactive on purpose). */
 	let syncedDocument: CFDocument | undefined;
 
@@ -136,6 +161,29 @@ to undo/redo (always with `history: 'external'`).
 		const node = findNode(snapshot.document, cropCandidate)?.node;
 		return (node?.type === 'image' || node?.type === 'video') && node.crop !== undefined;
 	});
+	/** Effective style of the selected or edited text (CF-204), or `null` when no text is targeted. */
+	const textStyle = $derived(snapshot?.textStyle ?? null);
+	/** The text toolbar shows while text elements are selected (disabled when all are locked) or one is edited inline. */
+	const showTextTools = $derived.by(() => {
+		if (textStyle !== null || (snapshot?.textEditing ?? null) !== null) return true;
+		const doc = snapshot?.document;
+		return doc !== undefined && selection.length > 0 && selection.every((id) => findNode(doc, id)?.node.type === 'text');
+	});
+	/** Colour the Highlight toggle applies when the text has none (the last one picked). */
+	let highlightColor = $state('#ffff00');
+	/** `aria-pressed` of the Highlight toggle. */
+	const highlightPressed = $derived(textStyle?.background === MIXED ? 'mixed' : textStyle !== null && textStyle.background !== null ? 'true' : 'false');
+	const canStyleText = $derived(canEditSelection && textStyle !== null);
+	const textToggles: readonly { key: TextToggle; label: 'bold' | 'italic' | 'underline' | 'strikethrough'; shortcut?: string }[] = [
+		{ key: 'bold', label: 'bold', shortcut: 'Control+B Meta+B' },
+		{ key: 'italic', label: 'italic', shortcut: 'Control+I Meta+I' },
+		{ key: 'underline', label: 'underline', shortcut: 'Control+U Meta+U' },
+		{ key: 'strike', label: 'strikethrough' }
+	];
+	/** `#rrggbb` for a colour field (alpha dropped); black for a mixed or missing value. */
+	function colorValue(value: string | null | undefined): string {
+		return typeof value === 'string' && /^#[0-9a-f]{6}/i.test(value) ? value.slice(0, 7).toLowerCase() : '#000000';
+	}
 	/** Id of the hidden description of a Crop button disabled for want of an asset size. */
 	const uid = $props.id();
 	const cropHintId = `${uid}-crop-hint`;
@@ -149,6 +197,9 @@ to undo/redo (always with `history: 'external'`).
 			selectionMany: strings.selectionMany,
 			cropStart: strings.cropStart,
 			cropEnd: strings.cropEnd,
+			textEditStart: strings.textEditStart,
+			textEditEnd: strings.textEditEnd,
+			textEditor: strings.textEditor,
 			groupName: strings.groupName,
 			nodeTypes: strings.nodeTypes
 		};
@@ -245,14 +296,20 @@ to undo/redo (always with `history: 'external'`).
 		const crop = current.cropTarget;
 		const previousCrop = describedCrop;
 		describedCrop = crop;
+		const textId = current.textEditing;
+		const previousText = describedText;
+		describedText = textId;
 		const name = (id: string): string => {
 			const node = findNode(current.document, id)?.node;
 			return node?.name || (node ? m.nodeTypes[node.type] : id);
 		};
 		const selectionChanged = !(next === describedSelection || (next.length === 0 && describedSelection.length === 0));
 		describedSelection = next;
-		const ended = crop === null && previousCrop !== null ? formatMessage(m.cropEnd, { name: name(previousCrop) }) : null;
-		if (crop !== null && crop !== previousCrop) selectionStatus = formatMessage(m.cropStart, { name: name(crop) });
+		const endedCrop = crop === null && previousCrop !== null ? formatMessage(m.cropEnd, { name: name(previousCrop) }) : null;
+		const endedText = previousText !== null && textId !== previousText ? formatMessage(m.textEditEnd, { name: name(previousText) }) : null;
+		const ended = endedCrop ?? endedText;
+		if (textId !== null && textId !== previousText) selectionStatus = endedText === null ? formatMessage(m.textEditStart, { name: name(textId) }) : `${endedText} ${formatMessage(m.textEditStart, { name: name(textId) })}`;
+		else if (crop !== null && crop !== previousCrop) selectionStatus = formatMessage(m.cropStart, { name: name(crop) });
 		else if (selectionChanged) {
 			let text: string;
 			if (next.length === 0) text = m.selectionNone;
@@ -276,6 +333,59 @@ to undo/redo (always with `history: 'external'`).
 		if (!current) return;
 		if (cropTarget !== null) current.endCrop();
 		else if (current.beginCrop(cropCandidate) && current.overlay?.isConnected) current.overlay.focus({ preventScroll: true });
+	}
+
+	/**
+	 * Keep the inline text box's focus and selection when a text toolbar
+	 * button is pressed with the pointer (the click still runs the command).
+	 */
+	function keepTextFocus(event: MouseEvent): void {
+		if (snapshot?.textEditing) event.preventDefault();
+	}
+
+	function toggleText(key: TextToggle): void {
+		editor?.toggleTextStyle(key);
+	}
+
+	function styleText(patch: TextStylePatch): void {
+		editor?.setTextStyle(patch);
+	}
+
+	/** The size field's text for the current state (empty when mixed or nothing is targeted). */
+	function shownFontSize(): string {
+		return textStyle && textStyle.fontSize !== MIXED ? String(textStyle.fontSize) : '';
+	}
+
+	/**
+	 * Apply the size field. A size outside [1, 2000] px is clamped (as the
+	 * editor would); an empty or invalid entry is not applied. Either way the
+	 * field then shows the size actually in effect, never a value that was
+	 * not applied.
+	 */
+	function setFontSize(event: Event): void {
+		const input = event.currentTarget as HTMLInputElement;
+		const size = Number(input.value);
+		if (input.value.trim() !== '' && Number.isFinite(size)) {
+			styleText({ fontSize: Math.min(MAX_FONT_SIZE, Math.max(MIN_FONT_SIZE, Math.round(size * 100) / 100)) });
+		}
+		// The state is published synchronously: show what is in effect now.
+		input.value = shownFontSize();
+	}
+
+	function setHighlight(event: Event): void {
+		highlightColor = (event.currentTarget as HTMLInputElement).value;
+		styleText({ background: highlightColor });
+	}
+
+	/** The Highlight toggle: remove the highlight when the whole text has one, otherwise apply the highlight colour. */
+	function toggleHighlight(): void {
+		styleText({ background: highlightPressed === 'true' ? null : highlightColor });
+	}
+
+	/** `aria-pressed` of a text toggle: `mixed` when only part of the text has it. */
+	function pressed(key: TextToggle): 'true' | 'false' | 'mixed' {
+		const value = textStyle?.[key];
+		return value === MIXED ? 'mixed' : value === true ? 'true' : 'false';
 	}
 
 	/** Remove the crop from the header button; it then disables itself, so focus moves to the stage (as in {@link runSelection}). */
@@ -412,8 +522,9 @@ to undo/redo (always with `history: 'external'`).
 	<div class="cf-studio__header">
 		<svelte:element this={headingTag} class="cf-studio__title">{title}</svelte:element>
 		<div class="cf-studio__tools" role="group" aria-label={m.toolbar}>
-			<button type="button" class="cf-studio__button" disabled={!snapshot?.canUndo} onclick={() => editor?.undo()}>{m.undo}</button>
-			<button type="button" class="cf-studio__button" disabled={!snapshot?.canRedo} onclick={() => editor?.redo()}>{m.redo}</button>
+			<!-- While text is edited inline, Undo and Redo first end the session (committing it). -->
+			<button type="button" class="cf-studio__button" disabled={!snapshot?.canUndo && !snapshot?.textEditing} onclick={() => editor?.undo()}>{m.undo}</button>
+			<button type="button" class="cf-studio__button" disabled={!snapshot?.canRedo && !snapshot?.textEditing} onclick={() => editor?.redo()}>{m.redo}</button>
 			<button type="button" class="cf-studio__button" disabled={!editor || exporting} onclick={exportPng}>{m.exportPng}</button>
 			<button type="button" class="cf-studio__button" disabled={!editor} onclick={exportJson}>{m.exportJson}</button>
 		</div>
@@ -433,6 +544,65 @@ to undo/redo (always with `history: 'external'`).
 			>
 			<button type="button" class="cf-studio__button" disabled={!hasCrop} onclick={resetCropFrom}>{m.resetCrop}</button>
 			<span id={cropHintId} class="cf-studio__visually-hidden">{cropReason === 'no-source-size' ? m.cropNeedsSize : ''}</span>
+		</div>
+		<!-- The context row is always there, so selecting text (which shows its toolbar) does not move the stage. -->
+		<div class="cf-studio__context">
+		{#if showTextTools}
+			<div class="cf-studio__tools cf-studio__text-tools" role="group" aria-label={m.textToolbar} data-cf-text-toolbar="">
+				{#each textToggles as toggle (toggle.key)}
+					<button
+						type="button"
+						class="cf-studio__button cf-studio__toggle cf-studio__text-{toggle.key}"
+						aria-pressed={pressed(toggle.key)}
+						aria-keyshortcuts={toggle.shortcut}
+						disabled={!canStyleText}
+						onmousedown={keepTextFocus}
+						onclick={() => toggleText(toggle.key)}>{m[toggle.label]}</button
+					>
+				{/each}
+				<label class="cf-studio__field"
+					><span>{m.fontSize}</span><input
+						type="number"
+						class="cf-studio__number"
+						min={MIN_FONT_SIZE}
+						max={MAX_FONT_SIZE}
+						step="1"
+						disabled={!canStyleText}
+						value={shownFontSize()}
+						placeholder={textStyle?.fontSize === MIXED ? m.mixed : ''}
+						onchange={setFontSize}
+					/></label
+				>
+				<label class="cf-studio__field"
+					><span>{m.textColor}</span><input
+						type="color"
+						class="cf-studio__color"
+						disabled={!canStyleText}
+						aria-label={textStyle?.fill === MIXED ? formatMessage(m.mixedField, { label: m.textColor }) : undefined}
+						value={colorValue(textStyle?.fill)}
+						onchange={(event) => styleText({ fill: (event.currentTarget as HTMLInputElement).value })}
+					/></label
+				>
+				<label class="cf-studio__field"
+					><span>{m.backgroundColor}</span><input
+						type="color"
+						class="cf-studio__color"
+						disabled={!canStyleText}
+						aria-label={highlightPressed === 'true' ? undefined : formatMessage(highlightPressed === 'mixed' ? m.mixedField : m.noneField, { label: m.backgroundColor })}
+						value={highlightPressed === 'true' ? colorValue(textStyle?.background as string) : highlightColor}
+						onchange={setHighlight}
+					/></label
+				>
+				<button
+					type="button"
+					class="cf-studio__button cf-studio__toggle cf-studio__text-highlight"
+					aria-pressed={highlightPressed}
+					disabled={!canStyleText}
+					onmousedown={keepTextFocus}
+					onclick={toggleHighlight}>{m.highlight}</button
+				>
+			</div>
+		{/if}
 		</div>
 		<div class="cf-studio__tools">
 			<button
@@ -579,6 +749,68 @@ to undo/redo (always with `history: 'external'`).
 		box-shadow: inset 0 0 0 1px var(--cf-accent);
 	}
 
+	.cf-studio__toggle[aria-pressed='mixed'] {
+		border-color: var(--cf-accent);
+		border-style: dashed;
+	}
+
+	.cf-studio__text-bold {
+		font-weight: 700;
+	}
+
+	.cf-studio__text-italic {
+		font-style: italic;
+	}
+
+	.cf-studio__text-underline {
+		text-decoration: underline;
+	}
+
+	.cf-studio__text-strike {
+		text-decoration: line-through;
+	}
+
+	.cf-studio__field {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		color: var(--cf-muted);
+		font-size: 0.8125rem;
+	}
+
+	.cf-studio__number,
+	.cf-studio__color {
+		min-height: 32px;
+		border: 1px solid var(--cf-border);
+		border-radius: 6px;
+		background: var(--cf-panel);
+		color: var(--cf-ink);
+		font: inherit;
+	}
+
+	.cf-studio__number {
+		width: 5em;
+		padding: 2px 6px;
+	}
+
+	.cf-studio__color {
+		width: 40px;
+		padding: 2px;
+		cursor: pointer;
+	}
+
+	.cf-studio__number:focus-visible,
+	.cf-studio__color:focus-visible {
+		outline: 3px solid var(--cf-focus);
+		outline-offset: 2px;
+	}
+
+	.cf-studio__number:disabled,
+	.cf-studio__color:disabled {
+		cursor: not-allowed;
+		opacity: 0.6;
+	}
+
 	.cf-studio__button:disabled {
 		color: var(--cf-muted);
 		cursor: not-allowed;
@@ -610,6 +842,19 @@ to undo/redo (always with `history: 'external'`).
 		margin: 0;
 		padding: 24px 16px;
 		color: var(--cf-muted);
+	}
+
+	/* Contextual tools (the text toolbar) get their own full-width row of fixed minimum height, kept
+	   while empty: a selection showing or hiding them never re-flows the header and so never moves the
+	   stage between the two presses of a double-click. (A toolbar that itself wraps on a very narrow
+	   header still grows the row.) */
+	.cf-studio__context {
+		display: flex;
+		flex: 1 0 100%;
+		order: 1;
+		min-width: 0;
+		/* The text toolbar's height: its number field (32px control + borders + padding). */
+		min-height: 38px;
 	}
 
 	/* Its own row of fixed height, last in the header: a status text appearing (a selection, an

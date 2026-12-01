@@ -316,3 +316,27 @@ describe('review regressions: masks and time', () => {
 		expectPixel(await renderer.readPixels(), 32, 32, [255, 0, 0, 255]);
 	});
 });
+
+describe('setHiddenNodes (CF-204: the node edited inline is hidden)', () => {
+	it('hides nodes and groups from later frames without changing the document, and shows them again', async () => {
+		const renderer = await makeRenderer();
+		const document = fixture();
+		renderer.setDocument(document);
+		await renderer.renderScene('s1', 0);
+		const shown = await renderer.readPixels();
+		expectPixel(shown, 4, 4, [255, 0, 0, 255]);
+		expectPixel(shown, 44, 4, [0, 0, 255, 255]);
+		renderer.setHiddenNodes(['a', 'g', 'unknown']);
+		expect(renderer.hiddenNodes().sort()).toEqual(['a', 'g', 'unknown']);
+		await renderer.renderScene('s1', 0);
+		const hidden = await renderer.readPixels();
+		// "a" is gone (background shows), "b" still draws, the group "g" with its child is gone.
+		expectPixel(hidden, 4, 4, [0, 0, 0, 255]);
+		expectPixel(hidden, 20, 20, [0, 255, 0, 255]);
+		expectPixel(hidden, 44, 4, [0, 0, 0, 255]);
+		renderer.setHiddenNodes([]);
+		await renderer.renderScene('s1', 0);
+		const again = await renderer.readPixels();
+		expect(again.pixels).toEqual(shown.pixels);
+	});
+});
