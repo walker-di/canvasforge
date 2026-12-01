@@ -114,7 +114,9 @@ export const DETERMINISM_SCOPES: readonly DeterminismScope[] = [
 	// Not render code, but it writes keyframes at the stage time and must never read a wall clock (CF-201).
 	{ dir: 'packages/interaction/src', exclude: [] },
 	// Not render code, but it drives renders: time must come from the TimelineClock (CF-107).
-	{ dir: 'packages/editor/src', exclude: [] }
+	{ dir: 'packages/editor/src', exclude: [] },
+	// Preview elements follow render calls, exact frames follow media times: no timers (CF-303).
+	{ dir: 'packages/video/src', exclude: [] }
 ];
 
 /**

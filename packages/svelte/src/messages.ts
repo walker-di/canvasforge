@@ -201,6 +201,20 @@ export interface Messages {
 	imageErrorUnsupported: string;
 	/** Image insert error: the browser cannot decode the file. */
 	imageErrorDecode: string;
+	/** Elements button: pick a WebM or MP4 file to insert as a video (CF-303). */
+	insertVideo: string;
+	/** `aria-label` of the video button. */
+	insertVideoLabel: string;
+	/** Description of the video button: accepted formats and limits (`{maxMb}`, `{maxMinutes}`: the editor's `videoLimits`). */
+	videoLimits: string;
+	/** Video insert error: the file is over the size limit (`{maxMb}`). */
+	videoErrorTooLarge: string;
+	/** Video insert error: the video is longer than the limit (`{maxMinutes}`). */
+	videoErrorTooLong: string;
+	/** Video insert error: not WebM or MP4, or a codec this browser cannot decode. */
+	videoErrorUnsupported: string;
+	/** Video insert error: the file is damaged. */
+	videoErrorDecode: string;
 	/** Status after a failed insert without a message of its own. Placeholder: `{error}`. */
 	insertFailed: string;
 	/** Heading of the Layers panel and `aria-label` of its tree. */
@@ -285,6 +299,8 @@ export interface Messages {
 	textSection: string;
 	/** Inspector section: image fit, tint and crop. */
 	imageSection: string;
+	/** Inspector section: video trim, speed, loop and sound (CF-303). */
+	videoSection: string;
 	/** Inspector section: SVG render mode and colours. */
 	svgSection: string;
 	/** Inspector section: filters. */
@@ -457,6 +473,18 @@ export interface Messages {
 	fieldTint: string;
 	/** Checkbox: the image is tinted. */
 	fieldTintOn: string;
+	/** Field: where the video starts in its media (ms). */
+	fieldTrimIn: string;
+	/** Field: where the video ends in its media (ms, 0 = the end). */
+	fieldTrimOut: string;
+	/** Description of the trim out field. */
+	trimOutHint: string;
+	/** Field: video playback speed (0.1 to 10). */
+	fieldPlaybackRate: string;
+	/** Checkbox: the video plays again from the trim in point. */
+	fieldLoop: string;
+	/** Checkbox: the video is silent. */
+	fieldMuted: string;
 	/** Button: enter crop mode on the selected image (same as Crop). */
 	editCrop: string;
 	/** Button: remove the crop (same as Reset crop). */
@@ -759,6 +787,13 @@ export const en: Messages = Object.freeze({
 	imageErrorTooLarge: 'The image could not be inserted: the file is larger than 25 MB.',
 	imageErrorUnsupported: 'The image could not be inserted: use a PNG, JPEG, GIF or WebP file.',
 	imageErrorDecode: 'The image could not be inserted: the file is damaged or cannot be read.',
+	insertVideo: 'Video',
+	insertVideoLabel: 'Insert video from a file',
+	videoLimits: 'WebM or MP4, up to {maxMb} MB and {maxMinutes} minutes.',
+	videoErrorTooLarge: 'The video could not be inserted: the file is larger than {maxMb} MB.',
+	videoErrorTooLong: 'The video could not be inserted: it is longer than {maxMinutes} minutes.',
+	videoErrorUnsupported: 'The video could not be inserted: use a WebM or MP4 file this browser can play.',
+	videoErrorDecode: 'The video could not be inserted: the file is damaged or cannot be read.',
 	insertFailed: 'Nothing was inserted: {error}',
 	layersPanel: 'Layers',
 	layersHelp: 'Up and Down move between items, Right and Left open or close a group, Enter or Space selects, Shift or Ctrl adds to the selection, F2 renames, Alt with Up or Down moves an item forward or back, Alt with Right or Left moves it into the group above or out of its group, Delete removes it.',
@@ -801,6 +836,7 @@ export const en: Messages = Object.freeze({
 	strokeSection: 'Stroke',
 	textSection: 'Text style',
 	imageSection: 'Image',
+	videoSection: 'Video',
 	svgSection: 'SVG',
 	filtersSection: 'Filters',
 	maskSection: 'Mask',
@@ -887,6 +923,12 @@ export const en: Messages = Object.freeze({
 	fitCover: 'Fill the frame',
 	fieldTint: 'Tint colour',
 	fieldTintOn: 'Tinted',
+	fieldTrimIn: 'Trim in (ms)',
+	fieldTrimOut: 'Trim out (ms)',
+	trimOutHint: '0 plays to the end of the video.',
+	fieldPlaybackRate: 'Speed',
+	fieldLoop: 'Loop',
+	fieldMuted: 'Muted',
 	editCrop: 'Edit crop',
 	removeCrop: 'Remove crop',
 	fieldRenderMode: 'Render as',
@@ -1094,6 +1136,13 @@ export const ja: Messages = Object.freeze({
 	imageErrorTooLarge: '画像を挿入できませんでした: ファイルが 25 MB を超えています。',
 	imageErrorUnsupported: '画像を挿入できませんでした: PNG・JPEG・GIF・WebP ファイルを使ってください。',
 	imageErrorDecode: '画像を挿入できませんでした: ファイルが壊れているか読み込めません。',
+	insertVideo: '動画',
+	insertVideoLabel: 'ファイルから動画を挿入',
+	videoLimits: 'WebM・MP4、{maxMb} MB・{maxMinutes} 分まで。',
+	videoErrorTooLarge: '動画を挿入できませんでした: ファイルが {maxMb} MB を超えています。',
+	videoErrorTooLong: '動画を挿入できませんでした: {maxMinutes} 分を超えています。',
+	videoErrorUnsupported: '動画を挿入できませんでした: このブラウザで再生できる WebM または MP4 ファイルを使ってください。',
+	videoErrorDecode: '動画を挿入できませんでした: ファイルが壊れているか読み込めません。',
 	insertFailed: '挿入できませんでした: {error}',
 	layersPanel: 'レイヤー',
 	layersHelp: '上下キーで項目を移動、左右キーでグループを開閉、Enter または Space で選択、Shift または Ctrl で選択に追加、F2 で名前を変更、Alt と上下キーで前面・背面へ移動、Alt と左右キーで上のグループに入れる・グループから出す、Delete で削除します。',
@@ -1136,6 +1185,7 @@ export const ja: Messages = Object.freeze({
 	strokeSection: '線',
 	textSection: 'テキストのスタイル',
 	imageSection: '画像',
+	videoSection: '動画',
 	svgSection: 'SVG',
 	filtersSection: 'フィルター',
 	maskSection: 'マスク',
@@ -1222,6 +1272,12 @@ export const ja: Messages = Object.freeze({
 	fitCover: '枠を埋める',
 	fieldTint: '色合い',
 	fieldTintOn: '色合いを付ける',
+	fieldTrimIn: '開始位置 (ms)',
+	fieldTrimOut: '終了位置 (ms)',
+	trimOutHint: '0 にすると動画の最後まで再生します。',
+	fieldPlaybackRate: '再生速度',
+	fieldLoop: 'ループ',
+	fieldMuted: 'ミュート',
 	editCrop: 'トリミングを編集',
 	removeCrop: 'トリミングを解除',
 	fieldRenderMode: '描画方法',
@@ -1429,6 +1485,13 @@ export const ptBR: Messages = Object.freeze({
 	imageErrorTooLarge: 'Não foi possível inserir a imagem: o arquivo tem mais de 25 MB.',
 	imageErrorUnsupported: 'Não foi possível inserir a imagem: use um arquivo PNG, JPEG, GIF ou WebP.',
 	imageErrorDecode: 'Não foi possível inserir a imagem: o arquivo está danificado ou não pode ser lido.',
+	insertVideo: 'Vídeo',
+	insertVideoLabel: 'Inserir vídeo de um arquivo',
+	videoLimits: 'WebM ou MP4, até {maxMb} MB e {maxMinutes} minutos.',
+	videoErrorTooLarge: 'Não foi possível inserir o vídeo: o arquivo tem mais de {maxMb} MB.',
+	videoErrorTooLong: 'Não foi possível inserir o vídeo: ele tem mais de {maxMinutes} minutos.',
+	videoErrorUnsupported: 'Não foi possível inserir o vídeo: use um arquivo WebM ou MP4 que este navegador reproduza.',
+	videoErrorDecode: 'Não foi possível inserir o vídeo: o arquivo está danificado ou não pode ser lido.',
 	insertFailed: 'Nada foi inserido: {error}',
 	layersPanel: 'Camadas',
 	layersHelp: 'As setas para cima e para baixo percorrem os itens, direita e esquerda abrem ou fecham um grupo, Enter ou Espaço seleciona, Shift ou Ctrl adiciona à seleção, F2 renomeia, Alt com cima ou baixo move o item para frente ou para trás, Alt com direita ou esquerda o coloca no grupo acima ou o tira do grupo, Delete o remove.',
@@ -1471,6 +1534,7 @@ export const ptBR: Messages = Object.freeze({
 	strokeSection: 'Contorno',
 	textSection: 'Estilo do texto',
 	imageSection: 'Imagem',
+	videoSection: 'Vídeo',
 	svgSection: 'SVG',
 	filtersSection: 'Filtros',
 	maskSection: 'Máscara',
@@ -1557,6 +1621,12 @@ export const ptBR: Messages = Object.freeze({
 	fitCover: 'Preencher o quadro',
 	fieldTint: 'Cor de tingimento',
 	fieldTintOn: 'Tingido',
+	fieldTrimIn: 'Início do corte (ms)',
+	fieldTrimOut: 'Fim do corte (ms)',
+	trimOutHint: '0 reproduz até o fim do vídeo.',
+	fieldPlaybackRate: 'Velocidade',
+	fieldLoop: 'Repetir',
+	fieldMuted: 'Sem som',
 	editCrop: 'Editar recorte',
 	removeCrop: 'Tirar recorte',
 	fieldRenderMode: 'Desenhar como',

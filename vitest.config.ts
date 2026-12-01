@@ -7,12 +7,14 @@ const coreSource = fileURLToPath(new URL('./packages/core/src/index.ts', import.
 const rendererPixiSource = fileURLToPath(new URL('./packages/renderer-pixi/src/index.ts', import.meta.url));
 const editorSource = fileURLToPath(new URL('./packages/editor/src/index.ts', import.meta.url));
 const interactionSource = fileURLToPath(new URL('./packages/interaction/src/index.ts', import.meta.url));
+const videoSource = fileURLToPath(new URL('./packages/video/src/index.ts', import.meta.url));
 // Tests run against package sources, not the (possibly stale) dist builds.
 const alias = {
 	'@canvasforge/core': coreSource,
 	'@canvasforge/renderer-pixi': rendererPixiSource,
 	'@canvasforge/interaction': interactionSource,
-	'@canvasforge/editor': editorSource
+	'@canvasforge/editor': editorSource,
+	'@canvasforge/video': videoSource
 };
 /**
  * Headless Chromium with software WebGL (SwiftShader), one provider per browser project. `webgpu` also
@@ -74,6 +76,21 @@ export default defineConfig({
 				test: {
 					name: 'exporter-svg',
 					include: ['packages/exporter-svg/test/**/*.browser.test.ts'],
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: browserProvider(),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 800, height: 600 }
+					}
+				}
+			},
+			{
+				// Media pipeline (CF-303): WebCodecs + mediabunny decode and <video> preview, media encoded in the tests.
+				resolve: { alias },
+				test: {
+					name: 'video',
+					include: ['packages/video/test/**/*.test.ts'],
 					browser: {
 						enabled: true,
 						headless: true,

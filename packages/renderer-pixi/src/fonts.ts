@@ -4,6 +4,13 @@ import { sanitizeFontFamily, type AssetRef, type CFDocument } from '@canvasforge
 export interface AssetLoader {
 	/** Resolve with the complete bytes of `asset`, or reject when they cannot be read. */
 	loadBytes(asset: AssetRef): Promise<Uint8Array>;
+	/**
+	 * Optional: resolve with `asset` as a `Blob` without reading it into memory
+	 * (e.g. a `File` the user picked). Large media (video, CF-303) uses it when
+	 * present, so a multi-hundred MB file is read from disk on demand instead of
+	 * copied; everything else uses {@link loadBytes}.
+	 */
+	loadBlob?(asset: AssetRef): Promise<Blob>;
 }
 
 /** One font face a frame needs. */

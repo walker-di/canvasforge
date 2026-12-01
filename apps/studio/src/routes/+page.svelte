@@ -6,7 +6,8 @@
 	import interRegular from '@fontsource/inter/files/inter-latin-400-normal.woff2?url';
 	import { demoGreenScreenPng } from '../lib/demo-greenscreen.js';
 	import { demoPhotoPng } from '../lib/demo-photo.js';
-	import { DEMO_GREEN_SCREEN_ASSET, DEMO_PHOTO_ASSET, demoDocument } from '../lib/demo.js';
+	import demoVideo from '../lib/demo-video.webm?url';
+	import { DEMO_GREEN_SCREEN_ASSET, DEMO_PHOTO_ASSET, DEMO_VIDEO_ASSET, demoDocument } from '../lib/demo.js';
 
 	const PRODUCTION_URL = 'https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=studio';
 
@@ -15,7 +16,9 @@
 		'inter-400': interRegular,
 		'inter-700': interBold,
 		[DEMO_PHOTO_ASSET]: demoPhotoPng(),
-		[DEMO_GREEN_SCREEN_ASSET]: demoGreenScreenPng()
+		[DEMO_GREEN_SCREEN_ASSET]: demoGreenScreenPng(),
+		// Fetched (and @canvasforge/video + mediabunny loaded) only when the Timeline scene is drawn.
+		[DEMO_VIDEO_ASSET]: demoVideo
 	});
 
 	/**

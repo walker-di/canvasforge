@@ -91,6 +91,14 @@ export {
 	type Transition3dSample
 } from './transition3d.js';
 export {
+	MAX_VIDEO_PLAYBACK_RATE,
+	MIN_VIDEO_PLAYBACK_RATE,
+	VIDEO_FRAME_TOLERANCE_MS,
+	videoMediaTime,
+	type VideoMediaTime,
+	type VideoTiming
+} from './video.js';
+export {
 	MAX_MIGRATION_STEPS,
 	MIGRATIONS,
 	migrate,

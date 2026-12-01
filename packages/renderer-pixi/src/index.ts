@@ -1,4 +1,4 @@
-// Public API of @canvasforge/renderer-pixi (plan section 2.3, CF-105 / CF-106 / CF-205 / CF-301).
+// Public API of @canvasforge/renderer-pixi (plan section 2.3, CF-105 / CF-106 / CF-205 / CF-301 / CF-303).
 export {
 	createRenderer,
 	GPU_DEVICE_ERROR_ID,
@@ -39,6 +39,7 @@ export {
 export { parseHexColor, type ParsedColor } from './color.js';
 export { planPatches, type PatchPlan } from './patches.js';
 export type { AssetError } from './assets.js';
+export type { VideoFrame, VideoFrameProvider, VideoFrameRequest } from './video.js';
 export { CHROMA_KEY_GLSL, CHROMA_KEY_WGSL, ChromaKeyFilter, type ChromaKeyFilterOptions } from './chroma-key.js';
 export { TRANSITION_3D_GLSL, TRANSITION_3D_VERTEX_GLSL, TRANSITION_3D_WGSL, TransitionMesh3d } from './transition-mesh.js';
 export { TRANSITION_GLSL, TRANSITION_VERTEX_GLSL, TRANSITION_WGSL, TransitionQuad } from './transition-quad.js';

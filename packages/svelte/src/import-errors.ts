@@ -28,6 +28,27 @@ export function svgImportErrorText(error: unknown, m: Messages): string {
 	return formatMessage(m.importSvgFailed, { error: errorText(error) });
 }
 
+/** Placeholder values of the video limit messages: `{maxMb}` (MiB) and `{maxMinutes}`, one decimal at most. */
+export function videoLimitValues(limits: { readonly maxBytes: number; readonly maxDurationMs: number }): { maxMb: number; maxMinutes: number } {
+	return { maxMb: Math.round((limits.maxBytes / (1024 * 1024)) * 10) / 10, maxMinutes: Math.round((limits.maxDurationMs / 60_000) * 10) / 10 };
+}
+
+/** The status line for a failed video insert from the Elements panel (CF-303), with the editor's limits (`Editor.videoLimits`). */
+export function videoInsertErrorText(error: unknown, m: Messages, limits: { readonly maxBytes: number; readonly maxDurationMs: number }): string {
+	if (error instanceof CommandError) return insertErrorText(error, m);
+	switch ((error as { code?: unknown } | null)?.code) {
+		case 'too_large':
+			return formatMessage(m.videoErrorTooLarge, videoLimitValues(limits));
+		case 'too_long':
+			return formatMessage(m.videoErrorTooLong, videoLimitValues(limits));
+		case 'unsupported':
+			return m.videoErrorUnsupported;
+		case 'decode':
+			return m.videoErrorDecode;
+	}
+	return formatMessage(m.insertFailed, { error: errorText(error) });
+}
+
 /** The status line for a failed insert from the Elements panel (CF-208). */
 export function insertErrorText(error: unknown, m: Messages): string {
 	const code = (error as { code?: unknown } | null)?.code;

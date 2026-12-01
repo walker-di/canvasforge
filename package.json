@@ -13,7 +13,7 @@
     "test": "vitest run --project core",
     "schema:gen": "bun scripts/gen-schema.ts",
     "schema:check": "bun scripts/gen-schema.ts --check",
-    "test:browser": "vitest run --project renderer-pixi --project exporter-svg --project interaction --project editor --project svelte",
+    "test:browser": "vitest run --project renderer-pixi --project video --project exporter-svg --project interaction --project editor --project svelte",
     "test:all": "vitest run",
     "lint": "eslint .",
     "check:deps": "bun scripts/check-deps.ts",

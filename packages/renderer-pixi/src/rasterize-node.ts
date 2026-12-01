@@ -14,6 +14,13 @@ export interface NodeRasterizerOptions {
 	resolution?: number;
 	/** Renderer factory (tests). Default `createRenderer`. */
 	renderer?: (options: RendererOptions) => Promise<Renderer>;
+	/**
+	 * Attach video frames to the internal renderer once it exists (CF-303),
+	 * e.g. `(renderer) => createMediaPipeline({ renderer, assets, mode: 'exact' })`
+	 * from `@canvasforge/video`. The returned object is destroyed with the
+	 * rasterizer. Without it video nodes rasterise as the placeholder.
+	 */
+	video?: (renderer: Renderer) => { destroy(): void };
 }
 
 /** The node box a raster covers, node-local px (core `Rect`). */
@@ -33,8 +40,10 @@ export interface NodeRasterizer {
 	 * without its own transform, opacity, blend mode, mask, clip window and
 	 * effects (an SVG exporter applies those around the image) but with its
 	 * filters (a chroma key included) and its content as the renderer draws
-	 * it (video, 3D and procedural nodes are the renderer's placeholders
-	 * until their pipelines exist). Calls are serialised.
+	 * it (a video node shows its frame at `localMs` when a `video` pipeline is
+	 * attached, see {@link NodeRasterizerOptions.video}; it keeps its clip
+	 * window, so outside it nothing is drawn; 3D and procedural nodes are the
+	 * renderer's placeholders until their pipelines exist). Calls are serialised.
 	 * @throws Error (rejects) for an unknown scene or node, an empty box, or after `destroy`.
 	 */
 	rasterize(doc: CFDocument, sceneId: string, nodeId: string, localMs: number, box: RasterBox): Promise<string>;
@@ -47,7 +56,7 @@ export interface NodeRasterizer {
 /** Largest raster side, device px (as texture-mode SVGs). */
 const MAX_SIDE = 4096;
 
-const EMPTY_STATS: RendererStats = { scenesRetained: 0, texturesLive: 0, managedTextures: 0 };
+const EMPTY_STATS: RendererStats = { scenesRetained: 0, texturesLive: 0, managedTextures: 0, videoTextures: 0 };
 
 async function blobToDataUrl(blob: Blob): Promise<string> {
 	const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -70,6 +79,7 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 	if (!Number.isFinite(resolution) || resolution <= 0) throw new Error(`createNodeRasterizer: resolution must be a finite number > 0, got ${resolution}`);
 	const factory = options.renderer ?? createRenderer;
 	let renderer: Renderer | undefined;
+	let video: { destroy(): void } | undefined;
 	let creating: Promise<Renderer> | undefined;
 	let destroyed = false;
 	let queue: Promise<unknown> = Promise.resolve();
@@ -95,6 +105,7 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 			throw new Error('node rasterizer destroyed');
 		}
 		renderer = created;
+		if (options.video) video = options.video(created);
 		return created;
 	}
 
@@ -123,7 +134,8 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 		} as Node;
 		delete isolated.mask;
 		delete isolated.blendMode;
-		delete isolated.clip;
+		// A video node keeps its clip window: playback starts at the window start (core videoMediaTime).
+		if (source.type !== 'video') delete isolated.clip;
 		delete isolated.effects;
 		const isolatedScene: Scene = {
 			id: scene.id,
@@ -157,6 +169,8 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 		destroy() {
 			if (destroyed) return;
 			destroyed = true;
+			video?.destroy();
+			video = undefined;
 			renderer?.destroy();
 			renderer = undefined;
 		}

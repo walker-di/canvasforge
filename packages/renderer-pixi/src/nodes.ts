@@ -28,7 +28,8 @@ import {
 	type TextLayout,
 	type TextMeasurer,
 	type TextNode,
-	type TextStyle
+	type TextStyle,
+	type VideoNode
 } from '@canvasforge/core';
 import { DropShadowFilter } from 'pixi-filters';
 import {
@@ -40,6 +41,7 @@ import {
 	FillGradient,
 	Graphics,
 	GraphicsPath,
+	ImageSource,
 	Matrix,
 	Rectangle,
 	Sprite,
@@ -56,6 +58,7 @@ import { AssetCache } from './assets.js';
 import { ChromaKeyFilter } from './chroma-key.js';
 import { explainSvgClassification, readSvgViewport, svgViewportTransform } from '@canvasforge/core';
 import { SVG_MAX_RASTER_SIDE, recolorSvgCached, vectorSvgMarkup } from './svg.js';
+import type { VideoFrame } from './video.js';
 
 let overlayRegistered = false;
 
@@ -146,6 +149,29 @@ export interface NodeEntry {
 	 * retained entry names (an earlier recolour or size) are released.
 	 */
 	rasterKey?: string;
+	/** Video node display (CF-303): the sprite over the provider's frame, or the placeholder. */
+	video?: VideoDisplay;
+}
+
+/**
+ * The drawn state of a video node: a sprite over a Pixi `ImageSource` that
+ * wraps the provider's resource (a `<video>` element or a canvas; the
+ * renderer never plays, pauses or releases it), cut by `crop` and stretched
+ * over the node box, or the placeholder while there is no frame.
+ */
+export interface VideoDisplay {
+	sprite: Sprite;
+	placeholder: Graphics;
+	/** The provider resource the source wraps. */
+	resource: VideoFrame['resource'] | undefined;
+	source: ImageSource | undefined;
+	/** `VideoFrame.version` last uploaded. */
+	version: number;
+	/** Texture view (crop frame) of `source` the sprite draws. */
+	view: Texture | undefined;
+	/** Pixel size `view` was cut for. */
+	width: number;
+	height: number;
 }
 
 /** What node builders need from the renderer. */
@@ -506,6 +532,79 @@ function buildImage(node: ImageNode, entry: NodeEntry, context: BuildContext): v
 	entry.container.addChild(sprite);
 }
 
+function buildVideo(node: VideoNode, entry: NodeEntry): void {
+	const placeholderRect = placeholder(node.width, node.height);
+	const sprite = new Sprite(Texture.EMPTY);
+	sprite.visible = false;
+	entry.container.addChild(placeholderRect, sprite);
+	const video: VideoDisplay = { sprite, placeholder: placeholderRect, resource: undefined, source: undefined, version: -1, view: undefined, width: 0, height: 0 };
+	entry.video = video;
+	entry.owned.push({ destroy: () => releaseVideoTexture(video) });
+}
+
+/** Drop the texture view and source of a video display (never the provider's resource) and show the placeholder. */
+export function releaseVideoTexture(video: VideoDisplay): void {
+	if (!video.sprite.destroyed) {
+		video.sprite.texture = Texture.EMPTY;
+		video.sprite.visible = false;
+	}
+	if (!video.placeholder.destroyed) video.placeholder.visible = true;
+	video.view?.destroy(false);
+	video.source?.destroy();
+	video.view = undefined;
+	video.source = undefined;
+	video.resource = undefined;
+	video.version = -1;
+	video.width = 0;
+	video.height = 0;
+}
+
+/**
+ * Show `frame` (or the placeholder when there is none) on a video node
+ * display: a new Pixi `ImageSource` when the provider's resource changed, a
+ * re-upload when its version changed, and a texture view cut by the node's
+ * `crop` (normalised to the frame, like images; video always fills its box,
+ * core `placeImage` with `fill`) when the frame size changed.
+ */
+export function updateVideoDisplay(entry: NodeEntry, frame: VideoFrame | undefined): void {
+	const video = entry.video;
+	if (!video) return;
+	if (!frame || !(frame.width > 0 && frame.height > 0)) {
+		if (video.source) releaseVideoTexture(video);
+		return;
+	}
+	if (video.resource !== frame.resource || !video.source) {
+		releaseVideoTexture(video);
+		video.source = new ImageSource({ resource: frame.resource, label: `video:${entry.node.id}` });
+		video.resource = frame.resource;
+		video.version = frame.version;
+	} else if (video.version !== frame.version || video.width !== frame.width || video.height !== frame.height) {
+		if (video.source.pixelWidth !== frame.width || video.source.pixelHeight !== frame.height) video.source.resize(frame.width, frame.height, 1);
+		video.source.update();
+		video.version = frame.version;
+	}
+	if (!video.view || video.width !== frame.width || video.height !== frame.height) {
+		video.view?.destroy(false);
+		video.view = undefined;
+		const node = entry.node as VideoNode;
+		const placement = placeImage(frame.width, frame.height, node.width, node.height, 'fill', node.crop);
+		video.width = frame.width;
+		video.height = frame.height;
+		if (!(placement.dest.width > 0 && placement.dest.height > 0)) {
+			video.sprite.visible = false;
+			video.placeholder.visible = false;
+			return;
+		}
+		const { frame: region, dest } = placement;
+		video.view = new Texture({ source: video.source, frame: new Rectangle(region.x, region.y, region.width, region.height) });
+		video.sprite.texture = video.view;
+		video.sprite.position.set(dest.x, dest.y);
+		video.sprite.setSize(dest.width, dest.height);
+	}
+	video.sprite.visible = true;
+	video.placeholder.visible = false;
+}
+
 function buildSvg(node: SvgNode, entry: NodeEntry, context: BuildContext): void {
 	entry.assetId = node.assetId;
 	const xml = context.assets.getSvg(node.assetId);
@@ -614,6 +713,8 @@ function buildContent(node: Node, entry: NodeEntry, context: BuildContext): void
 			buildSvg(node, entry, context);
 			return;
 		case 'video':
+			buildVideo(node, entry);
+			return;
 		case 'model3d':
 		case 'procedural':
 			entry.container.addChild(placeholder(node.width, node.height));
@@ -630,8 +731,10 @@ function buildContent(node: Node, entry: NodeEntry, context: BuildContext): void
  * filters; drawn content is a child of it. Content per type (milestone 1):
  * group -> child displays; shape/path -> `Graphics`; text -> runs from the
  * shared `layoutText`; image -> `Sprite` placed by `placeImage`; svg ->
- * `Graphics.svg()` (vector) or a rasterised texture; video, model3d and
- * procedural -> a placeholder rect; audio -> nothing. Missing or failed
+ * `Graphics.svg()` (vector) or a rasterised texture; video -> a sprite over
+ * the video provider's frame (`updateVideoDisplay`, per frame), the
+ * placeholder rect without one; model3d and procedural -> a placeholder rect;
+ * audio -> nothing. Missing or failed
  * assets draw the placeholder. Masks are linked later by the renderer.
  */
 export function buildNode(node: Node, context: BuildContext, parent?: NodeEntry): NodeEntry {

@@ -5,6 +5,7 @@ import {
 	transition3dGeometry,
 	transitionUniforms,
 	createTemplateResolver,
+	isInsideClipWindow,
 	parseHexColor,
 	resolveFrame,
 	sampleNormRect,
@@ -17,7 +18,8 @@ import {
 	type TextMeasurer,
 	type Transition,
 	type Transition3dGeometry,
-	type TransitionUniforms
+	type TransitionUniforms,
+	videoMediaTime
 } from '@canvasforge/core';
 import { Application, Container, Graphics, RenderTexture, Sprite, Texture, updateRenderGroupTransforms, type Matrix } from 'pixi.js';
 import { AssetCache, type AssetError } from './assets.js';
@@ -28,10 +30,12 @@ import {
 	applyNodeTransform,
 	buildNode,
 	destroyEntry,
+	releaseVideoTexture,
 	resolveImageAssetId,
 	setTextResolution,
 	svgRasterSize,
 	svgUsesTexture,
+	updateVideoDisplay,
 	walkEntries,
 	warnOnce,
 	type BuildContext,
@@ -40,6 +44,7 @@ import {
 import { planPatches } from './patches.js';
 import { TransitionMesh3d } from './transition-mesh.js';
 import { TransitionQuad } from './transition-quad.js';
+import type { VideoFrameProvider, VideoFrameRequest } from './video.js';
 
 /** Options of {@link createRenderer}. */
 export interface RendererOptions {
@@ -60,6 +65,8 @@ export interface RendererOptions {
 	measurer?: TextMeasurer;
 	/** Clear to transparent and skip scene backgrounds (for compositing). Default `false`. */
 	transparent?: boolean;
+	/** Video frames (CF-303), e.g. a `@canvasforge/video` media pipeline; see {@link Renderer.setVideoProvider}. */
+	video?: VideoFrameProvider;
 }
 
 /** Options of {@link Renderer.renderAt} and {@link Renderer.renderScene}. */
@@ -99,6 +106,8 @@ export interface RendererStats {
 	 * textures together.
 	 */
 	managedTextures: number;
+	/** Video nodes currently drawing a provider frame (each holds one texture source over the provider's resource). */
+	videoTextures: number;
 }
 
 /**
@@ -203,8 +212,21 @@ export interface Renderer {
 	setHiddenNodes(ids: Iterable<string>): void;
 	/** Ids hidden by {@link Renderer.setHiddenNodes} (a copy). */
 	hiddenNodes(): string[];
-	/** Resolves when queued renders and every pending font / texture load have settled. */
+	/** Resolves when queued renders, every pending font / texture load and the video provider's work have settled. */
 	whenReady(): Promise<void>;
+	/**
+	 * Draw video nodes from `provider` (CF-303), or with the placeholder rect
+	 * again with `null` (the default unless `RendererOptions.video` was given).
+	 * For every frame the renderer first lists the video nodes it will draw
+	 * (`VideoFrameProvider.prepare`; awaited in the provider's `exact` mode,
+	 * so `renderAt` / `renderScene` / `extract` resolve with exact frames),
+	 * then draws each one as a sprite over the provider's frame, cut by its
+	 * `crop` and stretched over its box, with its opacity, filters, mask and
+	 * blend mode like any node. Takes effect from the next render.
+	 */
+	setVideoProvider(provider: VideoFrameProvider | null): void;
+	/** The provider set by {@link Renderer.setVideoProvider} (or the `video` option), `null` without one. */
+	videoProvider(): VideoFrameProvider | null;
 	/** Resize the output (canvas and offscreen targets). The next render draws at the new size. */
 	resize(width: number, height: number): void;
 	/**
@@ -389,6 +411,9 @@ class PixiRenderer implements Renderer {
 	private readonly dirtyScenes = new Set<string>();
 	private readonly dirtyLayers = new Set<string>();
 	private readonly dirtyNodes = new Set<string>();
+	/** Entries of video nodes in retained scenes (CF-303). */
+	private readonly videoEntries = new Set<NodeEntry>();
+	private provider: VideoFrameProvider | null;
 	private readonly assets: AssetCache;
 	private readonly measurer: TextMeasurer;
 	private fontLoader: FontLoader | undefined;
@@ -475,6 +500,7 @@ class PixiRenderer implements Renderer {
 		this.assets = new AssetCache(options.assets);
 		this.measurer = options.measurer ?? createCanvasMeasurer();
 		this.fontLoader = options.fonts;
+		this.provider = options.video ?? null;
 		this.targets = this.createTargets(this.resolution);
 		this.presentRoot.addChild(this.presentSprite);
 		this.compositeRoot.addChild(this.transitionQuad);
@@ -577,7 +603,10 @@ class PixiRenderer implements Renderer {
 	}
 
 	private destroyNodeEntry(entry: NodeEntry): void {
-		for (const item of walkEntries(entry)) if (this.entries.get(item.node.id) === item) this.entries.delete(item.node.id);
+		for (const item of walkEntries(entry)) {
+			if (this.entries.get(item.node.id) === item) this.entries.delete(item.node.id);
+			if (item.video) this.videoEntries.delete(item);
+		}
 		destroyEntry(entry);
 	}
 
@@ -678,6 +707,7 @@ class PixiRenderer implements Renderer {
 			textResolution: this.textResolution,
 			register: (entry) => {
 				this.entries.set(entry.node.id, entry);
+				if (entry.video) this.videoEntries.add(entry);
 			}
 		};
 	}
@@ -929,7 +959,15 @@ class PixiRenderer implements Renderer {
 	}
 
 	/** Apply the state of `scene` at `localMs` and render it into `target`. Synchronous. */
-	private drawScene(doc: CFDocument, scene: Scene, localMs: number, rect: NormRect, hideGuides: boolean, target: RenderTexture): void {
+	private drawScene(
+		doc: CFDocument,
+		scene: Scene,
+		localMs: number,
+		rect: NormRect,
+		hideGuides: boolean,
+		target: RenderTexture,
+		videos: readonly VideoFrameRequest[] = []
+	): void {
 		const entry = this.reconcileScene(doc, scene);
 		const size = this.sceneSize(doc, scene);
 		const background = scene.background ?? doc.background;
@@ -968,8 +1006,45 @@ class PixiRenderer implements Renderer {
 			const hiddenEntry = this.entries.get(id);
 			if (hiddenEntry && !entry.maskTargets.has(hiddenEntry)) hiddenEntry.container.visible = false;
 		}
+		const provider = this.provider;
+		if (provider) {
+			for (const video of videos) {
+				const videoEntry = this.entries.get(video.nodeId);
+				if (videoEntry) updateVideoDisplay(videoEntry, provider.frame(video.nodeId));
+			}
+		}
 		this.syncCrossLayerMasks(entry);
 		this.app.renderer.render({ container: entry.root, target, clear: true, clearColor: [0, 0, 0, 0] });
+	}
+
+	/**
+	 * The video nodes `scene` draws at `localMs` (CF-303): in a shown layer
+	 * (guides too unless `hideGuides`), shown with their groups, inside their
+	 * clip windows and their groups', not hidden by `setHiddenNodes`; with
+	 * their media time from core `videoMediaTime`.
+	 */
+	private videoRequests(doc: CFDocument, scene: Scene, localMs: number, hideGuides: boolean, out: VideoFrameRequest[], held = false): VideoFrameRequest[] {
+		const visit = (nodes: readonly Node[]): void => {
+			for (const node of nodes) {
+				if (!node.visible || this.hidden.has(node.id) || !isInsideClipWindow(node, localMs, scene.durationMs)) continue;
+				if (node.type === 'group') visit(node.children);
+				else if (node.type === 'video') {
+					const asset = doc.assets[node.assetId];
+					const time = videoMediaTime(node, localMs, asset?.kind === 'video' ? asset.durationMs : undefined, scene.durationMs);
+					out.push({ nodeId: node.id, node, asset, sceneId: scene.id, sceneLocalMs: localMs, mediaMs: time.mediaMs, ended: time.ended, ...(held ? { held: true } : {}) });
+				}
+			}
+		};
+		for (const layer of scene.layers) {
+			if (!layer.visible || (hideGuides && layer.role === 'guide')) continue;
+			visit(layer.children);
+		}
+		return out;
+	}
+
+	/** Drop the textures of video entries this frame does not draw (their provider resources may be released). */
+	private dropStaleVideos(drawn: ReadonlySet<string>): void {
+		for (const entry of this.videoEntries) if (entry.video?.source && !drawn.has(entry.node.id)) releaseVideoTexture(entry.video);
 	}
 
 	/**
@@ -1057,24 +1132,47 @@ class PixiRenderer implements Renderer {
 			this.assertAlive();
 			if (version !== this.version) continue;
 			if (this.contextLost) return false;
+			// Video nodes of this frame (CF-303): the scene-local times are the ones drawn below.
+			const frame = request.kind === 'at' ? resolveFrame(doc, request.ms) : undefined;
+			const outgoingMs = request.kind === 'scene' ? request.localMs : (frame as NonNullable<typeof frame>).localMs;
+			const videosA: VideoFrameRequest[] = [];
+			const videosB: VideoFrameRequest[] = [];
+			const provider = this.provider;
+			if (provider) {
+				this.videoRequests(doc, scenes[0] as Scene, outgoingMs, request.hideGuides, videosA);
+				// The incoming scene stays at its local 0 for the whole transition: held (a still frame in preview).
+				if (scenes[1]) this.videoRequests(doc, scenes[1], 0, request.hideGuides, videosB, true);
+				const all = videosB.length > 0 ? [...videosA, ...videosB] : videosA;
+				this.dropStaleVideos(new Set(all.map((video) => video.nodeId)));
+				const pending = provider.prepare(all, doc);
+				if (provider.mode === 'exact') {
+					await pending;
+					this.assertAlive();
+					if (version !== this.version || this.provider !== provider) continue;
+					if (this.contextLost) return false;
+				} else {
+					void pending.catch(() => undefined);
+				}
+			} else if (this.videoEntries.size > 0) {
+				this.dropStaleVideos(new Set());
+			}
 			const into = targets ?? this.targets;
-			if (request.kind === 'scene') {
+			if (request.kind === 'scene' || !frame) {
 				const scene = scenes[0] as Scene;
-				this.drawScene(doc, scene, request.localMs, FULL_NORM_RECT, request.hideGuides, into.frame);
+				this.drawScene(doc, scene, outgoingMs, FULL_NORM_RECT, request.hideGuides, into.frame, videosA);
 				this.evict(doc, [doc.scenes.indexOf(scene)]);
 				return true;
 			}
-			const frame = resolveFrame(doc, request.ms);
 			const outgoing = doc.scenes[frame.sceneIndex] as Scene;
 			if (!frame.transition) {
-				this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, into.frame);
+				this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, into.frame, videosA);
 				this.evict(doc, [frame.sceneIndex]);
 				return true;
 			}
 			const incoming = doc.scenes[frame.transition.toSceneIndex] as Scene;
 			const incomingRect = incoming.camera ? sampleNormRect(incoming.camera.rect, 0) : FULL_NORM_RECT;
-			this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, into.a);
-			this.drawScene(doc, incoming, 0, incomingRect, request.hideGuides, into.b);
+			this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, into.a, videosA);
+			this.drawScene(doc, incoming, 0, incomingRect, request.hideGuides, into.b, videosB);
 			this.composite(into, frame.transition.transition, frame.transition.progress);
 			this.evict(doc, [frame.sceneIndex, frame.transition.toSceneIndex]);
 			return true;
@@ -1253,6 +1351,19 @@ class PixiRenderer implements Renderer {
 		await this.chain;
 		await this.assets.whenSettled();
 		while (this.fontLoads.size > 0) await Promise.allSettled([...this.fontLoads]);
+		await this.provider?.whenReady();
+	}
+
+	setVideoProvider(provider: VideoFrameProvider | null): void {
+		this.assertAlive();
+		if (provider === this.provider) return;
+		// The old provider's resources are no longer ours to draw.
+		for (const entry of this.videoEntries) if (entry.video) releaseVideoTexture(entry.video);
+		this.provider = provider;
+	}
+
+	videoProvider(): VideoFrameProvider | null {
+		return this.provider;
 	}
 
 	resize(width: number, height: number): void {
@@ -1277,7 +1388,8 @@ class PixiRenderer implements Renderer {
 		return {
 			scenesRetained: this.scenes.size,
 			texturesLive: this.assets.liveTextureCount(),
-			managedTextures: managedTextureCount(this.app)
+			managedTextures: managedTextureCount(this.app),
+			videoTextures: [...this.videoEntries].filter((entry) => entry.video?.source !== undefined).length
 		};
 	}
 
@@ -1288,6 +1400,7 @@ class PixiRenderer implements Renderer {
 		this.app.canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false);
 		this.app.renderer.runners.contextChange.remove(this.gpuRunner);
 		for (const id of [...this.scenes.keys()]) this.destroyScene(id);
+		this.provider = null;
 		this.presentSprite.texture = null as never;
 		this.destroyTargets(this.targets);
 		this.presentRoot.destroy({ children: true });

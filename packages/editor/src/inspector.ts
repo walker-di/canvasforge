@@ -2,6 +2,8 @@
 // value (or MIXED), their schema ranges, and the node edits one change makes. Every edit of a
 // multi-selection is one `setNodesProps` transaction; keyframed fields get a keyframe at the playhead.
 import {
+	MAX_VIDEO_PLAYBACK_RATE,
+	MIN_VIDEO_PLAYBACK_RATE,
 	MIXED,
 	isAnimated,
 	sampleNumber,
@@ -67,7 +69,10 @@ export type NumberFieldKey =
 	| 'innerRatio'
 	| 'strokeWidth'
 	| 'lineHeight'
-	| 'fillAlpha';
+	| 'fillAlpha'
+	| 'trimInMs'
+	| 'trimOutMs'
+	| 'playbackRate';
 
 /** Range and step of a numeric field (schema bounds; values outside are clamped by {@link clampField}). */
 export interface NumberFieldSpec {
@@ -86,6 +91,8 @@ export interface NumberFieldSpec {
 /** Largest width/height the schema accepts (`4 × MAX_CANVAS_SIDE`). */
 const MAX_SIZE = 32768;
 const COORD = 1_000_000;
+/** Largest trim point the inspector accepts (ms): 24 h, far beyond any importable video. */
+const MAX_MEDIA_MS = 86_400_000;
 
 /** Ranges of every numeric field, from the document schema. */
 export const NUMBER_FIELDS: Readonly<Record<NumberFieldKey, NumberFieldSpec>> = Object.freeze({
@@ -106,7 +113,11 @@ export const NUMBER_FIELDS: Readonly<Record<NumberFieldKey, NumberFieldSpec>> = 
 	innerRatio: { min: 0, max: 1, step: 0.05 },
 	strokeWidth: { min: 0, max: 1000, step: 1 },
 	lineHeight: { min: 0.1, max: 10, step: 0.05 },
-	fillAlpha: { min: 0, max: 1, step: 0.01, display: 100 }
+	fillAlpha: { min: 0, max: 1, step: 0.01, display: 100 },
+	// Video (CF-303). `trimOutMs` 0 means "to the end of the media" (the field is then left out).
+	trimInMs: { min: 0, max: MAX_MEDIA_MS, step: 100, integer: true },
+	trimOutMs: { min: 0, max: MAX_MEDIA_MS, step: 100, integer: true },
+	playbackRate: { min: MIN_VIDEO_PLAYBACK_RATE, max: MAX_VIDEO_PLAYBACK_RATE, step: 0.1 }
 });
 
 /** Clamp `value` into the field's range (and round whole-number fields). Not finite → `null`. */
@@ -149,6 +160,12 @@ function rawNumber(node: Node, key: NumberFieldKey): Animatable<number> | undefi
 			const fill = node.fill;
 			return typeof fill === 'string' ? colorAlpha(fill) : undefined;
 		}
+		case 'trimInMs':
+			return node.type === 'video' ? node.trimInMs : undefined;
+		case 'trimOutMs':
+			return node.type === 'video' ? (node.trimOutMs ?? 0) : undefined;
+		case 'playbackRate':
+			return node.type === 'video' ? node.playbackRate : undefined;
 		default:
 			return undefined;
 	}
@@ -234,6 +251,10 @@ export interface ValueFields {
 	mode: 'vector' | 'texture';
 	align: 'left' | 'center' | 'right' | 'justify';
 	autoHeight: boolean;
+	/** Video: play again from `trimInMs` after `trimOutMs` (CF-303). */
+	loop: boolean;
+	/** Video: silent (audio is CF-304; preview elements are always muted). */
+	muted: boolean;
 }
 
 /** Keys of {@link ValueFields}. */
@@ -275,6 +296,9 @@ function rawValue<K extends ValueFieldKey>(node: Node, key: K): ValueFields[K] |
 				return node.type === 'text' ? node.paragraph.align : undefined;
 			case 'autoHeight':
 				return node.type === 'text' ? node.autoHeight : undefined;
+			case 'loop':
+			case 'muted':
+				return node.type === 'video' ? node[key as 'loop' | 'muted'] : undefined;
 		}
 		return undefined;
 	})();
@@ -340,6 +364,11 @@ export function numberFieldPatch(node: Node, key: NumberFieldKey, value: number,
 			return node.type === 'text' ? { paragraph: { lineHeight: clamped } } : null;
 		case 'fillAlpha':
 			return (node.type === 'shape' || node.type === 'path') && typeof node.fill === 'string' ? { fill: withAlpha(node.fill, clamped) } : null;
+		case 'trimInMs':
+		case 'playbackRate':
+			return { [key]: clamped };
+		case 'trimOutMs':
+			return { trimOutMs: clamped === 0 ? undefined : clamped };
 		default:
 			return null;
 	}
@@ -359,6 +388,9 @@ export function valueFieldPatch<K extends ValueFieldKey>(node: Node, key: K, val
 		case 'visible':
 		case 'locked':
 			return node[key as 'visible' | 'locked'] === value ? null : { [key]: value };
+		case 'loop':
+		case 'muted':
+			return node.type !== 'video' || typeof value !== 'boolean' || node[key as 'loop' | 'muted'] === value ? null : { [key]: value };
 		case 'blendMode':
 			return (node.blendMode ?? 'normal') === value ? null : { blendMode: value === 'normal' ? undefined : value };
 		case 'fill': {

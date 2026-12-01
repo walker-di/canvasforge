@@ -1,6 +1,6 @@
 // Default elements of the Elements panel (CF-208): pure node factories, sized and coloured for the
 // scene they go into. The editor inserts them (`Editor.insertElement`) as one undoable step.
-import { parseHexColor, type CFDocument, type ImageNode, type Node, type NodeTransform, type PathNode, type ShapeNode, type TextNode } from '@canvasforge/core';
+import { parseHexColor, type CFDocument, type ImageNode, type Node, type VideoNode, type NodeTransform, type PathNode, type ShapeNode, type TextNode } from '@canvasforge/core';
 
 /** Element kinds the Elements panel inserts without a file. Lines and arrows are `path` nodes. */
 export const ELEMENT_KINDS = ['rect', 'ellipse', 'polygon', 'star', 'line', 'arrow', 'text'] as const;
@@ -160,4 +160,29 @@ export function createImageElement(
 		height,
 		fit: 'cover'
 	};
+}
+
+/** Video containers `Editor.insertVideo` accepts (CF-303). WebM (VP8/VP9/AV1) decodes in every Chromium; MP4 needs the browser's H.264/HEVC/AV1 decoder. */
+export const VIDEO_MIME_TYPES = ['video/webm', 'video/mp4'] as const;
+/** Default largest video file `Editor.insertVideo` reads (bytes): 200 MiB. */
+export const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+/** Default longest video `Editor.insertVideo` accepts (ms): 5 minutes. */
+export const MAX_VIDEO_DURATION_MS = 5 * 60 * 1000;
+
+/**
+ * A video node of intrinsic size `width`×`height` fitted into
+ * `maxWidth`×`maxHeight` like {@link createImageElement}: whole media
+ * (`trimInMs` 0, no `trimOutMs`), rate 1, no loop, muted (audio is CF-304),
+ * volume 1. Pure.
+ */
+export function createVideoElement(
+	id: string,
+	assetId: string,
+	intrinsic: { width: number; height: number },
+	box: { maxWidth: number; maxHeight: number },
+	center: { x: number; y: number },
+	name?: string
+): VideoNode {
+	const { fit: _fit, type: _type, assetId: _assetId, ...frame } = createImageElement(id, assetId, intrinsic, box, center, name);
+	return { ...frame, type: 'video', assetId, trimInMs: 0, playbackRate: 1, loop: false, volume: 1, muted: true };
 }

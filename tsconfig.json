@@ -1,4 +1,4 @@
 {
   "files": [],
-  "references": [{ "path": "packages/core" }, { "path": "packages/renderer-pixi" }, { "path": "packages/exporter-svg" }, { "path": "packages/interaction" }, { "path": "packages/editor" }]
+  "references": [{ "path": "packages/core" }, { "path": "packages/renderer-pixi" }, { "path": "packages/exporter-svg" }, { "path": "packages/interaction" }, { "path": "packages/video" }, { "path": "packages/editor" }]
 }

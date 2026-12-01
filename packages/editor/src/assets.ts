@@ -8,7 +8,7 @@ export type MemoryAssetSource = Uint8Array | Blob | string;
  * An {@link AssetLoader} over a table keyed by asset id (`AssetRef.id`).
  *
  * - `Uint8Array`: returned as is (not copied; do not mutate it afterwards).
- * - `Blob`: read with `Blob.arrayBuffer()` on every load.
+ * - `Blob`: read with `Blob.arrayBuffer()` on every `loadBytes`; `loadBlob` returns it as is.
  * - `string`: a URL passed to `fetch`; a non-2xx response rejects with an Error naming the status.
  *
  * The table is copied shallowly at creation, so later changes to `map` are not seen.
@@ -28,6 +28,18 @@ export function createMemoryAssetLoader(map: Readonly<Record<string, MemoryAsset
 				return new Uint8Array(await response.arrayBuffer());
 			}
 			return new Uint8Array(await source.arrayBuffer());
+		},
+		// Blob entries are handed over as is (large media is then never read into memory).
+		async loadBlob(asset: AssetRef): Promise<Blob> {
+			const source = table.get(asset.id);
+			if (source === undefined) throw new Error(`createMemoryAssetLoader: no source for asset "${asset.id}"`);
+			if (source instanceof Blob) return source;
+			if (typeof source === 'string') {
+				const response = await fetch(source);
+				if (!response.ok) throw new Error(`createMemoryAssetLoader: asset "${asset.id}" fetch failed with HTTP ${response.status}`);
+				return response.blob();
+			}
+			return new Blob([source.buffer instanceof ArrayBuffer ? (source as Uint8Array<ArrayBuffer>) : new Uint8Array(source)], { type: asset.mime });
 		}
 	};
 }

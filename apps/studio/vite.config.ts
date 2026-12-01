@@ -20,6 +20,8 @@ export default defineConfig({
 			{ find: /^@canvasforge\/renderer-pixi$/, replacement: source('renderer-pixi') },
 			{ find: /^@canvasforge\/interaction$/, replacement: source('interaction') },
 			{ find: /^@canvasforge\/editor$/, replacement: source('editor') },
+			// Loaded by the editor with a dynamic import (CF-303): it and mediabunny become a chunk of their own.
+			{ find: /^@canvasforge\/video$/, replacement: source('video') },
 			{ find: /^@canvasforge\/exporter-svg$/, replacement: source('exporter-svg') },
 			{ find: /^@canvasforge\/svelte$/, replacement: source('svelte') }
 		]

@@ -13,7 +13,7 @@ import {
 	type ValidationIssue
 } from '../schema.js';
 import { normalizeRecolorMap, normalizeSvgColor } from '../svg/colors.js';
-import type { Animatable, AssetRef, CFDocument, Easing, Filter, GroupNode, ImageNode, Keyframe, Layer, Node, NodeTransform, Scene, SvgNode } from '../types.js';
+import type { Animatable, AssetRef, CFDocument, Easing, Filter, GroupNode, ImageNode, Keyframe, Layer, Node, NodeTransform, Scene, SvgNode, VideoNode } from '../types.js';
 import { findLayer, findNode, findScene, iterateNodes, type NodeLocation } from './find.js';
 import { cloneJson, createId, remapNodeIds } from './ids.js';
 import type { CFDraft, DocumentStore } from './store.js';
@@ -1545,13 +1545,34 @@ export function updateDocument(store: DocumentStore, patch: Partial<DocumentFiel
 export function addImage(store: DocumentStore, parent: NodeParent, image: { readonly asset: AssetRef; readonly node: ImageNode }, index?: number): string {
 	const { asset, node } = image;
 	if (asset.kind !== 'image' || node.type !== 'image') fail('invalid', 'addImage needs an image asset and an image node');
+	return addMediaNode(store, parent, asset, node, 'add-image', index);
+}
+
+/**
+ * Add a video asset and a video node playing it in ONE transaction labelled
+ * `add-video` (the Elements panel's video insert, CF-303), with the asset
+ * reuse and refusal rules of {@link addImage}.
+ * @param index Position in the parent's children (default on top).
+ * @returns The node id.
+ * @throws CommandError `not_found` (scene, layer, group) or `invalid` (not a
+ * video asset and node, `node.assetId` differs from `asset.id`, asset id used
+ * by other content, node id in use, schema issues, bad index).
+ */
+export function addVideo(store: DocumentStore, parent: NodeParent, video: { readonly asset: AssetRef; readonly node: VideoNode }, index?: number): string {
+	const { asset, node } = video;
+	if (asset.kind !== 'video' || node.type !== 'video') fail('invalid', 'addVideo needs a video asset and a video node');
+	return addMediaNode(store, parent, asset, node, 'add-video', index);
+}
+
+function addMediaNode(store: DocumentStore, parent: NodeParent, asset: AssetRef, node: ImageNode | VideoNode, label: 'add-image' | 'add-video', index?: number): string {
+	const kind = asset.kind;
 	if (node.assetId !== asset.id) fail('invalid', `node asset "${String(node.assetId)}" is not the added asset "${asset.id}"`);
-	if (typeof asset.src !== 'string' || asset.src.length === 0) fail('invalid', 'the image asset has no src');
+	if (typeof asset.src !== 'string' || asset.src.length === 0) fail('invalid', `the ${kind} asset has no src`);
 	const doc = store.get();
 	const existing = doc.assets[asset.id];
 	if (existing !== undefined) {
 		const same =
-			existing.kind === 'image' &&
+			existing.kind === kind &&
 			(existing.sha256 !== undefined && asset.sha256 !== undefined ? existing.sha256 === asset.sha256 : existing.src === asset.src);
 		if (!same) fail('invalid', `asset id "${asset.id}" is already used by other content`);
 	}
@@ -1559,10 +1580,10 @@ export function addImage(store: DocumentStore, parent: NodeParent, image: { read
 	const at = index ?? target.children.length;
 	checkIndex(at, target.children.length, 'node index');
 	claimNodes(collectIds(doc), [node], target.childDepth);
-	checkIssues(nodeIssues(node), 'image node');
+	checkIssues(nodeIssues(node), `${kind} node`);
 	const value = cloneJson(node);
 	const assetValue = cloneJson(asset);
-	store.transact('add-image', (draft) => {
+	store.transact(label, (draft) => {
 		const root = draftDoc(draft);
 		if (existing === undefined) root.assets[asset.id] = assetValue;
 		draftChildren(root, target).splice(at, 0, value);

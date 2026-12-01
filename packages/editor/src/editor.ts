@@ -17,6 +17,7 @@ import {
 	type VariableDef,
 	addFilter as coreAddFilter,
 	addImage as coreAddImage,
+	addVideo as coreAddVideo,
 	addNode as coreAddNode,
 	createId,
 	encodeBase64,
@@ -86,7 +87,20 @@ import {
 	type KeyLike
 } from '@canvasforge/interaction';
 import { createCanvasMeasurer, createNodeRasterizer, createRenderer, type AssetLoader, type FontLoader, type NodeRasterizer, type RasterBox, type Renderer, type RendererOptions } from '@canvasforge/renderer-pixi';
-import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, createElement, createImageElement, type ElementDefaults, type ElementKind } from './elements.js';
+import {
+	IMAGE_MIME_TYPES,
+	MAX_IMAGE_BYTES,
+	MAX_VIDEO_BYTES,
+	MAX_VIDEO_DURATION_MS,
+	VIDEO_MIME_TYPES,
+	createElement,
+	createImageElement,
+	createVideoElement,
+	type ElementDefaults,
+	type ElementKind
+} from './elements.js';
+import { SessionVideos, documentHasVideo, loadMediaModule, type MediaModule, type MediaModuleLoader } from './media.js';
+import type { MediaPipeline } from '@canvasforge/video';
 import { insertionLayer, layerHasLocks, type TreeMove } from './panels.js';
 import { fileStem, readSvgSource, withDataUrlAssets } from './svg.js';
 
@@ -236,6 +250,18 @@ export interface EditorOptions {
 	 * Change them later with `editor.interaction.setMessages`.
 	 */
 	messages?: InteractionMessageOverrides;
+	/**
+	 * Video playback and frame-exact decoding (CF-303). By default the editor
+	 * loads `@canvasforge/video` with a dynamic `import()` the first time the
+	 * document has a video asset (or on {@link Editor.insertVideo}), so a host
+	 * whose documents have no video never downloads it or mediabunny. Pass
+	 * your own loader to control the chunk, or `false` to turn video off
+	 * (video nodes draw as a placeholder, `insertVideo` rejects with code
+	 * `unsupported`).
+	 */
+	media?: false | MediaModuleLoader;
+	/** Defaults of {@link EditorVideoInsertOptions} limits: `maxBytes` (200 MiB) and `maxDurationMs` (5 min). */
+	videoLimits?: { maxBytes?: number; maxDurationMs?: number };
 }
 
 /** Options of {@link EditorExport.png}. */
@@ -508,6 +534,16 @@ export interface EditorInsertOptions {
 	select?: boolean;
 }
 
+/** Options of {@link Editor.insertVideo}. */
+export interface EditorVideoInsertOptions extends EditorInsertOptions {
+	/** Node name. Default the file name without extension. */
+	name?: string;
+	/** Largest file accepted (bytes). Default `videoLimits.maxBytes` of the editor, else `MAX_VIDEO_BYTES` (200 MiB). */
+	maxBytes?: number;
+	/** Longest video accepted (ms). Default `videoLimits.maxDurationMs`, else `MAX_VIDEO_DURATION_MS` (5 min). */
+	maxDurationMs?: number;
+}
+
 /** Options of {@link Editor.importSvg}. */
 export interface EditorSvgImportOptions extends Pick<SvgImportOptions, 'mode' | 'limits'> {
 	/** Scene to add to. Default the active scene. */
@@ -685,6 +721,22 @@ export interface Editor {
 	 * @throws (rejects) Error with `code` `unsupported` / `too_large` / `decode`; CommandError `not_found` / `invalid`.
 	 */
 	setImageVariableFile(name: string, file: Blob): Promise<string>;
+	/**
+	 * Insert a video file (WebM or MP4, CF-303): probed with mediabunny (size,
+	 * duration, audio, whether this browser decodes its codec), then a video
+	 * asset (`vid-<sha256>`, `src` a `blob:` URL over the file for this
+	 * session, read from disk on demand, never copied: a host that saves
+	 * documents uploads the file and replaces `src`) and a video node fitted into 80 % of the scene
+	 * (whole media, rate 1, muted), centred in the view, in ONE undo step (core
+	 * `addVideo`, label `add-video`), then selected. Loads the media module
+	 * first (see {@link EditorOptions.media}).
+	 * @throws (rejects) Error with `code` `'unsupported'` (not WebM/MP4, no video track, a codec this browser cannot decode, or video off), `'too_large'`, `'too_long'` or `'decode'` (damaged); CommandError as {@link Editor.insertElement}.
+	 */
+	insertVideo(file: Blob, options?: EditorVideoInsertOptions): Promise<{ nodeId: string; assetId: string }>;
+	/** The limits {@link Editor.insertVideo} applies by default: `EditorOptions.videoLimits`, else 200 MiB and 5 minutes (UIs show them). */
+	readonly videoLimits: { readonly maxBytes: number; readonly maxDurationMs: number };
+	/** The media pipeline once `@canvasforge/video` is loaded (diagnostics and tests), else `null`. */
+	readonly media: MediaPipeline | null;
 	/** Select nodes on the stage (interaction `setSelection`); `false` without an interaction. Ends a text session first. */
 	select(ids: readonly string[]): boolean;
 	/** Current state (the same object until something changes). */
@@ -819,8 +871,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	if (!Number.isFinite(resolution) || resolution <= 0) throw new Error(`createEditor: resolution must be a finite number > 0, got ${resolution}`);
 
 	const store = createStore(options.document, { history: options.history ?? 'internal' });
-	/** The host's loader, plus `data:` URLs decoded locally (imported SVGs). */
-	const assets = withDataUrlAssets(options.assets);
+	/** Video files inserted in this session (`blob:` sources; the pipeline reads the files themselves). */
+	const sessionVideos = new SessionVideos();
+	/** The host's loader, plus `data:` URLs decoded locally (imported SVGs) and session videos. */
+	const assets = sessionVideos.wrap(withDataUrlAssets(options.assets));
 	/** Sanitised SVG markup by asset id + src (for {@link Editor.svgPalette}). */
 	const svgMarkup = new Map<string, Promise<string>>();
 	let doc = store.get();
@@ -1003,6 +1057,29 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	let tail: Promise<void> = Promise.resolve();
 	let drawQueued = false;
 	let drawDirty = false;
+	/** CF-303: the media pipeline (null until `@canvasforge/video` is loaded) and its pending load. */
+	let pipeline: MediaPipeline | null = null;
+	let mediaLoad: Promise<MediaModule | undefined> | undefined;
+
+	/** Load `@canvasforge/video` once and attach a media pipeline to the stage renderer. Resolves `undefined` when video is off or the load failed (reported). */
+	function ensureMedia(): Promise<MediaModule | undefined> {
+		if (options.media === false) return Promise.resolve(undefined);
+		mediaLoad ??= (options.media ?? loadMediaModule)().then(
+			(module) => {
+				if (!destroyed && !pipeline) {
+					pipeline = module.createMediaPipeline({ renderer, assets, clock, mode: clock.playing ? 'preview' : 'exact' });
+					requestRender();
+				}
+				return module;
+			},
+			(error: unknown) => {
+				mediaLoad = undefined;
+				if (!destroyed) report(error);
+				return undefined;
+			}
+		);
+		return mediaLoad;
+	}
 
 	function resizeRenderer(size: { width: number; height: number }): void {
 		if (size.width === rendererSize.width && size.height === rendererSize.height) return;
@@ -1013,6 +1090,8 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	async function drawCurrent(): Promise<void> {
 		const scene = doc.scenes[activeSceneIndex] as Scene;
 		resizeRenderer(sceneSize(doc, scene));
+		// Playback follows <video> elements; paused, scrubbing and editing show frame-exact decodes.
+		pipeline?.setMode(clock.playing ? 'preview' : 'exact');
 		if (clock.playing) await renderer.renderAt(clock.timeMs, { hideGuides: true });
 		else await renderer.renderScene(activeSceneId, sceneLocalMs);
 	}
@@ -1290,6 +1369,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		if (destroyed) return;
 		batch(() => {
 			doc = next;
+			if (!pipeline && documentHasVideo(next)) void ensureMedia();
 			try {
 				if (source === 'replace') renderer.setDocument(next);
 				else renderer.applyPatches(next, patches);
@@ -1520,6 +1600,58 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		return { nodeId, assetId };
 	}
 
+	const videoLimits = Object.freeze({
+		maxBytes: options.videoLimits?.maxBytes ?? MAX_VIDEO_BYTES,
+		maxDurationMs: options.videoLimits?.maxDurationMs ?? MAX_VIDEO_DURATION_MS
+	});
+
+	async function insertVideo(file: Blob, opts: EditorVideoInsertOptions = {}): Promise<{ nodeId: string; assetId: string }> {
+		assertAlive();
+		const fail = (code: string, message: string): never => {
+			throw Object.assign(new Error(message), { code });
+		};
+		const maxBytes = opts.maxBytes ?? videoLimits.maxBytes;
+		const maxDurationMs = opts.maxDurationMs ?? videoLimits.maxDurationMs;
+		if (!(VIDEO_MIME_TYPES as readonly string[]).includes(file.type)) fail('unsupported', `insertVideo: "${file.type || 'unknown'}" is not a WebM or MP4 video`);
+		if (file.size > maxBytes) fail('too_large', `insertVideo: the video is larger than ${maxBytes} bytes`);
+		const media = await ensureMedia();
+		if (!media) fail('unsupported', 'insertVideo: video support is off or could not be loaded');
+		const module = media as MediaModule;
+		let probe: Awaited<ReturnType<MediaModule['probeVideo']>> | undefined;
+		try {
+			probe = await module.probeVideo(file);
+		} catch (error) {
+			const code = (error as { code?: unknown }).code;
+			fail(code === 'unsupported' || code === 'no_video' ? 'unsupported' : 'decode', `insertVideo: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		const info = probe as NonNullable<typeof probe>;
+		if (!info.canDecode) fail('unsupported', `insertVideo: this browser cannot decode the "${info.codec ?? 'unknown'}" video codec`);
+		if (!(info.durationMs > 0)) fail('decode', 'insertVideo: the video has no duration');
+		if (info.durationMs > maxDurationMs) fail('too_long', `insertVideo: the video is longer than ${maxDurationMs} ms`);
+		const sha256 = await sha256Hex(new Uint8Array(await file.arrayBuffer()));
+		assertAlive();
+		const assetId = `vid-${sha256.slice(0, 16)}`;
+		const asset: AssetRef = {
+			id: assetId,
+			kind: 'video',
+			src: sessionVideos.add(file),
+			mime: file.type,
+			bytes: file.size,
+			sha256,
+			width: info.width,
+			height: info.height,
+			durationMs: info.durationMs,
+			hasAudio: info.hasAudio
+		};
+		cancelDrag();
+		const target = insertTarget(opts);
+		const name = opts.name ?? fileStem(file);
+		const node = createVideoElement(freshNodeId(), assetId, info, { maxWidth: target.size.width * 0.8, maxHeight: target.size.height * 0.8 }, target.center, name);
+		const nodeId = coreAddVideo(store, { sceneId: target.sceneId, layerId: target.layer.id }, { asset, node });
+		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
+		return { nodeId, assetId };
+	}
+
 	const commands: EditorCommands = {
 		addScene() {
 			assertAlive();
@@ -1726,6 +1858,9 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				const scene = doc.scenes[index] as Scene;
 				resizeRenderer(sceneSize(doc, scene));
 				const localMs = scene.id === activeSceneId ? sceneLocalMs : 0;
+				if (documentHasVideo(doc)) await ensureMedia();
+				if (destroyed) throw new Error('editor destroyed');
+				pipeline?.setMode('exact');
 				// The node being edited inline is hidden on the stage only, never in an export. Editing
 				// may start or end while the export waits for fonts and textures: the subscriber leaves
 				// the hidden set alone until the export is done, which then applies the current one.
@@ -1757,6 +1892,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			// Explicit values were checked strictly by exportValues; preview values draw leniently, as on the stage.
 			const document = values === null ? doc : resolveTemplate(doc, values);
 			const localMs = sceneId === activeSceneId ? sceneLocalMs : 0;
+			const media = documentHasVideo(document) ? await ensureMedia() : undefined;
 			let rasterizer: NodeRasterizer | undefined;
 			try {
 				return await svgExporter({
@@ -1766,7 +1902,14 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 					measurer,
 					loadAsset: (asset) => assets.loadBytes(asset),
 					rasterize: (nodeId, request) => {
-						rasterizer ??= createNodeRasterizer({ assets, measurer, renderer: factory, ...(options.fonts ? { fonts: options.fonts } : {}) });
+						rasterizer ??= createNodeRasterizer({
+							assets,
+							measurer,
+							renderer: factory,
+							...(options.fonts ? { fonts: options.fonts } : {}),
+							// Video nodes rasterise their frame-exact decode at `localMs`.
+							...(media ? { video: (internal: Renderer) => media.createMediaPipeline({ renderer: internal, assets, mode: 'exact' }) } : {})
+						});
 						return rasterizer.rasterize(document, request.sceneId, nodeId, request.localMs, request.box);
 					}
 				});
@@ -1857,6 +2000,11 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		svgPalette,
 		insertElement,
 		insertImage,
+		insertVideo,
+		videoLimits,
+		get media() {
+			return pipeline;
+		},
 		select(ids) {
 			assertAlive();
 			if (!interaction) return false;
@@ -2002,7 +2150,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			unsubscribeStore();
 			stateListeners.clear();
 			for (const set of Object.values(listeners)) set.clear();
+			pipeline?.destroy();
+			pipeline = null;
 			renderer.destroy();
+			sessionVideos.destroy();
 		}
 	};
 
@@ -2010,6 +2161,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	if (options.mount) editor.mount(options.mount);
 	else layout();
 	state = snapshot();
+	if (documentHasVideo(doc)) void ensureMedia();
 	requestRender();
 	return editor;
 }

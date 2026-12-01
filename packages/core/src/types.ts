@@ -412,15 +412,30 @@ export interface SvgNode extends NodeBase {
 	recolor?: Record<Color, Color> | undefined;
 }
 
+/**
+ * A video clip (CF-303). The frame it shows at a scene time is core
+ * `videoMediaTime`: playback starts at the node's clip window start (or the
+ * scene start), advances at `playbackRate`, plays the source from `trimInMs`
+ * up to `trimOutMs` (exclusive; the asset's end when absent) and then loops
+ * or holds its last frame. The picture is stretched over `width` x `height`
+ * (like an image with fit `fill`) after `crop`. Audio fields are used by the
+ * audio graph (CF-304).
+ */
 export interface VideoNode extends NodeBase {
 	type: 'video';
+	/** A `video` asset; its `durationMs`, `width` and `height` should be declared (the editor probes them on insert). */
 	assetId: Id;
 	width: number;
 	height: number;
+	/** Source region (normalised to the video frame), drawn stretched over the node box. */
 	crop?: NormRect | undefined;
+	/** Media time (ms) playback starts from. */
 	trimInMs: Ms;
+	/** Media time (ms) playback stops before; ignored when it is not after `trimInMs`. Absent: the end of the asset. */
 	trimOutMs?: Ms | undefined;
+	/** Speed, `0.1..10` (`MIN_VIDEO_PLAYBACK_RATE`..`MAX_VIDEO_PLAYBACK_RATE`). */
 	playbackRate: number;
+	/** Restart from `trimInMs` at the end of the trimmed span instead of holding the last frame. */
 	loop: boolean;
 	volume: Animatable<number>;
 	muted: boolean;

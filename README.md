@@ -28,7 +28,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 | `@canvasforge/renderer-pixi` | Draws a document with PixiJS v8 (blur, colour, drop shadow and chroma key filters, masks, SVG as vectors or textures with recolour); PNG/JPEG/WebP export; single-node rasters for SVG export | In progress |
 | `@canvasforge/renderer-3d` | Three.js nodes | Planned |
 | `@canvasforge/interaction` | Selection, move/resize/rotate/skew handles, marquee, grouping, smart guides and snapping, non-destructive crop, use as mask / release mask, inline rich text editing with IME, and keyboard commands over a DOM overlay | In progress |
-| `@canvasforge/video` | Media playback, browser video export | Planned |
+| `@canvasforge/video` | [Media pipeline](packages/video/README.md): video preview with `<video>` elements kept in sync with the clock, frame-exact decoding with mediabunny for paused frames and exports; browser video export later | In progress |
 | `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene, filter, mask and SVG recolour commands, element and image insert, layers-tree and inspector models, SVG import, PNG/JSON export, SVG export through a host-provided exporter | In progress |
 | `@canvasforge/svelte` | Svelte 5 bindings: `Studio`, `Stage`, `SceneStrip`, `PlaybackBar`, `ElementsPanel`, `LayersPanel`, `Inspector` | In progress |
 | `@canvasforge/react` | React bindings | Planned |

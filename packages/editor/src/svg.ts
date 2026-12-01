@@ -8,13 +8,20 @@ import type { AssetLoader } from '@canvasforge/renderer-pixi';
  * goes to `loader`; a malformed `data:` URL rejects.
  */
 export function withDataUrlAssets(loader: AssetLoader): AssetLoader {
-	return {
+	const wrapped: AssetLoader = {
 		loadBytes(asset: AssetRef): Promise<Uint8Array> {
 			if (!asset.src.startsWith('data:')) return loader.loadBytes(asset);
 			const decoded = decodeDataUrl(asset.src);
 			return decoded ? Promise.resolve(decoded.bytes) : Promise.reject(new Error(`asset "${asset.id}" has a malformed data: URL`));
 		}
 	};
+	const loadBlob = loader.loadBlob?.bind(loader);
+	if (loadBlob) {
+		// `data:` sources are decoded here; any other Blob comes from the host loader as is.
+		wrapped.loadBlob = async (asset: AssetRef): Promise<Blob> =>
+			asset.src.startsWith('data:') ? new Blob([(await wrapped.loadBytes(asset)) as Uint8Array<ArrayBuffer>], { type: asset.mime }) : loadBlob(asset);
+	}
+	return wrapped;
 }
 
 /**

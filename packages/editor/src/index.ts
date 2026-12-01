@@ -14,6 +14,7 @@ export {
 	type EditorState,
 	type EditorSvgImport,
 	type EditorSvgImportOptions,
+	type EditorVideoInsertOptions,
 	type EditorZoom,
 	type PngExportOptions,
 	type RendererFactory,
@@ -39,13 +40,18 @@ export {
 } from './templates.js';
 export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
 export { withDataUrlAssets } from './svg.js';
+export { documentHasVideo, loadMediaModule, type MediaModule, type MediaModuleLoader } from './media.js';
 export {
 	DEFAULT_ELEMENT_FILL,
 	ELEMENT_KINDS,
 	IMAGE_MIME_TYPES,
 	MAX_IMAGE_BYTES,
+	MAX_VIDEO_BYTES,
+	MAX_VIDEO_DURATION_MS,
+	VIDEO_MIME_TYPES,
 	createElement,
 	createImageElement,
+	createVideoElement,
 	inkFor,
 	type ElementDefaults,
 	type ElementKind

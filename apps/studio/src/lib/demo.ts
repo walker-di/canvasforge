@@ -7,6 +7,13 @@ export const DEMO_PHOTO_ASSET = 'demo-photo';
 /** Asset id of the green-screen shot (bytes from `demoGreenScreenPng`, given to the asset loader by the page). */
 export const DEMO_GREEN_SCREEN_ASSET = 'demo-green-screen';
 
+/** Asset id of the demo video (CF-303): `demo-video.webm`, made by `scripts/gen-demo-video.ts`; the page gives its URL to the asset loader. */
+export const DEMO_VIDEO_ASSET = 'demo-video';
+/** Size and duration of the demo video (see `scripts/gen-demo-video.ts`). */
+export const DEMO_VIDEO_WIDTH = 480;
+export const DEMO_VIDEO_HEIGHT = 270;
+export const DEMO_VIDEO_DURATION_MS = 3000;
+
 /** Asset id of the vector SVG icon (inline markup, drawn as vector shapes). */
 export const DEMO_ICON_ASSET = 'demo-svg-icon';
 /** Asset id of the SVG badge with text and a filter (inline markup, drawn as a texture). */
@@ -116,7 +123,10 @@ function scene(id: string, name: string, background: string, children: Node[], e
  * not drawn; select the picture and use Release mask to see it). Scene 4
  * shows SVG (CF-206), all inline: a rocket icon drawn as vectors, the same
  * icon recoloured (select it to see its colours in the header), and a badge
- * with SVG text and a filter that is drawn as a texture. Scene 1 is also a
+ * with SVG text and a filter that is drawn as a texture. Scene 5 plays a
+ * looping synthetic video (CF-303, `demo-video.webm` from
+ * `scripts/gen-demo-video.ts`): frame-exact while paused or scrubbing, a
+ * `<video>` element while playing. Scene 1 is also a
  * template (CF-209): `{{headline}}` text, the sun bound to the `accent` colour
  * variable and a picture from the `photo` image variable.
  */
@@ -144,6 +154,16 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 				mime: 'image/png',
 				width: DEMO_GREEN_SCREEN_WIDTH,
 				height: DEMO_GREEN_SCREEN_HEIGHT
+			},
+			[DEMO_VIDEO_ASSET]: {
+				id: DEMO_VIDEO_ASSET,
+				kind: 'video',
+				src: 'asset:demo-video.webm',
+				mime: 'video/webm',
+				width: DEMO_VIDEO_WIDTH,
+				height: DEMO_VIDEO_HEIGHT,
+				durationMs: DEMO_VIDEO_DURATION_MS,
+				hasAudio: false
 			},
 			[DEMO_ICON_ASSET]: svgAsset(DEMO_ICON_ASSET, ICON_SVG),
 			[DEMO_BADGE_ASSET]: svgAsset(DEMO_BADGE_ASSET, BADGE_SVG)
@@ -304,7 +324,26 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 					shape('timeline-clip-a', 'rect', 140, 400, 300, 56, { fill: '#ffd166', cornerRadius: 12 }),
 					shape('timeline-clip-b', 'rect', 470, 400, 420, 56, { fill: '#06d6a0', cornerRadius: 12 }),
 					shape('timeline-clip-c', 'rect', 920, 400, 220, 56, { fill: '#ef476f', cornerRadius: 12 }),
-					text('timeline-title', 'Scenes, transitions and export', 140, 200, 1000, 72, 700, '#ffffff'),
+					text('timeline-title', 'Scenes, video, transitions and export', 140, 150, 560, 64, 700, '#ffffff'),
+					// CF-303: a synthetic clip (moving shapes and a frame counter), frame-exact while paused or scrubbing.
+					{
+						id: 'timeline-video',
+						name: 'Demo clip',
+						type: 'video',
+						visible: true,
+						locked: false,
+						transform: at(760, 110),
+						opacity: 1,
+						assetId: DEMO_VIDEO_ASSET,
+						width: 380,
+						height: 214,
+						trimInMs: 0,
+						playbackRate: 1,
+						loop: true,
+						volume: 1,
+						muted: true,
+						filters: [{ type: 'drop_shadow', color: '#000000', alpha: 0.5, blur: 10, offsetX: 0, offsetY: 10 }]
+					},
 					text('timeline-hint', 'Press Space to play, Page Up / Page Down to switch scenes', 140, 520, 1000, 30, 400, '#bfe3df')
 				],
 				{ transitionIn: { kind: 'glitch', durationMs: 500 } }

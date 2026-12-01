@@ -25,6 +25,8 @@
  *   the package.json `imports` field;
  * - `invalid-package-json`: a package.json exists but is not valid JSON or not
  *   a JSON object (the package's sources are then not checked);
+ * - `peer-only`: a package the graph row lists in `peers` is declared in
+ *   `dependencies` / `optionalDependencies`, or missing from `peerDependencies`;
  * - `cycle`: the workspace graph built from every package.json field
  *   (devDependencies included) plus actual `src/` imports contains a cycle.
  *
@@ -55,6 +57,8 @@ export interface PackageRule {
 	readonly externals?: readonly string[];
 	/** Third-party packages `src/` must never import; an entry ending in `*` is a prefix (see `matchesPackage`). */
 	readonly forbidden?: readonly string[];
+	/** Third-party packages the host provides: declared in `peerDependencies` only (plus `devDependencies` for tests). */
+	readonly peers?: readonly string[];
 }
 
 /** The allowed graph: short package name → rule. */
@@ -72,6 +76,7 @@ export type DepIssueKind =
 	| 'url-import'
 	| 'unresolved-subpath-import'
 	| 'invalid-package-json'
+	| 'peer-only'
 	| 'cycle';
 
 /** One problem found by {@link checkDeps}. */
@@ -382,6 +387,18 @@ export async function checkDeps(root: string, graph: DependencyGraph = DEPENDENC
 						message: `${packageName} declares ${dep} in ${field}, outside the allowed graph (${[...allowedWorkspace].join(', ') || 'no workspace packages'}).`
 					});
 				}
+			}
+		}
+		for (const peer of rule?.peers ?? []) {
+			const misplaced = (['dependencies', 'optionalDependencies'] as const).filter((field) => pkg[field]?.[peer] !== undefined);
+			if (misplaced.length > 0 || pkg.peerDependencies?.[peer] === undefined) {
+				issues.push({
+					kind: 'peer-only',
+					packageName,
+					file: pkgFile,
+					specifier: peer,
+					message: `${packageName} must declare ${peer} in peerDependencies only (the host provides it)${misplaced.length > 0 ? `, not in ${misplaced.join(' / ')}` : ''}.`
+				});
 			}
 		}
 		const subpathImports = Object.keys(pkg.imports ?? {});

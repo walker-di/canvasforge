@@ -154,6 +154,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		return {
 			paint: types.has('shape') || types.has('path'),
 			image: types.has('image'),
+			video: types.has('video'),
 			svg: types.has('svg'),
 			text: types.has('text')
 		};
@@ -555,7 +556,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	}
 </script>
 
-{#snippet num(key: NumberFieldKey, label: string, off: boolean = false)}
+{#snippet num(key: NumberFieldKey, label: string, off: boolean = false, hintId: string | undefined = undefined)}
 	{@const field = numberField(document, nodes, key, sampleMs)}
 	{#if field}
 		{@const spec = NUMBER_FIELDS[key]}
@@ -572,7 +573,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			invalidText={invalidText(label)}
 			keyframed={field.keyframed}
 			keyframedLabel={formatMessage(m.keyframedField, { label })}
-			describedby={field.keyframed ? `${uid}-keyframed` : undefined}
+			describedby={[field.keyframed ? `${uid}-keyframed` : undefined, hintId].filter(Boolean).join(' ') || undefined}
 			oncommit={(value) => editNumber(key, value)}
 		/>
 	{/if}
@@ -1068,6 +1069,20 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 							>
 						</div>
 					{/if}
+				</div>
+			</section>
+		{/if}
+
+		{#if has.video}
+			<section class="cf-inspector__section" aria-labelledby="{uid}-video" data-cf-section="video">
+				{@render section(m.videoSection, 'video')}
+				<div class="cf-inspector__grid">
+					{@render num('trimInMs', m.fieldTrimIn)}
+					{@render num('trimOutMs', m.fieldTrimOut, false, `${uid}-trim-out-hint`)}
+					{@render num('playbackRate', m.fieldPlaybackRate)}
+					{@render checkbox(m.fieldLoop, vf('loop')?.value, playing || allLocked, (on) => editValue('loop', on))}
+					{@render checkbox(m.fieldMuted, vf('muted')?.value, playing || allLocked, (on) => editValue('muted', on))}
+					<p id="{uid}-trim-out-hint" class="cf-inspector__note cf-inspector__field--wide">{m.trimOutHint}</p>
 				</div>
 			</section>
 		{/if}

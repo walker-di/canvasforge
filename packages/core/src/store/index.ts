@@ -22,6 +22,7 @@ export {
 	addNode,
 	addImportedSvg,
 	addImage,
+	addVideo,
 	addScene,
 	bringForward,
 	bringToFront,

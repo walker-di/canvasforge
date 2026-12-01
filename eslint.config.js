@@ -25,6 +25,7 @@ import tseslint from 'typescript-eslint';
  * @property {boolean} node Whether Node built-ins (`node:*` or bare `fs`, `path`, …) may be imported from `src/`.
  * @property {readonly string[]} [externals] When present, the exhaustive list of third-party packages `src/` may import (in addition to the package.json check). Absent = anything declared in package.json.
  * @property {readonly string[]} [forbidden] Third-party packages `src/` must never import, even when declared. An entry ending in `*` is a prefix (`@pixi/*`, `three-*`); see {@link matchesPackage}.
+ * @property {readonly string[]} [peers] Third-party packages the host app provides: package.json must declare them in `peerDependencies` (a `devDependencies` copy for tests is fine), never in `dependencies` or `optionalDependencies`, so a host's own pin is the one copy installed.
  */
 
 /**
@@ -61,7 +62,7 @@ export const DEPENDENCY_GRAPH = Object.freeze({
 	'renderer-pixi': { workspace: ['core'], node: false, externals: ['pixi.js', 'pixi-filters'] },
 	'renderer-3d': { workspace: ['core', 'renderer-pixi'], node: false },
 	interaction: { workspace: ['core', 'renderer-pixi'], node: false },
-	video: { workspace: ['core', 'renderer-pixi'], node: false },
+	video: { workspace: ['core', 'renderer-pixi'], node: false, externals: ['mediabunny'], peers: ['mediabunny'] },
 	'exporter-svg': { workspace: ['core'], node: false, externals: ['opentype.js', 'fflate'] },
 	'exporter-pdf': { workspace: ['core', 'exporter-svg'], node: false },
 	'exporter-hyperframes': { workspace: ['core'], node: false },

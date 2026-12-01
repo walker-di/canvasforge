@@ -7,17 +7,18 @@ visible part of the stage, goes on top of the layer of the selection (or the
 top-most visible, unlocked content layer), is ONE undo step and is selected.
 A new text element starts inline editing with its text selected, so typing
 replaces it. Images: PNG, JPEG, GIF or WebP up to 25 MB, stored in the
-document as a `data:` URL with their pixel size. SVG files go through the
+document as a `data:` URL with their pixel size. Videos (CF-303): WebM or
+MP4 up to 200 MB and 5 minutes, probed by the editor's media module. SVG files go through the
 editor's SVG import (sanitised, CF-206). A live region reports what was
 inserted or why nothing was.
 
 Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 -->
 <script lang="ts">
-	import { MAX_IMAGE_BYTES, findNode, type Editor, type ElementDefaults, type ElementKind as EditorElementKind } from '@canvasforge/editor';
+	import { MAX_IMAGE_BYTES, VIDEO_MIME_TYPES, findNode, type Editor, type ElementDefaults, type ElementKind as EditorElementKind } from '@canvasforge/editor';
 	import { untrack } from 'svelte';
 	import { useEditor } from './context.js';
-	import { insertErrorText, svgImportErrorText } from './import-errors.js';
+	import { insertErrorText, svgImportErrorText, videoInsertErrorText, videoLimitValues } from './import-errors.js';
 	import { formatMessage, resolveMessages, type ElementKind, type MessageOverrides } from './messages.js';
 
 	interface Props {
@@ -51,6 +52,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	let busy = $state(false);
 	let imageInput: HTMLInputElement | undefined = $state();
 	let svgInput: HTMLInputElement | undefined = $state();
+	let videoInput: HTMLInputElement | undefined = $state();
 	const uid = $props.id();
 
 	const shapes: readonly EditorElementKind[] = ['rect', 'ellipse', 'polygon', 'star', 'line', 'arrow', 'text'];
@@ -87,6 +89,25 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		}
 	}
 
+	/** The video button description with the editor's limits (`videoLimits` option of the editor). */
+	const videoLimitsText = $derived(formatMessage(m.videoLimits, videoLimitValues(editor.videoLimits)));
+
+	async function onVideo(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		busy = true;
+		try {
+			const { nodeId } = await editor.insertVideo(file);
+			setStatus(formatMessage(m.insertedElement, { name: findNode(editor.getState().document, nodeId)?.node.name || m.nodeTypes.video }));
+		} catch (error) {
+			setStatus(videoInsertErrorText(error, m, editor.videoLimits));
+		} finally {
+			busy = false;
+		}
+	}
+
 	async function onSvg(event: Event): Promise<void> {
 		const input = event.currentTarget as HTMLInputElement;
 		const file = input.files?.[0];
@@ -105,7 +126,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	}
 </script>
 
-{#snippet icon(kind: ElementKind | 'image')}
+{#snippet icon(kind: ElementKind | 'image' | 'video')}
 	<svg class="cf-elements__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
 		{#if kind === 'rect'}<rect x="3" y="6" width="18" height="12" rx="2" />
 		{:else if kind === 'ellipse'}<ellipse cx="12" cy="12" rx="9" ry="7" />
@@ -114,6 +135,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		{:else if kind === 'line'}<line x1="4" y1="18" x2="20" y2="6" class="cf-elements__stroke" />
 		{:else if kind === 'arrow'}<path d="M4 18 L20 6 M13 6 H20 V13" class="cf-elements__stroke" />
 		{:else if kind === 'text'}<path d="M5 6 H19 M12 6 V19" class="cf-elements__stroke" />
+		{:else if kind === 'video'}<rect x="3" y="5" width="18" height="14" rx="2" class="cf-elements__stroke" /><path d="M10 9 L15 12 L10 15 Z" />
 		{:else if kind === 'image'}<rect x="3" y="5" width="18" height="14" rx="2" class="cf-elements__stroke" /><path d="M5 17 L10 11 L14 15 L16 13 L19 17 Z" />
 		{:else}<path d="M7 4 H14 L18 8 V20 H7 Z" class="cf-elements__stroke" /><path d="M10 13 L12 16 L15 11" class="cf-elements__stroke" />{/if}
 	</svg>
@@ -146,11 +168,24 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		>
 			{@render icon('image')}<span aria-hidden="true">{m.insertImage}</span>
 		</button>
+		<button
+			type="button"
+			class="cf-elements__button"
+			aria-label={m.insertVideoLabel}
+			aria-describedby="{uid}-video-hint"
+			title={videoLimitsText}
+			data-cf-element="video"
+			disabled={playing || busy}
+			onclick={() => videoInput?.click()}
+		>
+			{@render icon('video')}<span aria-hidden="true">{m.insertVideo}</span>
+		</button>
 		<button type="button" class="cf-elements__button" aria-label={m.insertSvgLabel} data-cf-element="svg" disabled={playing || busy} onclick={() => svgInput?.click()}>
 			{@render icon('svg')}<span aria-hidden="true">{m.elementKinds.svg}</span>
 		</button>
 	</div>
 	<span id="{uid}-image-hint" class="cf-elements__hidden">{m.imageLimits}</span>
+	<span id="{uid}-video-hint" class="cf-elements__hidden">{videoLimitsText}</span>
 	<input
 		bind:this={imageInput}
 		type="file"
@@ -161,6 +196,17 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		data-cf-image-input=""
 		data-max-bytes={MAX_IMAGE_BYTES}
 		onchange={onImage}
+	/>
+	<input
+		bind:this={videoInput}
+		type="file"
+		accept={VIDEO_MIME_TYPES.join(',')}
+		class="cf-elements__hidden"
+		tabindex="-1"
+		aria-hidden="true"
+		data-cf-video-input=""
+		data-max-bytes={editor.videoLimits.maxBytes}
+		onchange={onVideo}
 	/>
 	<input bind:this={svgInput} type="file" accept=".svg,image/svg+xml" class="cf-elements__hidden" tabindex="-1" aria-hidden="true" data-cf-elements-svg-input="" onchange={onSvg} />
 	<p class="cf-elements__status" role="status">{shownStatus}</p>

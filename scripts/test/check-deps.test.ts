@@ -312,6 +312,8 @@ describe('DEPENDENCY_GRAPH', () => {
 		expect(DEPENDENCY_GRAPH.core?.workspace).toEqual([]);
 		expect(DEPENDENCY_GRAPH['renderer-pixi']?.externals).toEqual(['pixi.js', 'pixi-filters']);
 		expect(DEPENDENCY_GRAPH['exporter-svg']?.externals).toEqual(['opentype.js', 'fflate']);
+		expect(DEPENDENCY_GRAPH.video?.externals).toEqual(['mediabunny']);
+		expect(DEPENDENCY_GRAPH.video?.peers).toEqual(['mediabunny']);
 		expect(DEPENDENCY_GRAPH.svelte?.externals).toEqual(['svelte']);
 		expect(DEPENDENCY_GRAPH.react?.externals).toEqual(['react', 'react-dom']);
 		expect(Object.entries(DEPENDENCY_GRAPH).filter(([, r]) => r.node).map(([k]) => k)).toEqual(['render-server']);
@@ -428,6 +430,22 @@ describe('regressions', () => {
 			['invalid-package-json', '@canvasforge/core', 'packages/core/package.json'],
 			['invalid-package-json', '@canvasforge/exporter-svg', 'packages/exporter-svg/package.json']
 		]);
+	});
+
+	test('a peers entry must be a peer dependency, never a regular or optional one', async () => {
+		const graph: DependencyGraph = { ...DEPENDENCY_GRAPH };
+		const video = (fields: object) => ({
+			...baseline,
+			'packages/video/package.json': pkg('video', { dependencies: { '@canvasforge/core': 'workspace:*' }, ...fields }),
+			'packages/video/src/index.ts': "import { Input } from 'mediabunny';\nexport { Input };\n"
+		});
+		const regular = await run(video({ dependencies: { '@canvasforge/core': 'workspace:*', mediabunny: '^1.61.4' } }), graph);
+		expect(regular.issues.map((i) => [i.kind, i.packageName, i.specifier])).toEqual([['peer-only', '@canvasforge/video', 'mediabunny']]);
+		expect(regular.issues[0]?.message).toMatch(/not in dependencies/);
+		const optional = await run(video({ optionalDependencies: { mediabunny: '^1.61.4' }, peerDependencies: { mediabunny: '^1.61.0' } }), graph);
+		expect(optional.issues.map((i) => i.kind)).toEqual(['peer-only']);
+		const peer = await run(video({ peerDependencies: { mediabunny: '^1.61.0' }, devDependencies: { mediabunny: '^1.61.4' } }), graph);
+		expect(peer.issues).toEqual([]);
 	});
 
 	test('core rejects scoped and sister packages of the forbidden ecosystems', async () => {
