@@ -41,10 +41,9 @@ async function watchingDeviceLoss<T>(run: () => Promise<T>): Promise<{ result: T
 	if (proto && original) {
 		proto.requestDevice = async function (this: GPUAdapterLike, descriptor?: unknown) {
 			const device = await original.call(this, descriptor);
-			void device.lost.then((info) => {
-				// A device destroyed on purpose (renderer cleanup) is not a loss.
-				if (info.reason !== 'destroyed') lost.push(info.message || 'unknown reason');
-			});
+			// Any loss while `run` runs counts, whatever its reason (Dawn may report one as `destroyed`):
+			// the renderer is only destroyed on purpose afterwards, by `cleanup`.
+			void device.lost.then((info) => lost.push(`${info.reason ?? 'unknown'}: ${info.message || 'no message'}`));
 			return device;
 		};
 	}
@@ -84,7 +83,7 @@ describe('chroma key on WebGPU', () => {
 			return frames;
 		});
 		// Let a loss reported during the last frame settle before deciding.
-		await new Promise((resolve) => setTimeout(resolve, 0));
+		await new Promise((resolve) => setTimeout(resolve, 100));
 		if (lost.length > 0) unavailable(context, `the WebGPU device was lost: ${lost.join('; ')}`);
 
 		for (const { filter, out, errors } of outputs) {
