@@ -67,6 +67,22 @@ export default defineConfig({
 				}
 			},
 			{
+				// toSVG parity (CF-207): Pixi renders vs the browser's rasterisation of the exported SVG.
+				resolve: { alias },
+				define: { __CF_CI__: JSON.stringify(Boolean(process.env.CI)), __CF_PLATFORM__: JSON.stringify(process.platform) },
+				test: {
+					name: 'exporter-svg',
+					include: ['packages/exporter-svg/test/**/*.browser.test.ts'],
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: browserProvider(),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 800, height: 600 }
+					}
+				}
+			},
+			{
 				// Interaction DOM layer (overlay, pointer and keyboard handling); no renderer needed.
 				resolve: { alias },
 				test: {

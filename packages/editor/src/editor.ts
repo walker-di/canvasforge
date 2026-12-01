@@ -23,6 +23,7 @@ import {
 	totalDurationMs,
 	updateFilter as coreUpdateFilter,
 	updateScene,
+	type AssetRef,
 	type CFDocument,
 	type Filter,
 	type CFPatch,
@@ -53,7 +54,7 @@ import {
 	type InteractionTool,
 	type KeyLike
 } from '@canvasforge/interaction';
-import { createCanvasMeasurer, createRenderer, type AssetLoader, type FontLoader, type Renderer, type RendererOptions } from '@canvasforge/renderer-pixi';
+import { createCanvasMeasurer, createNodeRasterizer, createRenderer, type AssetLoader, type FontLoader, type NodeRasterizer, type RasterBox, type Renderer, type RendererOptions } from '@canvasforge/renderer-pixi';
 import { fileStem, readSvgSource, withDataUrlAssets } from './svg.js';
 
 /** Smallest zoom {@link Editor.setZoom} accepts; smaller numbers are clamped up to it. */
@@ -155,8 +156,16 @@ export interface EditorOptions {
 	assets: AssetLoader;
 	/** Font loader; default renderer-pixi's browser loader (`createBrowserFontLoader`). */
 	fonts?: FontLoader;
-	/** Text measurer; default renderer-pixi's canvas measurer. */
+	/** Text measurer of the renderer, the stage interaction and the SVG export; default one renderer-pixi canvas measurer shared by all three. */
 	measurer?: TextMeasurer;
+	/**
+	 * SVG exporter behind {@link EditorExport.svg} (plan section 2.7). The
+	 * editor does not depend on `@canvasforge/exporter-svg` (plan section 2.1):
+	 * the host passes it, e.g.
+	 * `svgExporter: (input) => toSVGDetailed(input.document, input.sceneId, input)`.
+	 * Without it `export.svg` rejects and `export.svgAvailable` is `false`.
+	 */
+	svgExporter?: SvgExporter;
 	/** `internal` (default): the store keeps undo/redo. `external`: the host owns history; `undo`/`redo` return `false`. */
 	history?: 'internal' | 'external';
 	/** Device px per scene px of the canvas. Finite and `> 0`. Default `globalThis.devicePixelRatio` or 1. */
@@ -198,6 +207,44 @@ export interface PngExportOptions {
 	format?: 'png' | 'jpeg' | 'webp';
 }
 
+/** What the editor hands an {@link SvgExporter}: the arguments of exporter-svg `toSVGDetailed(document, sceneId, input)`. */
+export interface SvgExportInput {
+	/** The current document (frozen). */
+	document: CFDocument;
+	sceneId: string;
+	/** Scene-local time: the playhead for the active scene, 0 for the others (as `export.png`). */
+	localMs: number;
+	/** The measurer the stage lays text out with, so lines break as on the stage. */
+	measurer: TextMeasurer;
+	/** Asset bytes through the editor's loader (`data:` URLs decoded locally); the exporter fetches nothing itself. */
+	loadAsset: (asset: AssetRef) => Promise<Uint8Array>;
+	/** Draws a node SVG cannot express (video, 3D, procedural, chroma key) as a PNG `data:` URL, with renderer-pixi `createNodeRasterizer`. */
+	rasterize: (nodeId: string, request: { sceneId: string; localMs: number; box: RasterBox }) => Promise<string>;
+}
+
+/** One node the SVG export drew differently from the document (exporter-svg `SvgExportWarning`). */
+export interface SvgExportWarningInfo {
+	nodeId: string;
+	type: string;
+	reason: string;
+	message: string;
+}
+
+/** Result of an {@link SvgExporter} and of {@link EditorExport.svg}. */
+export interface SvgExportOutput {
+	svg: string;
+	warnings: readonly SvgExportWarningInfo[];
+}
+
+/** See {@link EditorOptions.svgExporter}. */
+export type SvgExporter = (input: SvgExportInput) => Promise<SvgExportOutput>;
+
+/** Options of {@link EditorExport.svg}. */
+export interface SvgExportOptions {
+	/** Scene to export; default the active scene. */
+	sceneId?: string;
+}
+
 /** Export helpers of {@link Editor.export}. */
 export interface EditorExport {
 	/**
@@ -207,6 +254,17 @@ export interface EditorExport {
 	 * @throws CommandError `not_found` (rejects) for an unknown `sceneId`; Error for an invalid `scale`.
 	 */
 	png(opts?: PngExportOptions): Promise<Blob>;
+	/** Whether {@link EditorExport.svg} can run (an `svgExporter` was passed). */
+	readonly svgAvailable: boolean;
+	/**
+	 * Export one scene (the active one at its current local time, any other at
+	 * local time 0; guide layers left out) as an SVG document with the
+	 * {@link EditorOptions.svgExporter}. Nodes SVG cannot express are drawn by
+	 * a node rasterizer created for this export and destroyed after it; the
+	 * stage is not touched.
+	 * @throws Error (rejects) without an `svgExporter` or after `destroy`; CommandError `not_found` for an unknown `sceneId`; the exporter's errors.
+	 */
+	svg(opts?: SvgExportOptions): Promise<SvgExportOutput>;
 	/** The current document as JSON, indented with 2 spaces. */
 	json(): string;
 }
@@ -569,13 +627,20 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	const firstScene = doc.scenes[0] as Scene;
 	let rendererSize = sceneSize(doc, firstScene);
 	const factory = options.renderer ?? createRenderer;
+	/**
+	 * One measurer for the renderer, the interaction and the SVG export, so text lays out the same in
+	 * all three. The default canvas measurer is created on its first use (an editor without text
+	 * never needs a 2D context).
+	 */
+	let canvasMeasurer: TextMeasurer | undefined;
+	const measurer: TextMeasurer = options.measurer ?? { measure: (text, style) => (canvasMeasurer ??= createCanvasMeasurer()).measure(text, style) };
 	const renderer = await factory({
 		width: rendererSize.width,
 		height: rendererSize.height,
 		resolution,
 		assets,
-		...(options.fonts ? { fonts: options.fonts } : {}),
-		...(options.measurer ? { measurer: options.measurer } : {})
+		measurer,
+		...(options.fonts ? { fonts: options.fonts } : {})
 	});
 	try {
 		renderer.setDocument(doc);
@@ -862,7 +927,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			store,
 			viewport: overlayElement,
 			getView: interactionView,
-			measurer: options.measurer ?? createCanvasMeasurer(),
+			measurer,
 			messages: options.messages,
 			options: { ...options.interaction, smartGuides: snapping },
 			onCommit: (entry) => {
@@ -1282,6 +1347,32 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			// Draw the stage view again afterwards (the export replaced the canvas content).
 			result.then(requestRender, requestRender);
 			return result;
+		},
+		svgAvailable: options.svgExporter !== undefined,
+		async svg(opts = {}) {
+			if (destroyed) throw new Error('editor destroyed');
+			const svgExporter = options.svgExporter;
+			if (!svgExporter) throw new Error('export.svg: no svgExporter was passed to createEditor');
+			const document = doc;
+			const sceneId = opts.sceneId ?? activeSceneId;
+			requireSceneIndex(document, sceneId);
+			const localMs = sceneId === activeSceneId ? sceneLocalMs : 0;
+			let rasterizer: NodeRasterizer | undefined;
+			try {
+				return await svgExporter({
+					document,
+					sceneId,
+					localMs,
+					measurer,
+					loadAsset: (asset) => assets.loadBytes(asset),
+					rasterize: (nodeId, request) => {
+						rasterizer ??= createNodeRasterizer({ assets, measurer, renderer: factory, ...(options.fonts ? { fonts: options.fonts } : {}) });
+						return rasterizer.rasterize(document, request.sceneId, nodeId, request.localMs, request.box);
+					}
+				});
+			} finally {
+				rasterizer?.destroy();
+			}
 		},
 		json: () => JSON.stringify(store.get(), null, 2)
 	};

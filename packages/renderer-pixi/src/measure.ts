@@ -1,14 +1,7 @@
-import type { TextMeasurer, TextMetrics, TextStyle } from '@canvasforge/core';
+import { sanitizeFontFamily, type TextMeasurer, type TextMetrics, type TextStyle } from '@canvasforge/core';
 
-/**
- * Font family as the renderer uses it for measuring and drawing: every C0
- * control character (U+0000-U+001F) and DEL (U+007F) becomes a space, since
- * they make a CSS `font` value invalid (a browser would silently keep the
- * previous font). Other characters are kept as they are.
- */
-export function sanitizeFontFamily(family: string): string {
-	return family.replace(/[\u0000-\u001f\u007f]/gu, ' ');
-}
+// `sanitizeFontFamily` lives in @canvasforge/core (CF-207: the SVG exporter writes the same family).
+export { sanitizeFontFamily } from '@canvasforge/core';
 
 /**
  * CSS `font` shorthand for a document text style:
@@ -20,6 +13,25 @@ export function sanitizeFontFamily(family: string): string {
 export function cssFontString(style: Pick<TextStyle, 'fontFamily' | 'fontSize' | 'fontWeight' | 'italic'>): string {
 	const family = sanitizeFontFamily(style.fontFamily).replace(/["\\]/gu, (character) => `\\${character}`);
 	return `${style.italic ? 'italic ' : ''}${style.fontWeight} ${style.fontSize}px "${family}", sans-serif`;
+}
+
+/** The document's (or worker's) `FontFaceSet`, if any. */
+function fontSet(): FontFaceSet | undefined {
+	return (globalThis as { document?: { fonts?: FontFaceSet } }).document?.fonts ?? (globalThis as { fonts?: FontFaceSet }).fonts;
+}
+
+/**
+ * Whether every face `font` would use for `text` is loaded: `FontFaceSet.check`
+ * is `false` only while a matching face in the set has not loaded (system and
+ * unknown families count as ready). `true` where no font set exists.
+ */
+function faceReady(fonts: FontFaceSet | undefined, font: string, text: string): boolean {
+	if (!fonts) return true;
+	try {
+		return fonts.check(font, text === '' ? ' ' : text);
+	} catch {
+		return true;
+	}
 }
 
 /** Entries kept by one {@link createCanvasMeasurer} cache before it is cleared. */
@@ -38,9 +50,11 @@ export const CANVAS_MEASURER_CACHE_LIMIT = 20_000;
  *   (or `10px sans-serif` when even that is rejected), never with the font
  *   of an earlier call.
  * - Results are cached per `(font string, text)`. The cache is cleared when
- *   it reaches {@link CANVAS_MEASURER_CACHE_LIMIT} entries. Measure only after
- *   the fonts are loaded (see `FontLoader`): a measurement taken with a
- *   fallback face stays cached.
+ *   it reaches {@link CANVAS_MEASURER_CACHE_LIMIT} entries, and whenever the
+ *   number of faces in `document.fonts` changes (a `FontLoader` adds a face
+ *   only once it has loaded, so text measured before that with the fallback
+ *   is measured again). A result taken while a face in the set is still
+ *   loading (`document.fonts.check` is false) is not cached.
  *
  * Deterministic on one machine for one set of loaded fonts; different
  * machines may differ in sub-pixel advances, which is why export runs in the
@@ -51,8 +65,15 @@ export function createCanvasMeasurer(): TextMeasurer {
 	const context = canvas.getContext('2d');
 	if (!context) throw new Error('createCanvasMeasurer: no 2D context available');
 	const cache = new Map<string, TextMetrics>();
+	let faceCount = -1;
 	return {
 		measure(text: string, style: TextStyle): TextMetrics {
+			const fonts = fontSet();
+			const count = fonts?.size ?? 0;
+			if (count !== faceCount) {
+				cache.clear();
+				faceCount = count;
+			}
 			const font = cssFontString(style);
 			const key = `${font}\u0000${text}`;
 			const cached = cache.get(key);
@@ -67,6 +88,10 @@ export function createCanvasMeasurer(): TextMeasurer {
 			const ascent = Number.isFinite(metrics.fontBoundingBoxAscent) ? metrics.fontBoundingBoxAscent : style.fontSize * 0.8;
 			const descent = Number.isFinite(metrics.fontBoundingBoxDescent) ? metrics.fontBoundingBoxDescent : style.fontSize * 0.2;
 			const result: TextMetrics = { width: text.length === 0 ? 0 : metrics.width, ascent, descent };
+			// A face the document declares but has not loaded yet measures with the fallback; caching
+			// that would keep fallback widths after the face loads (the interaction lays text out
+			// before the renderer has awaited its fonts), so such a result is returned but not kept.
+			if (!faceReady(fonts, font, text)) return { ...result };
 			if (cache.size >= CANVAS_MEASURER_CACHE_LIMIT) cache.clear();
 			cache.set(key, result);
 			return { ...result };

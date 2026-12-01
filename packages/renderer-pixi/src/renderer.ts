@@ -1,5 +1,7 @@
 import {
 	FULL_NORM_RECT,
+	cameraTransform,
+	parseHexColor,
 	resolveFrame,
 	sampleNormRect,
 	type CFDocument,
@@ -12,9 +14,7 @@ import {
 } from '@canvasforge/core';
 import { Application, Container, Graphics, RenderTexture, Sprite, updateRenderGroupTransforms, type Matrix } from 'pixi.js';
 import { AssetCache, type AssetError } from './assets.js';
-import { parseHexColor } from './color.js';
 import { createBrowserFontLoader, fontRequestKey, type AssetLoader, type FontLoader, type FontRequest } from './fonts.js';
-import { cameraTransform } from './geometry.js';
 import { createCanvasMeasurer } from './measure.js';
 import {
 	applyNodeState,
@@ -1194,7 +1194,10 @@ class PixiRenderer implements Renderer {
 			for (const loader of this.retiredFontLoaders.splice(0)) loader.dispose?.();
 			this.fontLoader?.dispose?.();
 		}
-		this.app.destroy(true, { children: true, texture: true });
+		// `{ removeView: true }`, not `true`: `true` also releases Pixi's process-wide pools
+		// (`releaseGlobalResources`), destroying pooled batches that other live renderers (the
+		// editor stage while an export's node rasterizer is disposed) still draw with.
+		this.app.destroy({ removeView: true }, { children: true, texture: true });
 	}
 }
 

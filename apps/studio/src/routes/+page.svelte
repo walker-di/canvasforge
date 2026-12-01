@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { createMemoryAssetLoader, type CFDocument } from '@canvasforge/editor';
+	import { createMemoryAssetLoader, type CFDocument, type SvgExporter } from '@canvasforge/editor';
+	import { documentFontFaces, toSVGDetailed } from '@canvasforge/exporter-svg';
 	import { Studio } from '@canvasforge/svelte';
 	import interBold from '@fontsource/inter/files/inter-latin-700-normal.woff2?url';
 	import interRegular from '@fontsource/inter/files/inter-latin-400-normal.woff2?url';
@@ -16,6 +17,18 @@
 		[DEMO_PHOTO_ASSET]: demoPhotoPng(),
 		[DEMO_GREEN_SCREEN_ASSET]: demoGreenScreenPng()
 	});
+
+	/**
+	 * Export SVG (CF-207). The editor and the Svelte bindings may not depend on an exporter (plan
+	 * section 2.1), so the app passes one: toSVG with the stage's measurer, the editor's asset
+	 * loader and node rasterizer, and the scene's fonts embedded so the file shows Inter anywhere.
+	 */
+	const svgExporter: SvgExporter = async (input) =>
+		toSVGDetailed(input.document, input.sceneId, {
+			...input,
+			fontFaces: await documentFontFaces(input.document, { sceneId: input.sceneId, loadAsset: input.loadAsset })
+		});
+	const options = { svgExporter };
 </script>
 
 <svelte:head>
@@ -24,7 +37,7 @@
 
 <main class="page">
 	<!-- The Studio is the whole page: its title is the page heading and it takes page-level shortcuts. -->
-	<Studio {document} {assets} headingLevel={1} pageShortcuts onchange={(next) => (document = next)}>
+	<Studio {document} {assets} {options} headingLevel={1} pageShortcuts onchange={(next) => (document = next)}>
 		{#snippet actions()}
 			<a class="production" href={PRODUCTION_URL} rel="noopener">Used in production: <strong>AI Maker Lab Storyboard</strong></a>
 		{/snippet}

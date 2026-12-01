@@ -31,6 +31,7 @@ import {
 import { svgRasterSize } from '../src/nodes.js';
 import { vectorSvgMarkup } from '../src/svg.js';
 import { doc, layer, memoryAssets, rect, scene } from './helpers.js';
+import interBoldUrl from '@fontsource/inter/files/inter-latin-700-normal.woff?url';
 
 const close = (actual: number[], expected: number[]) => {
 	expect(actual.length).toBe(expected.length);
@@ -340,6 +341,47 @@ describe('text measurement', () => {
 	it('builds CSS font strings', () => {
 		expect(cssFontString({ fontFamily: 'Inter', fontSize: 16, fontWeight: 700, italic: false })).toBe('700 16px "Inter", sans-serif');
 		expect(cssFontString({ fontFamily: 'My "Font"', fontSize: 9.5, fontWeight: 400, italic: true })).toBe('italic 400 9.5px "My \\"Font\\"", sans-serif');
+	});
+
+	it('measures again once a face is added, and never caches a face that is still loading', async () => {
+		// One measurer is shared by the stage interaction (which lays text out on mount) and the
+		// renderer (which awaits its fonts first). The demo cover then drew "open-sourceengine":
+		// runs placed with the fallback's widths, drawn with the real face.
+		const family = 'CF Measure Late';
+		const style = { fontFamily: family, fontSize: 36, fontWeight: 700, italic: false, fill: '#000000', letterSpacing: 0 };
+		const fresh = (text: string) => {
+			const context = new OffscreenCanvas(1, 1).getContext('2d') as OffscreenCanvasRenderingContext2D;
+			context.font = cssFontString(style);
+			return context.measureText(text).width;
+		};
+		const measurer = createCanvasMeasurer();
+		const fallback = measurer.measure('open-source', style).width;
+
+		// Loading: in the set but not loaded, so check() is false and nothing is cached.
+		const loading = new FontFace(family, `url(${interBoldUrl})`, { weight: '700', style: 'normal' });
+		document.fonts.add(loading);
+		try {
+			expect(measurer.measure('open-source', style).width).toBe(fallback);
+			await loading.load();
+			expect(measurer.measure('open-source', style).width).toBe(fresh('open-source'));
+			expect(fresh('open-source')).not.toBe(fallback);
+		} finally {
+			document.fonts.delete(loading);
+		}
+
+		// Loaded before it is added (what the browser FontLoader does): the added face clears the cache.
+		const late = createCanvasMeasurer();
+		const before = late.measure('engine', style).width;
+		expect(before).toBe(fresh('engine'));
+		const face = new FontFace(family, `url(${interBoldUrl})`, { weight: '700', style: 'normal' });
+		await face.load();
+		document.fonts.add(face);
+		try {
+			expect(fresh('engine')).not.toBe(before);
+			expect(late.measure('engine', style).width).toBe(fresh('engine'));
+		} finally {
+			document.fonts.delete(face);
+		}
 	});
 
 	it('measures with the canvas and caches results', () => {

@@ -1,6 +1,7 @@
 import type { TextMeasurer, TextMetrics, TextStyle } from '@canvasforge/core';
 import { parse, type Font } from 'opentype.js';
 import { createGposPairKerning, type PairKerning } from './gpos.js';
+import { num } from './format.js';
 import { detectFontFormat, readFontTable } from './sfnt.js';
 
 /** One font file handed to {@link createOpenTypeMeasurer}. */
@@ -50,6 +51,58 @@ export interface OpenTypeMeasurer extends TextMeasurer {
 	 * @throws Error like `measure` when the family is unknown and no fallback exists.
 	 */
 	fontFor(style: TextStyle): string;
+	/**
+	 * Glyph outlines of `text` in `style` as SVG path data (canvas px, y
+	 * down), with the pen starting at `(x, baseline)`: the same glyphs,
+	 * fallback faces, `.notdef` and pair kerning as {@link TextMeasurer.measure},
+	 * plus `style.letterSpacing` after every grapheme cluster (as `layoutText`
+	 * counts it), so the pen ends at `x + measure(text).width +
+	 * letterSpacing * graphemes`. Default-ignorable code points draw nothing.
+	 * Numbers are written with at most 3 decimals. `''` (or only blank
+	 * glyphs) gives `''`. Tabs and other ASCII whitespace are spaces (as
+	 * canvas text draws them). Italic is synthesised as Chromium does when the
+	 * chosen face is upright: glyphs slanted by `skewX(-14.04deg)` (x moves by
+	 * a quarter of the height above the baseline); synthetic bold is not
+	 * drawn here (see {@link OpenTypeMeasurer.outlineParts}).
+	 *
+	 * @throws Error like `measure` when the family is unknown and no fallback exists.
+	 */
+	outline(text: string, style: TextStyle, x: number, baseline: number): string;
+	/**
+	 * {@link OpenTypeMeasurer.outline} split into runs of glyphs that need the
+	 * same synthetic emboldening: `embolden` is the stroke width (px) Chromium
+	 * (Skia) adds around the outline when the style asks for weight 600 or
+	 * more and the chosen face is lighter than 600: `fontSize / 24` up to
+	 * 9 px, `fontSize / 32` from 36 px, linear in between; 0 for real faces.
+	 * Draw each part filled, and stroked with that width in the same colour.
+	 */
+	outlineParts(text: string, style: TextStyle, x: number, baseline: number): { d: string; embolden: number }[];
+}
+
+const graphemes = new Intl.Segmenter('und', { granularity: 'grapheme' });
+
+/** SVG path data of opentype.js path commands. */
+function pathData(commands: readonly { type: string; x?: number; y?: number; x1?: number; y1?: number; x2?: number; y2?: number }[]): string {
+	let out = '';
+	const n = (value: number | undefined): string => num(value ?? 0, 3);
+	for (const command of commands) {
+		switch (command.type) {
+			case 'M':
+			case 'L':
+				out += `${command.type}${n(command.x)} ${n(command.y)}`;
+				break;
+			case 'C':
+				out += `C${n(command.x1)} ${n(command.y1)} ${n(command.x2)} ${n(command.y2)} ${n(command.x)} ${n(command.y)}`;
+				break;
+			case 'Q':
+				out += `Q${n(command.x1)} ${n(command.y1)} ${n(command.x)} ${n(command.y)}`;
+				break;
+			case 'Z':
+				out += 'Z';
+				break;
+		}
+	}
+	return out;
 }
 
 interface ParsedFile {
@@ -79,6 +132,33 @@ interface Family {
 interface ResolvedGlyph {
 	file: ParsedFile;
 	glyph: number;
+	face: Face;
+}
+
+/** ASCII whitespace other than the space: canvas text draws it as a space (HTML "text preparation"). */
+const ASCII_WHITESPACE = /[\t\n\f\r]/gu;
+
+function asCanvasText(text: string): string {
+	return text.replace(ASCII_WHITESPACE, ' ');
+}
+
+/** Chromium's synthetic italic: Skia's `setSkewX(-1/4)`. */
+const SYNTHETIC_ITALIC_SKEW = 0.25;
+/** CSS weight from which Chromium emboldens a lighter face. */
+const BOLD_THRESHOLD = 600;
+
+/** Skia's fake-bold stroke width (`kStdFakeBoldInterpKeys` 9, 36 px -> 1/24, 1/32 of the size). */
+function fakeBoldWidth(size: number): number {
+	const ratio = size <= 9 ? 1 / 24 : size >= 36 ? 1 / 32 : 1 / 24 + ((size - 9) / 27) * (1 / 32 - 1 / 24);
+	return size * ratio;
+}
+
+type OutlineCommand = { type: string; x?: number; y?: number; x1?: number; y1?: number; x2?: number; y2?: number };
+
+/** Slant path commands about `baseline` (synthetic italic). */
+function slant(commands: readonly OutlineCommand[], baseline: number): OutlineCommand[] {
+	const shift = (x: number | undefined, y: number | undefined): number | undefined => (x === undefined ? x : x + SYNTHETIC_ITALIC_SKEW * (baseline - (y ?? baseline)));
+	return commands.map((command) => ({ ...command, x: shift(command.x, command.y), x1: shift(command.x1, command.y1), x2: shift(command.x2, command.y2) }));
 }
 
 interface Chain {
@@ -201,7 +281,7 @@ function advanceOf(file: ParsedFile, glyph: number): number {
 function findInFace(face: Face, codePoint: number): ResolvedGlyph | null {
 	for (const file of face.files) {
 		const glyph = glyphIdOf(file, codePoint);
-		if (glyph !== 0) return { file, glyph };
+		if (glyph !== 0) return { file, glyph, face };
 	}
 	return null;
 }
@@ -376,18 +456,62 @@ export function createOpenTypeMeasurer(fonts: readonly FontFileInput[], options:
 			const chain = chainFor(style);
 			const size = style.fontSize;
 			let width = 0;
-			for (const [unitsPerEm, units] of unitGroups(chain, text)) width += (units * size) / unitsPerEm;
+			for (const [unitsPerEm, units] of unitGroups(chain, asCanvasText(text))) width += (units * size) / unitsPerEm;
 			return { width, ascent: (chain.ascender * size) / chain.unitsPerEm, descent: (chain.descender * size) / chain.unitsPerEm };
 		},
 		hasGlyph(char: string, style: TextStyle): boolean {
 			const chain = chainFor(style);
-			for (const c of char) {
+			for (const c of asCanvasText(char)) {
 				if (!DEFAULT_IGNORABLE.test(c) && !resolve(chain, c.codePointAt(0) as number)) return false;
 			}
 			return true;
 		},
 		fontFor(style: TextStyle): string {
 			return (chainFor(style).faces[0] as Face).key;
-		}
+		},
+		outline(text: string, style: TextStyle, x: number, baseline: number): string {
+			return outlineParts(text, style, x, baseline)
+				.map((part) => part.d)
+				.join('');
+		},
+		outlineParts
 	};
+
+	function outlineParts(text: string, style: TextStyle, x: number, baseline: number): { d: string; embolden: number }[] {
+		const chain = chainFor(style);
+		const size = style.fontSize;
+		const primary = chain.faces[0] as Face;
+		const notdefFile = primary.files[0] as ParsedFile;
+		const spacing = Number.isFinite(style.letterSpacing) ? style.letterSpacing : 0;
+		const italic = style.italic === true;
+		const bold = requestedWeight(style) >= BOLD_THRESHOLD ? fakeBoldWidth(size) : 0;
+		const parts: { d: string; embolden: number }[] = [];
+		let pen = x;
+		let previous: ResolvedGlyph | null = null;
+		for (const { segment } of graphemes.segment(asCanvasText(text))) {
+			for (const char of segment) {
+				if (DEFAULT_IGNORABLE.test(char)) continue;
+				const glyph = resolve(chain, char.codePointAt(0) as number);
+				const face = glyph ? glyph.face : primary;
+				const file = glyph ? glyph.file : notdefFile;
+				const id = glyph ? glyph.glyph : 0;
+				const scale = size / file.unitsPerEm;
+				if (glyph && previous && previous.file === glyph.file) pen += glyph.file.kerning(previous.glyph, glyph.glyph) * scale;
+				let commands: readonly OutlineCommand[] = file.font.glyphs.get(id).getPath(pen, baseline, size).commands;
+				// Chromium synthesises what the chosen face lacks: an oblique slant and a fake-bold stroke.
+				if (italic && face.style !== 'italic') commands = slant(commands, baseline);
+				const embolden = bold > 0 && face.weight < BOLD_THRESHOLD ? bold : 0;
+				const d = pathData(commands);
+				const last = parts[parts.length - 1];
+				if (d !== '') {
+					if (last && last.embolden === embolden) last.d += d;
+					else parts.push({ d, embolden });
+				}
+				pen += advanceOf(file, id) * scale;
+				previous = glyph;
+			}
+			pen += spacing;
+		}
+		return parts;
+	}
 }

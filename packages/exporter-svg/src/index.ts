@@ -1,5 +1,22 @@
 // @canvasforge/exporter-svg: SVG export and OpenType text measurement without a browser.
 export {
+	BLUR_SIGMA_PER_STRENGTH,
+	DROP_SHADOW_SIGMA_BASE_PX,
+	DROP_SHADOW_SIGMA_PER_BLUR,
+	SvgExportError,
+	toSVG,
+	toSVGDetailed,
+	type RasterizeRequest,
+	type SvgExportErrorCode,
+	type SvgExportResult,
+	type SvgExportWarning,
+	type SvgExportWarningReason,
+	type SvgFontFace,
+	type ToSvgOptions
+} from './to-svg.js';
+export { documentFontFaces, type DocumentFontFacesOptions } from './font-faces.js';
+export { sniffImage, type ImageInfo } from './image-info.js';
+export {
 	createOpenTypeMeasurer,
 	matchFontWeight,
 	type FontFileInput,

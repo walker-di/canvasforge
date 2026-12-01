@@ -389,6 +389,124 @@ describe('<Studio>', () => {
 	});
 });
 
+describe('<Studio> Export SVG (CF-207)', () => {
+	async function mountWith(options: Record<string, unknown>): Promise<Editor> {
+		const box: { editor: Editor | undefined } = { editor: undefined };
+		component = mount(Harness, {
+			target: host,
+			props: {
+				document: twoScenes(),
+				assets: noAssets,
+				fonts: noFonts,
+				options: { resolution: 1, scheduler: manualScheduler(), ...options },
+				onready: (editor: Editor) => {
+					box.editor = editor;
+				}
+			}
+		});
+		await vi.waitFor(() => expect(box.editor).toBeDefined(), { timeout: 10_000 });
+		flushSync();
+		await box.editor!.whenIdle();
+		return box.editor!;
+	}
+
+	function documentRegion(): HTMLElement | null {
+		return host.querySelector('[data-cf-status="document"]');
+	}
+
+	it('is absent without an svgExporter', async () => {
+		await mountWith({});
+		await expect.element(page.getByRole('button', { name: 'Export PNG' })).toBeVisible();
+		expect(page.getByRole('button', { name: 'Export SVG' }).query()).toBeNull();
+	});
+
+	it('downloads <title>-scene-<n>.svg from the keyboard and reports warnings and failures in the status line', async () => {
+		const svgExporter = vi.fn(async (input: { sceneId: string }) => ({
+			svg: `<svg xmlns="http://www.w3.org/2000/svg" data-scene="${input.sceneId}"/>`,
+			warnings: input.sceneId === 'blue' ? [{ nodeId: 'blue-fill', type: 'shape', reason: 'not_expressible', message: 'x' }] : []
+		}));
+		const editor = await mountWith({ svgExporter });
+		const downloads: { name: string; blob: Blob }[] = [];
+		let lastBlob: Blob | undefined;
+		vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+			lastBlob = blob as Blob;
+			return 'blob:test';
+		});
+		vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+		vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+			downloads.push({ name: this.download, blob: lastBlob as Blob });
+		});
+		const button = page.getByRole('button', { name: 'Export SVG' });
+		(button.element() as HTMLButtonElement).focus();
+		await userEvent.keyboard('{Enter}');
+		await vi.waitFor(() => expect(downloads).toHaveLength(1));
+		expect(downloads[0]?.name).toBe('two-scenes-scene-1.svg');
+		expect(downloads[0]?.blob.type).toBe('image/svg+xml');
+		expect(await downloads[0]?.blob.text()).toContain('data-scene="red"');
+		expect(documentRegion()?.textContent).toBe('');
+
+		editor.selectScene('blue');
+		await editor.whenIdle();
+		await userEvent.click(button);
+		await vi.waitFor(() => expect(downloads).toHaveLength(2));
+		expect(downloads[1]?.name).toBe('two-scenes-scene-2.svg');
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toMatch(/^SVG exported; 1 element\(s\) could not be drawn as in the editor: /u));
+
+		svgExporter.mockRejectedValueOnce(new Error('no measurer'));
+		await userEvent.click(button);
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('Export failed: no measurer'));
+		expect(downloads).toHaveLength(2);
+	});
+
+	it('names the file and the warned elements from the moment of the click; malformed paths are not reported', async () => {
+		let release: () => void = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const svgExporter = vi.fn(async (input: { sceneId: string }) => {
+			await gate;
+			return {
+				svg: `<svg xmlns="http://www.w3.org/2000/svg" data-scene="${input.sceneId}"/>`,
+				warnings: [
+					{ nodeId: 'red-fill', type: 'shape', reason: 'not_expressible', message: 'x' },
+					{ nodeId: 'red-fill', type: 'shape', reason: 'asset_style_dropped', message: 'y' },
+					{ nodeId: 'broken-path', type: 'path', reason: 'path_invalid', message: 'draws nothing, as in the editor' }
+				]
+			};
+		});
+		const editor = await mountWith({ svgExporter });
+		const names: string[] = [];
+		vi.spyOn(URL, 'createObjectURL').mockImplementation(() => 'blob:test');
+		vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+		vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+			names.push(this.download);
+		});
+		await userEvent.click(page.getByRole('button', { name: 'Export SVG' }));
+		await vi.waitFor(() => expect(svgExporter).toHaveBeenCalledTimes(1));
+		// While the export runs: another scene is shown and the warned element is renamed away.
+		editor.selectScene('blue');
+		editor.store.transact('rename', (draft) => {
+			const node = draft.scenes[0]?.layers[0]?.children[0];
+			if (node) node.name = 'Renamed later';
+		});
+		await editor.whenIdle();
+		release();
+		await vi.waitFor(() => expect(names).toHaveLength(1));
+		expect(names[0]).toBe('two-scenes-scene-1.svg');
+		expect(svgExporter.mock.calls[0]?.[0].sceneId).toBe('red');
+		// One element (its two warnings counted once) under the name it had when the export started.
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('SVG exported; 1 element(s) could not be drawn as in the editor: shape'));
+
+		svgExporter.mockImplementationOnce(async () => ({
+			svg: '<svg xmlns="http://www.w3.org/2000/svg"/>',
+			warnings: [{ nodeId: 'broken-path', type: 'path', reason: 'path_invalid', message: 'draws nothing' }]
+		}));
+		await userEvent.click(page.getByRole('button', { name: 'Export SVG' }));
+		await vi.waitFor(() => expect(names).toHaveLength(2));
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe(''));
+	});
+});
+
 describe('messages', () => {
 	it('ship every key in every locale', () => {
 		const keys = (messages: object) => Object.keys(messages).sort();

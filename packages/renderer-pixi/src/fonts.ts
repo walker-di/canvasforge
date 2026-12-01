@@ -1,5 +1,4 @@
-import type { AssetRef, CFDocument } from '@canvasforge/core';
-import { sanitizeFontFamily } from './measure.js';
+import { sanitizeFontFamily, type AssetRef, type CFDocument } from '@canvasforge/core';
 
 /** Supplies the raw bytes of document assets (bundle entries, URLs, blobs...). */
 export interface AssetLoader {

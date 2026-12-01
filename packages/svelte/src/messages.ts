@@ -25,6 +25,10 @@ export interface Messages {
 	exportPng: string;
 	/** Export JSON button (downloads the document). */
 	exportJson: string;
+	/** Export SVG button (active scene; shown only when the editor options carry an `svgExporter`). */
+	exportSvg: string;
+	/** Status after an SVG export that drew some elements as placeholders or skipped them. Placeholders: `{count}`, `{names}` (element names, comma separated). */
+	exportSvgWarnings: string;
 	/** Status while an export runs. */
 	exporting: string;
 	/** Status after a failed export. Placeholder: `{error}`. */
@@ -176,6 +180,8 @@ export const en: Messages = Object.freeze({
 	redo: 'Redo',
 	exportPng: 'Export PNG',
 	exportJson: 'Export JSON',
+	exportSvg: 'Export SVG',
+	exportSvgWarnings: 'SVG exported; {count} element(s) could not be drawn as in the editor: {names}',
 	exporting: 'Exporting…',
 	exportFailed: 'Export failed: {error}',
 	loading: 'Loading the editor…',
@@ -277,6 +283,8 @@ export const ja: Messages = Object.freeze({
 	redo: 'やり直す',
 	exportPng: 'PNG を書き出す',
 	exportJson: 'JSON を書き出す',
+	exportSvg: 'SVG を書き出す',
+	exportSvgWarnings: 'SVG を書き出しました。{count} 個の要素はエディターと同じには描けませんでした: {names}',
 	exporting: '書き出し中…',
 	exportFailed: '書き出しに失敗しました: {error}',
 	loading: 'エディターを読み込んでいます…',
@@ -378,6 +386,8 @@ export const ptBR: Messages = Object.freeze({
 	redo: 'Refazer',
 	exportPng: 'Exportar PNG',
 	exportJson: 'Exportar JSON',
+	exportSvg: 'Exportar SVG',
+	exportSvgWarnings: 'SVG exportado; {count} elemento(s) não puderam ser desenhados como no editor: {names}',
 	exporting: 'Exportando…',
 	exportFailed: 'Falha ao exportar: {error}',
 	loading: 'Carregando o editor…',

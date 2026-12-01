@@ -1,6 +1,6 @@
 import type { PixelData } from '@canvasforge/renderer-pixi';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createEditor, createMemoryAssetLoader, type Editor } from '../src/index.js';
+import { createEditor, createMemoryAssetLoader, type Editor, type SvgExporter, type SvgExportInput } from '../src/index.js';
 import { doc, manualScheduler, rect, scene } from './helpers.js';
 
 const editors: Editor[] = [];
@@ -138,5 +138,52 @@ describe('editor with the PixiJS renderer', () => {
 		editor.unmount();
 		editor.unmount();
 		expect(second.childElementCount).toBe(0);
+	});
+});
+
+describe('export.svg (CF-207)', () => {
+	it('hands the host exporter the document, playhead, shared measurer, asset loader and a disposable node rasterizer', async () => {
+		const inputs: SvgExportInput[] = [];
+		const rasters: string[] = [];
+		const svgExporter: SvgExporter = async (input) => {
+			inputs.push(input);
+			rasters.push(await input.rasterize(input.sceneId === 'red' ? 'r' : 'b', { sceneId: input.sceneId, localMs: input.localMs, box: { x: 0, y: 0, width: 64, height: 48 } }));
+			const bytes = await input.loadAsset({ id: 'inline', kind: 'image', src: 'data:image/png;base64,iVBORw0KGgo=', mime: 'image/png' });
+			return { svg: `<svg xmlns="http://www.w3.org/2000/svg"><!-- ${bytes.length} --></svg>`, warnings: [{ nodeId: 'b', type: 'shape', reason: 'not_expressible', message: 'test' }] };
+		};
+		const editor = await createEditor({ document: twoScenes(), mount: makeMount(), assets: createMemoryAssetLoader({}), fonts: { ensure: async () => {} }, resolution: 1, svgExporter });
+		editors.push(editor);
+		expect(editor.export.svgAvailable).toBe(true);
+		editor.seek(1250);
+		await editor.whenIdle();
+		const result = await editor.export.svg();
+		expect(result.svg).toContain('<!-- 8 -->');
+		expect(result.warnings).toHaveLength(1);
+		expect(inputs[0]).toMatchObject({ sceneId: 'blue', localMs: 250 });
+		expect(inputs[0]?.document).toBe(editor.store.get());
+		expect(inputs[0]?.measurer).toBeDefined();
+		await editor.export.svg({ sceneId: 'red' });
+		expect(inputs[1]).toMatchObject({ sceneId: 'red', localMs: 0 });
+		// The rasterizer drew node b (the blue rect) of the requested scene.
+		const bitmap = await createImageBitmap(await (await fetch(rasters[0] as string)).blob());
+		const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+		const context = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
+		context.drawImage(bitmap, 0, 0);
+		expect([...context.getImageData(10, 10, 1, 1).data]).toEqual([0, 0, 255, 255]);
+		await expect(editor.export.svg({ sceneId: 'nope' })).rejects.toThrow();
+		// The stage keeps drawing after the export's rasterizer was destroyed.
+		editor.seek(100);
+		await editor.whenIdle();
+		editor.seek(1100);
+		await editor.whenIdle();
+		const pixels = await editor.renderer.readPixels();
+		expect(pixel(pixels, 32, 24)).toEqual([0, 0, 255, 255]);
+	});
+
+	it('is unavailable without an svgExporter', async () => {
+		const editor = await createEditor({ document: twoScenes(), assets: createMemoryAssetLoader({}), fonts: { ensure: async () => {} }, resolution: 1 });
+		editors.push(editor);
+		expect(editor.export.svgAvailable).toBe(false);
+		await expect(editor.export.svg()).rejects.toThrow(/svgExporter/u);
 	});
 });

@@ -1,0 +1,164 @@
+import { findNode, type CFDocument, type Node, type Scene, type TextMeasurer } from '@canvasforge/core';
+import type { AssetLoader, FontLoader } from './fonts.js';
+import { createRenderer, type Renderer, type RendererOptions, type RendererStats } from './renderer.js';
+
+/** Options of {@link createNodeRasterizer}. */
+export interface NodeRasterizerOptions {
+	/** Source of asset bytes (as for `createRenderer`). */
+	assets: AssetLoader;
+	/** Font loader; default the renderer's browser loader. */
+	fonts?: FontLoader;
+	/** Text measurer of the layout; pass the one the preview renderer uses. */
+	measurer?: TextMeasurer;
+	/** Device px per node px of the rasters. Finite and `> 0`. Default 2 (sharp when the SVG is zoomed a little). */
+	resolution?: number;
+	/** Renderer factory (tests). Default `createRenderer`. */
+	renderer?: (options: RendererOptions) => Promise<Renderer>;
+}
+
+/** The node box a raster covers, node-local px (core `Rect`). */
+export interface RasterBox {
+	x: number;
+	y: number;
+	width: number;
+	height: number;
+}
+
+/** Draws single nodes in isolation (see {@link createNodeRasterizer}). */
+export interface NodeRasterizer {
+	/**
+	 * Draw node `nodeId` of scene `sceneId` at scene-local `localMs` alone,
+	 * over a transparent background, so that `box` (node-local px) fills the
+	 * raster exactly, and resolve with a PNG `data:` URL. The node is drawn
+	 * without its own transform, opacity, blend mode, mask, clip window and
+	 * effects (an SVG exporter applies those around the image) but with its
+	 * filters (a chroma key included) and its content as the renderer draws
+	 * it (video, 3D and procedural nodes are the renderer's placeholders
+	 * until their pipelines exist). Calls are serialised.
+	 * @throws Error (rejects) for an unknown scene or node, an empty box, or after `destroy`.
+	 */
+	rasterize(doc: CFDocument, sceneId: string, nodeId: string, localMs: number, box: RasterBox): Promise<string>;
+	/** Resource counters of the internal renderer (zeros before the first raster). */
+	stats(): RendererStats;
+	/** Release the internal renderer (its GL context and every texture). Idempotent. */
+	destroy(): void;
+}
+
+/** Largest raster side, device px (as texture-mode SVGs). */
+const MAX_SIDE = 4096;
+
+const EMPTY_STATS: RendererStats = { scenesRetained: 0, texturesLive: 0, managedTextures: 0 };
+
+async function blobToDataUrl(blob: Blob): Promise<string> {
+	const bytes = new Uint8Array(await blob.arrayBuffer());
+	let binary = '';
+	for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+	return `data:${blob.type || 'image/png'};base64,${btoa(binary)}`;
+}
+
+/**
+ * Create a {@link NodeRasterizer}: one transparent renderer, created on the
+ * first call and reused (resized per node), that draws a one-node document
+ * (the node with an identity transform placing `box` at the origin, scaled
+ * so the box fills the whole canvas) and encodes it as PNG. Between calls it
+ * keeps an empty document, so no asset texture of an earlier node stays
+ * alive; `destroy` releases the renderer. This is the `rasterize` callback
+ * of `toSVG` in a browser (plan section 2.7).
+ */
+export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRasterizer {
+	const resolution = options.resolution ?? 2;
+	if (!Number.isFinite(resolution) || resolution <= 0) throw new Error(`createNodeRasterizer: resolution must be a finite number > 0, got ${resolution}`);
+	const factory = options.renderer ?? createRenderer;
+	let renderer: Renderer | undefined;
+	let creating: Promise<Renderer> | undefined;
+	let destroyed = false;
+	let queue: Promise<unknown> = Promise.resolve();
+
+	async function ensureRenderer(width: number, height: number): Promise<Renderer> {
+		if (renderer) {
+			renderer.resize(width, height);
+			return renderer;
+		}
+		creating ??= factory({
+			width,
+			height,
+			resolution,
+			transparent: true,
+			assets: options.assets,
+			...(options.fonts ? { fonts: options.fonts } : {}),
+			...(options.measurer ? { measurer: options.measurer } : {})
+		});
+		const created = await creating;
+		creating = undefined;
+		if (destroyed) {
+			created.destroy();
+			throw new Error('node rasterizer destroyed');
+		}
+		renderer = created;
+		return created;
+	}
+
+	async function run(doc: CFDocument, sceneId: string, nodeId: string, localMs: number, box: RasterBox): Promise<string> {
+		if (destroyed) throw new Error('node rasterizer destroyed');
+		const sceneIndex = doc.scenes.findIndex((candidate) => candidate.id === sceneId);
+		const scene = doc.scenes[sceneIndex];
+		if (!scene) throw new Error(`rasterize: scene "${sceneId}" is not in the document`);
+		const found = findNode(doc, nodeId);
+		if (!found || found.sceneIndex !== sceneIndex) throw new Error(`rasterize: node "${nodeId}" is not in scene "${sceneId}"`);
+		if (!(box.width > 0 && box.height > 0 && Number.isFinite(box.width) && Number.isFinite(box.height))) {
+			throw new Error(`rasterize: the box of node "${nodeId}" is empty`);
+		}
+		// Whole canvas px per side (capped), with the node scaled so the box fills it exactly.
+		const fit = Math.min(1, MAX_SIDE / (box.width * resolution), MAX_SIDE / (box.height * resolution));
+		const width = Math.max(1, Math.ceil(box.width * fit));
+		const height = Math.max(1, Math.ceil(box.height * fit));
+		const scaleX = width / box.width;
+		const scaleY = height / box.height;
+		const source = found.node;
+		const isolated: Node = {
+			...source,
+			visible: true,
+			opacity: 1,
+			transform: { x: -box.x * scaleX, y: -box.y * scaleY, scaleX, scaleY, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 }
+		} as Node;
+		delete isolated.mask;
+		delete isolated.blendMode;
+		delete isolated.clip;
+		delete isolated.effects;
+		const isolatedScene: Scene = {
+			id: scene.id,
+			name: scene.name,
+			durationMs: scene.durationMs,
+			width,
+			height,
+			background: '#00000000',
+			layers: [{ id: 'cf-raster-layer', name: 'raster', visible: true, locked: false, opacity: 1, children: [isolated] }]
+		};
+		const target = await ensureRenderer(width, height);
+		try {
+			target.setDocument({ ...doc, scenes: [isolatedScene] });
+			await target.renderScene(scene.id, localMs);
+			return await blobToDataUrl(await target.extract({ format: 'png' }));
+		} finally {
+			// Keep nothing of this node alive between calls.
+			if (!destroyed) target.setDocument({ ...doc, scenes: [{ ...isolatedScene, layers: [] }] });
+		}
+	}
+
+	return {
+		rasterize(doc, sceneId, nodeId, localMs, box) {
+			const result = queue.then(() => run(doc, sceneId, nodeId, localMs, box));
+			queue = result.catch(() => undefined);
+			return result;
+		},
+		stats() {
+			return renderer && !destroyed ? renderer.stats() : { ...EMPTY_STATS };
+		},
+		destroy() {
+			if (destroyed) return;
+			destroyed = true;
+			renderer?.destroy();
+			renderer = undefined;
+		}
+	};
+}

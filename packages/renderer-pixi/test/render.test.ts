@@ -561,4 +561,31 @@ describe('review regressions: blend', () => {
 		]);
 		expectPixel(pixels, 32, 32, [161, 161, 161, 255]);
 	});
+
+	// A tiny blur keeps the centre of a 64 x 64 square unchanged: the filter only routes the node
+	// through a texture. Before CF-207 the blend ran inside that texture (transparent backdrop):
+	// multiply and overlay came out black, screen and add as normal. One test per case keeps each short.
+	const blur = [{ type: 'blur' as const, strength: 1 }];
+	const gray = rect('base', { width: 64, height: 64, fill: '#808080' });
+	const filteredBlends: [string, Node[], [number, number, number, number]][] = [
+		['multiply', [gray, rect('top', { width: 64, height: 64, fill: '#ff0000', blendMode: 'multiply', filters: blur })], [128, 0, 0, 255]],
+		['screen', [gray, rect('top', { width: 64, height: 64, fill: '#000000', blendMode: 'screen', filters: blur })], [128, 128, 128, 255]],
+		['add', [gray, rect('top', { width: 64, height: 64, fill: '#400000', blendMode: 'add', filters: blur })], [0xc0, 128, 128, 255]],
+		['overlay', [rect('base', { width: 64, height: 64, fill: '#c0c0c0' }), rect('top', { width: 64, height: 64, fill: '#404040', blendMode: 'overlay', filters: blur })], [161, 161, 161, 255]],
+		[
+			'multiply on a filtered group',
+			[gray, { id: 'g', type: 'group', visible: true, locked: false, opacity: 1, transform: identity, blendMode: 'multiply', filters: blur, children: [rect('top', { width: 64, height: 64, fill: '#ff0000' })] } as GroupNode],
+			[128, 0, 0, 255]
+		],
+		[
+			'screen inherited by a filtered child',
+			[gray, { id: 'g', type: 'group', visible: true, locked: false, opacity: 1, transform: identity, blendMode: 'screen', children: [rect('top', { width: 64, height: 64, fill: '#000000', filters: blur })] } as GroupNode],
+			[128, 128, 128, 255]
+		]
+	];
+	for (const [label, nodes, expected] of filteredBlends) {
+		it(`blends the output of a filtered node with the scene: ${label}`, async () => {
+			expectPixel((await draw(nodes)).pixels, 32, 32, expected);
+		});
+	}
 });

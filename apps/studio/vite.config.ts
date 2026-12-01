@@ -20,6 +20,7 @@ export default defineConfig({
 			{ find: /^@canvasforge\/renderer-pixi$/, replacement: source('renderer-pixi') },
 			{ find: /^@canvasforge\/interaction$/, replacement: source('interaction') },
 			{ find: /^@canvasforge\/editor$/, replacement: source('editor') },
+			{ find: /^@canvasforge\/exporter-svg$/, replacement: source('exporter-svg') },
 			{ find: /^@canvasforge\/svelte$/, replacement: source('svelte') }
 		]
 	}

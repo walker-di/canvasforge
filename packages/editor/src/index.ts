@@ -16,7 +16,12 @@ export {
 	type EditorZoom,
 	type PngExportOptions,
 	type RendererFactory,
-	type SceneCommands
+	type SceneCommands,
+	type SvgExporter,
+	type SvgExportInput,
+	type SvgExportOptions,
+	type SvgExportOutput,
+	type SvgExportWarningInfo
 } from './editor.js';
 export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
 export { withDataUrlAssets } from './svg.js';

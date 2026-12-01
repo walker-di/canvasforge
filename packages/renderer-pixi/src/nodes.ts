@@ -1,6 +1,12 @@
 import {
 	PathDataError,
+	clampCornerRadius,
 	colorAdjustmentMatrix,
+	linearGradientLine,
+	parseHexColor,
+	placeImage,
+	sanitizeFontFamily,
+	shapeVertices,
 	isNeutralFilter,
 	layoutText,
 	nodeIntrinsicSize,
@@ -26,6 +32,7 @@ import {
 } from '@canvasforge/core';
 import { DropShadowFilter } from 'pixi-filters';
 import {
+	AlphaFilter,
 	BlurFilter,
 	CanvasTextMetrics,
 	ColorMatrixFilter,
@@ -47,9 +54,6 @@ import {
 } from 'pixi.js';
 import { AssetCache } from './assets.js';
 import { ChromaKeyFilter } from './chroma-key.js';
-import { parseHexColor } from './color.js';
-import { clampCornerRadius, linearGradientLine, placeImage, shapeVertices } from './geometry.js';
-import { sanitizeFontFamily } from './measure.js';
 import { explainSvgClassification, readSvgViewport, svgViewportTransform } from '@canvasforge/core';
 import { SVG_MAX_RASTER_SIDE, recolorSvgCached, vectorSvgMarkup } from './svg.js';
 
@@ -124,6 +128,12 @@ export interface NodeEntry {
 	owned: Disposable[];
 	/** Every Pixi `Text` under this node (not under child entries), for resolution changes. */
 	texts: Set<Text>;
+	/**
+	 * Blend mode the children draw with: the node's own or inherited one, or
+	 * `'normal'` when the node has filters (its blend mode then applies to the
+	 * filter output, see `buildNode`).
+	 */
+	childBlend: NonNullable<Node['blendMode']>;
 	/**
 	 * Asset this node's own content draws (image or svg node), set even when it
 	 * drew a placeholder. The renderer counts these over its retained scenes to
@@ -639,17 +649,45 @@ export function buildNode(node: Node, context: BuildContext, parent?: NodeEntry)
 		shadows: [],
 		world: new Matrix(),
 		owned: [],
-		texts: new Set()
+		texts: new Set(),
+		childBlend: 'normal'
 	};
-	buildContent(node, entry, context);
-	if (node.blendMode) {
-		if (node.blendMode === 'overlay') registerOverlayBlend();
-		container.blendMode = BLEND[node.blendMode];
-	}
 	entry.filters = buildFilters(node.filters, entry);
+	const blend = node.blendMode ?? parent?.childBlend ?? 'normal';
+	if (entry.filters.length > 0 && blend !== 'normal') {
+		// A filtered node is drawn into a texture first: blending its content there (with a
+		// transparent backdrop) turned multiply and overlay black and dropped screen and add. The
+		// filter output is blended with the scene instead, by a last pass carrying the blend mode.
+		container.blendMode = 'normal';
+		const carrier = blendCarrier(blend);
+		entry.owned.push({ destroy: () => carrier.destroy() });
+		entry.filters.push(carrier);
+	} else {
+		if (node.blendMode) {
+			if (node.blendMode === 'overlay') registerOverlayBlend();
+			container.blendMode = BLEND[node.blendMode];
+		}
+		entry.childBlend = blend;
+	}
+	buildContent(node, entry, context);
 	if (entry.filters.length > 0) container.filters = entry.filters;
 	context.register(entry);
 	return entry;
+}
+
+/**
+ * The last filter of a filtered node with a blend mode: a pass-through
+ * (`AlphaFilter` at 1) drawn with the blend mode, or PixiJS's `OverlayBlend`
+ * filter for `overlay` (not a GPU blend function).
+ */
+function blendCarrier(blend: Exclude<NonNullable<Node['blendMode']>, 'normal'>): Filter {
+	if (blend === 'overlay') {
+		registerOverlayBlend();
+		return new OverlayBlend();
+	}
+	const filter = new AlphaFilter({ alpha: 1, resolution: 'inherit' as unknown as number });
+	filter.blendMode = BLEND[blend];
+	return filter;
 }
 
 const DEG_TO_RAD = Math.PI / 180;

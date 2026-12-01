@@ -96,7 +96,9 @@ describe('chroma key', () => {
 			expectPixel(out, 16, 16, [0xe0, 0x30, 0x20, 255]);
 			expectPixel(out, 38, 16, [0x20, 0x40, 0xe0, 255]);
 		}
-	});
+		// Three renderers and three per-pixel comparisons: about 2 s alone, but past the 15 s default
+		// when the whole suite shares the CPU (it timed out in three full local runs).
+	}, 45_000);
 
 	it('smoothness gives semi-transparent edge pixels, a hard key has none away from the anti-aliased edge', async () => {
 		const { png, source } = await greenScreen();

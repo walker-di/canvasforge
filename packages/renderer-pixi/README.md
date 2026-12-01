@@ -4,7 +4,7 @@ Draws a CanvasForge document with PixiJS v8 (WebGL, WebGPU when available) and e
 
 ## Filters (CF-205)
 
-A node's `filters` run in list order on the node and its children, after its transform and before its blend mode. Lengths are node-local px, like SVG and CSS: a blur of 4 on a node scaled 2 blurs 8 output px, and a drop shadow offset turns and scales with the node, its groups and the camera. Render resolution and export scale do not change the look. Filters that can never change a pixel (blur 0, an all-neutral colour filter, an identity matrix, a shadow with zero opacity, a chroma key with every parameter 0) are skipped, so they cost nothing and keep anti-aliased edges identical.
+A node's `filters` run in list order on the node and its children, after its transform and before its blend mode: a filtered node is drawn into a texture with its children blending normally, and its own (or inherited) blend mode then blends the filter output with the scene, through a last pass (a pass-through `AlphaFilter` drawn with the blend mode, or PixiJS's `OverlayBlend` filter for `overlay`). Before CF-207 the blend ran inside that texture, over a transparent backdrop: `multiply` and `overlay` drew black and `screen` and `add` drew as `normal`. Lengths are node-local px, like SVG and CSS: a blur of 4 on a node scaled 2 blurs 8 output px, and a drop shadow offset turns and scales with the node, its groups and the camera. Render resolution and export scale do not change the look. Filters that can never change a pixel (blur 0, an all-neutral colour filter, an identity matrix, a shadow with zero opacity, a chroma key with every parameter 0) are skipped, so they cost nothing and keep anti-aliased edges identical.
 
 | Filter | Fields and ranges | Notes |
 |---|---|---|
@@ -35,3 +35,24 @@ The GLSL path is pixel-tested against `chromaKeyPixel` (hard and soft edges, spi
 ## SVG (CF-206)
 
 An `svg` node draws its asset's markup after core's `sanitizeSvg` (allow-list; scripts, handlers, external references and `foreignObject` never reach the browser). `mode: 'vector'` draws it with PixiJS `Graphics.svg()`, which handles flat paths, basic shapes, groups and gradients in `<defs>` only. So the markup is classified first (core `explainSvgClassification`, after the node's `recolor` is applied): when it needs texture mode, for example `<text>`, a filter, a transform, `<use>`, a dash, a translucent colour, or more than 2000 path commands, the node is drawn as a texture instead, with one console warning per asset naming the reasons. Vector markup reaches Pixi with its paints written as hex and without `<title>`/`<desc>`. `mode: 'texture'` rasterises the markup with the browser at node size × render resolution (crisp at resolution 2), capped at `SVG_MAX_RASTER_SIDE` (4096) px per side with the aspect kept, and re-rasterises when the size, resolution or recolour changes. `recolor` maps normalised original colours to new ones in both modes (core `recolorSvg`; a target without alpha keeps the original's alpha). The old helpers (`sanitizeSvg`, `classifySvg`, `recolorSvg`, `readSvgViewport`, `svgViewportTransform`, `withSvgPixelSize`, `countSvgPathCommands`, `SvgSanitizeError`) are re-exported from core.
+
+## SVG export helpers (CF-207)
+
+`@canvasforge/exporter-svg`'s `toSVG` draws a scene as SVG markup with the renderer's own maths. The geometry and colour helpers (`shapeVertices`, `clampCornerRadius`, `linearGradientLine`, `cameraTransform`, `parseHexColor`, `sanitizeFontFamily`) now live in `@canvasforge/core` and are re-exported here under their old names. In a browser, two pieces of this package complete the exporter:
+
+- `createCanvasMeasurer()` is the text measurer to pass as `toSVG`'s `measurer`. It is the renderer's default measurer, so lines break as on the stage. Pass the same instance the renderer uses.
+- `createNodeRasterizer({ assets, fonts?, measurer?, resolution? })` is the `rasterize` callback for nodes SVG cannot express (video, 3D and procedural nodes, any chroma key). `rasterize(doc, sceneId, nodeId, localMs, box)` draws the node alone over a transparent background, without its transform, opacity, blend mode, mask, clip window and effects (the SVG applies those) but with its filters, so that the node-local `box` fills the image. It resolves with a PNG `data:` URL at `resolution` (default 2) device px per node px, capped at 4096 px per side. One renderer is created on the first call and reused, resized per node. Between calls it holds no texture, and `stats()` shows its counters. `destroy()` releases it, and later calls reject. Calls are serialised.
+
+```ts
+const rasterizer = createNodeRasterizer({ assets, measurer });
+try {
+	const svg = await toSVG(doc, sceneId, {
+		measurer,
+		rasterize: (nodeId, { sceneId, localMs, box }) => rasterizer.rasterize(doc, sceneId, nodeId, localMs, box)
+	});
+} finally {
+	rasterizer.destroy();
+}
+```
+
+`Renderer.destroy()` releases its own GL context and textures only, never PixiJS's process-wide pools, so other renderers on the page (an editor stage while an export's rasterizer is destroyed) keep drawing.

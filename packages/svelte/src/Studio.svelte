@@ -1,7 +1,9 @@
 <!--
 @component
 Minimal editor shell: a header bar (title, Undo, Redo, Export PNG, Export
-JSON, then Group, Ungroup and Delete for the stage selection, a "Crop"
+JSON, Export SVG (only when `options.svgExporter` is set, CF-207: downloads
+`<title>-scene-<n>.svg` of the active scene; the status line reports
+elements drawn differently from the stage and failures), then Group, Ungroup and Delete for the stage selection, a "Crop"
 toggle (`aria-pressed`, crop mode for one selected image or video, CF-203)
 and "Reset crop", a "Snap to
 guides" toggle (`aria-pressed`, smart guides on stage drags), a text
@@ -137,6 +139,8 @@ to undo/redo (always with `history: 'external'`).
 	let snapshot: EditorState | undefined = $state.raw();
 	let loadError: string | undefined = $state();
 	let status = $state('');
+	/** Export SVG is offered only when the host passed an exporter (the editor does not bundle one, plan section 2.1). */
+	const svgExportAvailable = untrack(() => options?.svgExporter !== undefined);
 	let exporting = $state(false);
 	let root: HTMLDivElement | undefined = $state();
 	/** Selection status line; set on each selection change after the first, so it is announced. */
@@ -637,6 +641,34 @@ to undo/redo (always with `history: 'external'`).
 		}
 	}
 
+	async function exportSvg(): Promise<void> {
+		const current = editor;
+		if (!current || exporting) return;
+		exporting = true;
+		status = m.exporting;
+		try {
+			// The export draws the scene and document of this moment: name the file and the warned
+			// elements from them, not from what the user selects or edits while it runs.
+			const before = current.getState();
+			const exported = before.document;
+			const sceneId = exported.scenes[before.activeSceneIndex]?.id;
+			const name = `${fileStem()}-scene-${before.activeSceneIndex + 1}.svg`;
+			const { svg, warnings } = await current.export.svg(sceneId === undefined ? {} : { sceneId });
+			download(new Blob([svg], { type: 'image/svg+xml' }), name);
+			// A malformed path draws nothing in the editor either: not a difference to report.
+			const differing = [...new Set(warnings.filter((warning) => warning.reason !== 'path_invalid').map(({ nodeId }) => nodeId))];
+			const names = differing.map((nodeId) => {
+				const node = findNode(exported, nodeId)?.node;
+				return node?.name || (node ? m.nodeTypes[node.type] : nodeId);
+			});
+			status = differing.length === 0 ? '' : formatMessage(m.exportSvgWarnings, { count: differing.length, names: names.join(', ') });
+		} catch (error) {
+			status = formatMessage(m.exportFailed, { error: errorText(error) });
+		} finally {
+			exporting = false;
+		}
+	}
+
 	function exportJson(): void {
 		if (!editor) return;
 		download(new Blob([editor.export.json()], { type: 'application/json' }), `${fileStem()}.json`);
@@ -710,6 +742,9 @@ to undo/redo (always with `history: 'external'`).
 			<button type="button" class="cf-studio__button" disabled={!snapshot?.canRedo && !snapshot?.textEditing} onclick={() => editor?.redo()}>{m.redo}</button>
 			<button type="button" class="cf-studio__button" disabled={!editor || exporting} onclick={exportPng}>{m.exportPng}</button>
 			<button type="button" class="cf-studio__button" disabled={!editor} onclick={exportJson}>{m.exportJson}</button>
+			{#if svgExportAvailable}
+				<button type="button" class="cf-studio__button" disabled={!editor || exporting} onclick={exportSvg}>{m.exportSvg}</button>
+			{/if}
 			<button type="button" class="cf-studio__button" disabled={!editor || importing} onclick={() => svgInput?.click()}>{m.importSvg}</button>
 			<input
 				bind:this={svgInput}

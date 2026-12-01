@@ -21,6 +21,16 @@ export {
 } from './geometry.js';
 export { placeImage, type ImagePlacement } from './image.js';
 export {
+	DEFAULT_POLYGON_POINTS,
+	DEFAULT_STAR_INNER_RATIO,
+	DEFAULT_STAR_POINTS,
+	cameraTransform,
+	clampCornerRadius,
+	linearGradientLine,
+	shapeVertices
+} from './shapes.js';
+export { parseHexColor, type ParsedColor } from './color.js';
+export {
 	CHROMA_CB_709,
 	CHROMA_CR_709,
 	IDENTITY_COLOR_MATRIX,

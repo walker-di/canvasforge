@@ -1,0 +1,125 @@
+// createNodeRasterizer (CF-207): one node drawn alone so that a node-local box fills a PNG, the
+// renderer reused across calls without keeping textures alive, and a clean `destroy` that leaves
+// other live renderers drawing.
+import type { CFDocument, ImageNode } from '@canvasforge/core';
+import { GlobalResourceRegistry } from 'pixi.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createNodeRasterizer, createRenderer, type NodeRasterizer, type PixelData } from '../src/index.js';
+import { cleanup, doc, expectPixel, identity, makeRenderer, memoryAssets, pngBytes, rect, scene, type RGBA } from './helpers.js';
+
+const rasterizers: NodeRasterizer[] = [];
+
+afterEach(() => {
+	for (const rasterizer of rasterizers.splice(0)) rasterizer.destroy();
+	cleanup();
+});
+
+/** Decode a PNG `data:` URL into straight RGBA pixels. */
+async function decode(url: string): Promise<PixelData> {
+	const bitmap = await createImageBitmap(await (await fetch(url)).blob());
+	const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+	const context = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D;
+	context.drawImage(bitmap, 0, 0);
+	return { width: bitmap.width, height: bitmap.height, pixels: new Uint8ClampedArray(context.getImageData(0, 0, bitmap.width, bitmap.height).data) };
+}
+
+/** A 20 x 10 rect, left half red and right half blue (two rects in a group), rotated, faded and masked in the document. */
+function twoTone(): CFDocument {
+	return doc([
+		scene('s', [
+			rect('m', { width: 4, height: 4 }),
+			{
+				id: 'g',
+				type: 'group',
+				visible: true,
+				locked: false,
+				opacity: 0.3,
+				blendMode: 'multiply',
+				mask: { nodeId: 'm' },
+				transform: { ...identity, x: 30, y: 12, rotation: 25 },
+				children: [rect('left', { width: 10, height: 10, fill: '#ff0000' }), rect('right', { width: 10, height: 10, fill: '#0000ff', transform: { ...identity, x: 10 } })]
+			}
+		])
+	]);
+}
+
+function make(options: Partial<Parameters<typeof createNodeRasterizer>[0]> = {}): NodeRasterizer {
+	const rasterizer = createNodeRasterizer({ assets: memoryAssets(), fonts: { ensure: async () => {} }, resolution: 1, ...options });
+	rasterizers.push(rasterizer);
+	return rasterizer;
+}
+
+describe('createNodeRasterizer', () => {
+	it('maps the node-local box onto the whole raster, without the node transform, opacity, blend or mask', async () => {
+		const rasterizer = make({ resolution: 2 });
+		const raster = await decode(await rasterizer.rasterize(twoTone(), 's', 'g', 0, { x: 0, y: 0, width: 20, height: 10 }));
+		expect([raster.width, raster.height]).toEqual([40, 20]);
+		expectPixel(raster, 5, 10, [255, 0, 0, 255]);
+		expectPixel(raster, 35, 10, [0, 0, 255, 255]);
+		// A box offset into the node: only the blue half, filling the raster.
+		const right = await decode(await rasterizer.rasterize(twoTone(), 's', 'g', 0, { x: 10, y: 0, width: 10, height: 10 }));
+		expect([right.width, right.height]).toEqual([20, 20]);
+		expectPixel(right, 1, 1, [0, 0, 255, 255]);
+		expectPixel(right, 18, 18, [0, 0, 255, 255]);
+		// A box larger than the node: transparent around it.
+		const padded = await decode(await rasterizer.rasterize(twoTone(), 's', 'g', 0, { x: -5, y: -5, width: 30, height: 20 }));
+		expectPixel(padded, 4, 4, [0, 0, 0, 0]);
+		expectPixel(padded, 14, 20, [255, 0, 0, 255]);
+	});
+
+	it('keeps texture counts flat across calls and releases everything on destroy', async () => {
+		const png = await pngBytes(2, 2, Array.from({ length: 4 }, () => [0, 255, 0, 255] as RGBA).flat());
+		const image: ImageNode = { id: 'pic', type: 'image', visible: true, locked: false, opacity: 1, transform: { ...identity }, assetId: 'pic', width: 16, height: 16, fit: 'fill' };
+		const document = doc([scene('s', [image])], { assets: { pic: { id: 'pic', kind: 'image', src: 'asset:pic', mime: 'image/png' } } });
+		const rasterizer = make({ assets: memoryAssets({ pic: png }) });
+		expect(rasterizer.stats()).toEqual({ scenesRetained: 0, texturesLive: 0, managedTextures: 0 });
+		const counts: number[] = [];
+		for (let i = 0; i < 6; i++) {
+			const raster = await decode(await rasterizer.rasterize(document, 's', 'pic', 0, { x: 0, y: 0, width: 16 + (i % 3), height: 16 }));
+			expectPixel(raster, 8, 8, [0, 255, 0, 255]);
+			counts.push(rasterizer.stats().managedTextures);
+			expect(rasterizer.stats().texturesLive).toBe(0);
+		}
+		expect(new Set(counts.slice(1)).size).toBe(1);
+		rasterizer.destroy();
+		rasterizer.destroy();
+		expect(rasterizer.stats()).toEqual({ scenesRetained: 0, texturesLive: 0, managedTextures: 0 });
+		await expect(rasterizer.rasterize(document, 's', 'pic', 0, { x: 0, y: 0, width: 16, height: 16 })).rejects.toThrow(/destroyed/u);
+	});
+
+	it('leaves another live renderer drawing after destroy (Pixi global pools are not released)', async () => {
+		const stage = await makeRenderer();
+		const document = doc([scene('s', [rect('a', { width: 64, height: 64, fill: '#00ff00' })])]);
+		stage.setDocument(document);
+		// Several frames: the stage's live batches come from Pixi's shared batch pool, whose array
+		// keeps references to them; releasing the global pools would destroy those batches.
+		const rasterizer = make();
+		await rasterizer.rasterize(twoTone(), 's', 'g', 0, { x: 0, y: 0, width: 20, height: 10 });
+		for (let i = 0; i < 3; i++) await stage.renderScene('s', i);
+		rasterizer.destroy();
+		// A renderer destroyed right after the stage drew must not release Pixi's process-wide pools:
+		// the pool array still references batches the stage draws with (Batch.destroy nulls them).
+		const release = vi.spyOn(GlobalResourceRegistry, 'release');
+		const other = await createRenderer({ width: 8, height: 8, preference: 'webgl', assets: memoryAssets(), fonts: { ensure: async () => {} } });
+		other.destroy();
+		expect(release).not.toHaveBeenCalled();
+		release.mockRestore();
+		stage.setDocument(doc([scene('s', [rect('a', { width: 64, height: 64, fill: '#00ff00' }), rect('b', { width: 20, height: 20, fill: '#0000ff' })])]));
+		for (let i = 0; i < 3; i++) await stage.renderScene('s', i);
+		const pixels = await stage.readPixels();
+		expectPixel(pixels, 40, 40, [0, 255, 0, 255]);
+		expectPixel(pixels, 10, 10, [0, 0, 255, 255]);
+	});
+
+	it('rejects unknown scenes and nodes, empty boxes and a bad resolution', async () => {
+		const rasterizer = make();
+		const box = { x: 0, y: 0, width: 10, height: 10 };
+		await expect(rasterizer.rasterize(twoTone(), 'nope', 'g', 0, box)).rejects.toThrow(/scene "nope"/u);
+		await expect(rasterizer.rasterize(twoTone(), 's', 'nope', 0, box)).rejects.toThrow(/node "nope"/u);
+		await expect(rasterizer.rasterize(twoTone(), 's', 'g', 0, { ...box, width: 0 })).rejects.toThrow(/empty/u);
+		expect(() => createNodeRasterizer({ assets: memoryAssets(), resolution: 0 })).toThrow(/resolution/u);
+		// Still usable after rejected calls.
+		const raster = await decode(await rasterizer.rasterize(twoTone(), 's', 'left', 0, box));
+		expectPixel(raster, 5, 5, [255, 0, 0, 255]);
+	});
+});

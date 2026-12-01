@@ -351,3 +351,66 @@ describe('createOpenTypeMeasurer: layout and determinism', () => {
 		expect(local.measure('Typography', style).width).toBe(before);
 	});
 });
+
+describe('createOpenTypeMeasurer: outline (toSVG textAsPaths)', () => {
+	/** Bounding box of the absolute coordinates in SVG path data. */
+	function extent(d: string): { minX: number; maxX: number; minY: number; maxY: number } {
+		const values = [...d.matchAll(/-?\d+(?:\.\d+)?/gu)].map((match) => Number(match[0]));
+		const xs = values.filter((_, i) => i % 2 === 0);
+		const ys = values.filter((_, i) => i % 2 === 1);
+		return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+	}
+
+	it('draws the glyphs from x along the baseline, advancing like measure (kerning and letterSpacing)', () => {
+		const style = textStyle({ fontSize: 48 });
+		const d = measurer.outline('Hello', style, 10, 100);
+		expect(d).toMatch(/^M/u);
+		expect(d).not.toMatch(/\d[eE][+-]?\d|NaN/u);
+		const box = extent(d);
+		expect(box.minX).toBeGreaterThanOrEqual(10);
+		expect(box.maxX).toBeLessThanOrEqual(10 + measurer.measure('Hello', style).width);
+		// Round glyphs overshoot the baseline a little.
+		expect(box.maxY).toBeLessThanOrEqual(101.5);
+		expect(box.minY).toBeLessThan(100 - 30);
+		// letterSpacing 10 moves the last of the five glyphs 4 x 10 px.
+		const spaced = measurer.outline('Hello', textStyle({ fontSize: 48, letterSpacing: 10 }), 10, 100);
+		expect(extent(spaced).maxX - box.maxX).toBeCloseTo(40, 0);
+	});
+
+	it('uses the fallback family for missing glyphs and draws nothing for spaces', () => {
+		expect(measurer.outline('日本', textStyle({ fontSize: 32 }), 0, 40)).toMatch(/^M/u);
+		expect(measurer.outline('   ', textStyle({ fontSize: 32 }), 0, 40)).toBe('');
+	});
+
+	it('measures and draws tabs and other ASCII whitespace as spaces, like canvas text', () => {
+		const style = textStyle({ fontSize: 32 });
+		expect(measurer.measure('A\tB\tC', style).width).toBeCloseTo(measurer.measure('A B C', style).width, 6);
+		expect(measurer.hasGlyph('\t', style)).toBe(true);
+		expect(measurer.outline('\t\r\f', style, 0, 40)).toBe('');
+		expect(measurer.outline('A\tB', style, 0, 40)).toBe(measurer.outline('A B', style, 0, 40));
+	});
+
+	it('synthesises italic (a quarter slant about the baseline) when the face is upright, as Chromium does', () => {
+		const upright = measurer.outline('I', textStyle({ fontSize: 40 }), 0, 100);
+		const italic = measurer.outline('I', textStyle({ fontSize: 40, italic: true }), 0, 100);
+		expect(italic).not.toBe(upright);
+		const a = extent(upright);
+		const b = extent(italic);
+		// Same vertical extent; the top moves right by a quarter of its height above the baseline.
+		expect(b.minY).toBeCloseTo(a.minY, 3);
+		expect(b.maxX - a.maxX).toBeCloseTo(0.25 * (100 - a.minY), 1);
+		// A real italic face is drawn as it is.
+		const withItalic = createOpenTypeMeasurer([...inter400, ...inter400.map((input) => ({ ...input, style: 'italic' as const }))]);
+		expect(withItalic.outline('I', textStyle({ fontSize: 40, italic: true }), 0, 100)).toBe(upright);
+	});
+
+	it('reports synthetic bold (Skia fake-bold stroke width) only for glyphs of a face lighter than 600', () => {
+		// Inter has 700, Noto Sans JP only 400: the Japanese glyphs are emboldened.
+		const parts = measurer.outlineParts('Ab日本', textStyle({ fontSize: 36, fontWeight: 700 }), 0, 50);
+		expect(parts.map((part) => part.embolden)).toEqual([0, 36 / 32]);
+		expect(parts.map((part) => part.d).join('')).toBe(measurer.outline('Ab日本', textStyle({ fontSize: 36, fontWeight: 700 }), 0, 50));
+		expect(measurer.outlineParts('日', textStyle({ fontSize: 9, fontWeight: 600 }), 0, 50)[0]?.embolden).toBeCloseTo(9 / 24, 9);
+		expect(measurer.outlineParts('日', textStyle({ fontSize: 22.5, fontWeight: 700 }), 0, 50)[0]?.embolden).toBeCloseTo(22.5 * (1 / 24 + 0.5 * (1 / 32 - 1 / 24)), 9);
+		expect(measurer.outlineParts('日', textStyle({ fontSize: 36, fontWeight: 500 }), 0, 50)[0]?.embolden).toBe(0);
+	});
+});
