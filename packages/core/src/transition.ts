@@ -91,7 +91,7 @@ export function transitionEasing(transition: Exclude<Transition, { kind: 'cut' }
 	return ('easing' in transition ? transition.easing : undefined) ?? DEFAULT_EASING[transition.kind];
 }
 
-/** Whether the 2D transition shader draws `kind` (the 3D kinds are CF-302). */
+/** Whether the 2D transition shader draws `kind` (the 3D kinds are drawn as a mesh, see `transition3d.ts`). */
 export function isTransition2d(transition: Transition): transition is Transition2d {
 	return (TRANSITION_2D_KINDS as readonly string[]).includes(transition.kind);
 }
@@ -133,8 +133,10 @@ let fadeColorAlpha = 1;
  * it; with `out` nothing is allocated per frame (a fade colour is parsed
  * only when it differs from the last one).
  *
- * `cube3d`, `flip3d` and `door3d` (CF-302) get the values of a `crossfade`
- * at the same progress, which is how renderers draw them until CF-302.
+ * `cube3d`, `flip3d` and `door3d` get the values of a `crossfade` at the
+ * same progress: renderers draw them with `transition3dGeometry`
+ * (`transition3d.ts`) and use these values only where they cannot draw the
+ * mesh (the Pixi renderer's WebGL 1 fallback crossfades).
  */
 export function transitionUniforms(
 	transition: Exclude<Transition, { kind: 'cut' }>,
@@ -156,7 +158,7 @@ export function transitionUniforms(
 		glitchStep: 0,
 		glitchIntensity: 0
 	};
-	// TODO(CF-302): the 3D kinds get their own values; until then they crossfade.
+	// The 3D kinds (drawn as a mesh, see transition3d.ts) get a crossfade's values for fallbacks.
 	const kindCode = TRANSITION_2D_KINDS.indexOf(transition.kind as Transition2dKind);
 	target.kind = kindCode < 0 ? 'crossfade' : (transition.kind as Transition2dKind);
 	target.kindCode = kindCode < 0 ? 0 : kindCode;

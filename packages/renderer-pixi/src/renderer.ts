@@ -1,6 +1,8 @@
 import {
 	FULL_NORM_RECT,
 	cameraTransform,
+	isTransition3d,
+	transition3dGeometry,
 	transitionUniforms,
 	createTemplateResolver,
 	parseHexColor,
@@ -14,6 +16,7 @@ import {
 	type Scene,
 	type TextMeasurer,
 	type Transition,
+	type Transition3dGeometry,
 	type TransitionUniforms
 } from '@canvasforge/core';
 import { Application, Container, Graphics, RenderTexture, Sprite, Texture, updateRenderGroupTransforms, type Matrix } from 'pixi.js';
@@ -35,6 +38,7 @@ import {
 	type NodeEntry
 } from './nodes.js';
 import { planPatches } from './patches.js';
+import { TransitionMesh3d } from './transition-mesh.js';
 import { TransitionQuad } from './transition-quad.js';
 
 /** Options of {@link createRenderer}. */
@@ -398,11 +402,17 @@ class PixiRenderer implements Renderer {
 	private readonly compositeRoot = new Container();
 	/** Full-frame quad drawing the 2D transitions (CF-301); it samples both scene targets itself. */
 	private readonly transitionQuad = new TransitionQuad();
+	/** Perspective-projected mesh drawing the 3D transitions (CF-302) from the same two scene targets. */
+	private readonly transitionMesh = new TransitionMesh3d();
+	private readonly compositeRoot3d = new Container();
+	/** Reused per frame, so a 3D composite allocates nothing. */
+	private readonly transition3dValues: Transition3dGeometry = transition3dGeometry('cube3d', 0, 1, 1);
 	/**
 	 * WebGL 1 (Pixi's fallback when WebGL 2 is unavailable) cannot compile the
-	 * quad's GLSL ES 3.0, so there every timed transition is drawn with these
-	 * additive sprites: `wa·A + wb·B + wc·colour` with weights that do not
-	 * depend on the pixel (crossfade, fade_color; any other kind crossfades).
+	 * quad's or the 3D mesh's GLSL ES 3.0, so there every timed transition is
+	 * drawn with these additive sprites: `wa·A + wb·B + wc·colour` with weights
+	 * that do not depend on the pixel (crossfade, fade_color; any other kind,
+	 * the 3D kinds included, crossfades).
 	 */
 	private readonly webgl1: boolean;
 	private readonly fallbackRoot = new Container();
@@ -468,6 +478,7 @@ class PixiRenderer implements Renderer {
 		this.targets = this.createTargets(this.resolution);
 		this.presentRoot.addChild(this.presentSprite);
 		this.compositeRoot.addChild(this.transitionQuad);
+		this.compositeRoot3d.addChild(this.transitionMesh);
 		this.webgl1 = (app.renderer as { context?: { webGLVersion?: number } }).context?.webGLVersion === 1;
 		for (const sprite of [this.fallbackA, this.fallbackB, this.fallbackColor]) sprite.blendMode = 'add';
 		this.fallbackRoot.addChild(this.fallbackA, this.fallbackB, this.fallbackColor);
@@ -548,6 +559,7 @@ class PixiRenderer implements Renderer {
 	/** Destroy `targets`, first unbinding them from the transition quad and the fallback sprites. */
 	private destroyTargets(targets: Targets): void {
 		this.transitionQuad.releaseFrames();
+		this.transitionMesh.releaseFrames();
 		this.fallbackA.texture = Texture.EMPTY;
 		this.fallbackB.texture = Texture.EMPTY;
 		targets.frame.destroy(true);
@@ -962,19 +974,29 @@ class PixiRenderer implements Renderer {
 
 	/**
 	 * Composite a transition from `targets.a` (outgoing) and `targets.b`
-	 * (incoming) into `targets.frame` with the {@link TransitionQuad}: one
-	 * full-frame pass computing core `transitionPixel` for the 2D kinds, drawn
-	 * straight into the frame target (no intermediate texture). Lengths go in
-	 * as the renderer's CSS size, so soft edges and glitch slices are the same
-	 * in output px at every resolution and export scale. Nothing is allocated:
-	 * the uniforms are written into reused objects.
+	 * (incoming) into `targets.frame`: the 2D kinds with the
+	 * {@link TransitionQuad} (one full-frame pass computing core
+	 * `transitionPixel`), the 3D kinds with the {@link TransitionMesh3d} (core
+	 * `transition3dGeometry`, perspective-projected faces over a transparent
+	 * clear), both drawn straight into the frame target (no intermediate
+	 * texture). Lengths go in as the renderer's CSS size, so soft edges, glitch
+	 * slices and the 3D camera are the same in output px at every resolution
+	 * and export scale. Nothing is allocated: uniforms and vertices are written
+	 * into reused objects.
 	 */
 	private composite(targets: Targets, transition: Exclude<Transition, { kind: 'cut' }>, progress: number): void {
-		// TODO(CF-302): cube3d, flip3d and door3d get a perspective-projected mesh; until then
-		// core `transitionUniforms` gives them the crossfade's values.
+		// The 3D kinds get a crossfade's values here, which only the WebGL 1 fallback uses.
 		const values = transitionUniforms(transition, progress, this.width, this.height, this.transitionValues);
 		if (this.webgl1) {
 			this.compositeFallback(targets, values);
+			return;
+		}
+		if (isTransition3d(transition)) {
+			const mesh = this.transitionMesh;
+			mesh.setGeometry(transition3dGeometry(transition.kind, progress, this.width, this.height, this.transition3dValues));
+			mesh.setFrames(targets.a.source, targets.b.source);
+			mesh.fitOutput(this.width, this.height);
+			this.app.renderer.render({ container: this.compositeRoot3d, target: targets.frame, clear: true, clearColor: [0, 0, 0, 0] });
 			return;
 		}
 		const quad = this.transitionQuad;
@@ -1270,6 +1292,7 @@ class PixiRenderer implements Renderer {
 		this.destroyTargets(this.targets);
 		this.presentRoot.destroy({ children: true });
 		this.compositeRoot.destroy({ children: true });
+		this.compositeRoot3d.destroy({ children: true });
 		this.fallbackRoot.destroy({ children: true });
 		this.assets.destroy();
 		if (!this.options.fonts) {

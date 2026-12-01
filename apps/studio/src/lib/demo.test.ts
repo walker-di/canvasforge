@@ -1,5 +1,5 @@
 /**
- * The Studio demo shows each 2D transition clearly (CF-301): a transition
+ * The Studio demo shows its transitions clearly (CF-301, CF-302): a transition
  * whose look is an edge moving across the frame (slide, wipe, iris) joins two
  * scenes whose backgrounds differ visibly, so the edge is seen even where no
  * content crosses it.
@@ -24,9 +24,10 @@ function contrast(a: string, b: string): number {
 describe('Studio demo transitions', () => {
 	const document = demoDocument({ regular: 'inter-400.woff2', bold: 'inter-700.woff2' });
 
-	it('shows several 2D kinds', () => {
+	it('shows several 2D kinds and every 3D kind', () => {
 		const kinds = document.scenes.map((scene) => scene.transitionIn?.kind).filter((kind) => kind !== undefined);
-		expect(new Set(kinds)).toEqual(new Set(['slide', 'iris', 'wipe', 'glitch', 'zoom', 'fade_color']));
+		expect(new Set(kinds)).toEqual(new Set(['slide', 'iris', 'wipe', 'glitch', 'cube3d', 'flip3d', 'door3d']));
+		expect(document.scenes.reduce((total, scene) => total + scene.durationMs, 0)).toBeLessThanOrEqual(24000);
 	});
 
 	it('moves every edge between backgrounds that clearly differ', () => {

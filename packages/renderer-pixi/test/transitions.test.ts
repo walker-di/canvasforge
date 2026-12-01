@@ -7,7 +7,7 @@ import { resolveFrame, transitionPixel, transitionUniforms, type Transition2d } 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TRANSITION_GLSL, TRANSITION_WGSL } from '../src/index.js';
 import { cleanup, doc, expectPixel, makeRenderer, px, rect, scene, type RGBA } from './helpers.js';
-import { HEIGHT, WIDTH, allTransitions, compareWithReference, hashPixels, label, transitionDocument } from './transition-fixtures.js';
+import { HEIGHT, WIDTH, allTransitions, compareWithReference, extractPixels, hashPixels, label, transitionDocument } from './transition-fixtures.js';
 
 afterEach(cleanup);
 
@@ -69,7 +69,7 @@ describe('transition output px', () => {
 			expect([high.width, high.height]).toEqual([WIDTH * 2, HEIGHT * 2]);
 			expect(compareWithReference(document, 900, low).bad.slice(0, 5)).toEqual([]);
 			expect(compareWithReference(document, 900, high).bad.slice(0, 5)).toEqual([]);
-			const scaled = await one.readPixels({ scale: 2 });
+			const scaled = await extractPixels(one, 2);
 			expect(compareWithReference(document, 900, scaled).bad.slice(0, 5)).toEqual([]);
 			if (transition.kind === 'wipe') {
 				// A quarter in, the 3 output px soft edge (13.75..16.75 px) crosses about 3 device px at 1x and 6 at 2x.
@@ -152,15 +152,6 @@ describe('transition alpha, determinism and resources', () => {
 		expectPixel(await renderer.readPixels(), 62, 2, [255, 0, 255, 255], 0);
 	});
 
-	it('keeps the 3D kinds as a crossfade until CF-302', async () => {
-		for (const kind of ['cube3d', 'flip3d', 'door3d'] as const) {
-			const renderer = await makeRenderer();
-			renderer.setDocument(doc([scene('a', [], { background: '#ff0000' }), scene('b', [], { background: '#0000ff', transitionIn: { kind, durationMs: 200, easing: 'linear' } })]));
-			await renderer.renderAt(900);
-			expectPixel(await renderer.readPixels(), 32, 32, [128, 0, 128, 255]);
-		}
-	});
-
 	it('100 transition renders leave the managed texture count unchanged', async () => {
 		const renderer = await makeRenderer({ width: WIDTH, height: HEIGHT });
 		const kinds = allTransitions();
@@ -190,7 +181,7 @@ describe('transition alpha, determinism and resources', () => {
 				renderer.resize(WIDTH + cycle + 1, HEIGHT);
 			}
 			await renderer.renderAt(900);
-			await renderer.readPixels({ scale: 2 });
+			await extractPixels(renderer, 2);
 			await renderer.extract({ scale: 3 });
 			renderer.resize(WIDTH, HEIGHT);
 		} finally {
@@ -211,7 +202,7 @@ describe('transition alpha, determinism and resources', () => {
 		// The two scene targets, and nothing else: the quad draws straight into the frame target (no filter input texture).
 		const transition = renderer.stats().managedTextures;
 		expect(transition).toBe(plain + 2);
-		expect(compareWithReference(document, 900, await renderer.readPixels({ scale: 2 })).bad.slice(0, 5)).toEqual([]);
+		expect(compareWithReference(document, 900, await extractPixels(renderer, 2)).bad.slice(0, 5)).toEqual([]);
 		await renderer.extract({ scale: 3 });
 		expect(renderer.stats().managedTextures).toBe(transition);
 	});

@@ -1,11 +1,16 @@
 /**
- * CF-301 fixtures shared by the WebGL and WebGPU transition tests: two
- * scenes of four solid quadrants each (no text, so nothing depends on font
- * rasterisation), and a comparison of rendered pixels with core
- * `transitionPixel` + `mixTransitionPixel`.
+ * CF-301 / CF-302 fixtures shared by the WebGL and WebGPU transition tests:
+ * two scenes of four solid quadrants each (no text, so nothing depends on
+ * font rasterisation), and a comparison of rendered pixels with core
+ * `transitionPixel` + `mixTransitionPixel` (2D kinds) or `transition3dPixel` +
+ * `mixTransition3dPixel` (3D kinds).
  */
 import {
+	isTransition3d,
+	mixTransition3dPixel,
 	mixTransitionPixel,
+	transition3dGeometry,
+	transition3dPixel,
 	resolveFrame,
 	transitionPixel,
 	transitionUniforms,
@@ -13,9 +18,10 @@ import {
 	type PremultipliedRgba,
 	type Transition,
 	type Transition2d,
+	type Transition3d,
 	type TransitionFrameReader
 } from '@canvasforge/core';
-import type { PixelData } from '../src/index.js';
+import type { PixelData, Renderer } from '../src/index.js';
 import { doc, px, rect, scene } from './helpers.js';
 import type { Scene } from '@canvasforge/core';
 
@@ -70,6 +76,11 @@ export function allTransitions(): Transition2d[] {
 	return list;
 }
 
+/** The 3D kinds, linear, so 850, 900 and 950 ms are progress 0.25, 0.5 and 0.75. */
+export function allTransitions3d(): Transition3d[] {
+	return (['cube3d', 'flip3d', 'door3d'] as const).map((kind) => ({ kind, durationMs: 200, easing: 'linear' }));
+}
+
 export function label(transition: Transition): string {
 	return 'direction' in transition ? `${transition.kind} ${transition.direction}` : transition.kind;
 }
@@ -88,15 +99,22 @@ function reader(colors: Rgb[], dx: number, dy: number): TransitionFrameReader {
  * Expected straight RGBA 0..255 of device pixel `(x, y)` at document time
  * `ms`, or `undefined` where a 1.5 device px shift of the frames would change
  * it (pattern and frame edges, where bilinear sampling legitimately blends).
+ * For the 3D kinds, a pixel is also skipped where a shift of the pixel itself
+ * by `edgePx` device px would change it (face edges, where rasterisation and
+ * multisampling legitimately differ from the exact geometry).
  */
-export function expectedPixel(document: CFDocument, ms: number, data: PixelData, x: number, y: number): number[] | undefined {
+export function expectedPixel(document: CFDocument, ms: number, data: PixelData, x: number, y: number, edgePx = 1.5): number[] | undefined {
 	const frame = resolveFrame(document, ms);
 	const u = (x + 0.5) / data.width;
 	const v = (y + 0.5) / data.height;
-	const evaluate = (dx: number, dy: number): PremultipliedRgba => {
+	const evaluate = (dx: number, dy: number, du = 0, dv = 0): PremultipliedRgba => {
 		const a = reader(A_COLORS, dx, dy);
 		const b = reader(B_COLORS, dx, dy);
 		if (!frame.transition) return (frame.sceneIndex === 0 ? a : b)(u, v);
+		if (isTransition3d(frame.transition.transition)) {
+			const geometry = transition3dGeometry(frame.transition.transition.kind, frame.transition.progress, WIDTH, HEIGHT);
+			return mixTransition3dPixel(transition3dPixel(geometry, u + du, v + dv), a, b);
+		}
 		const transition = frame.transition.transition as Transition2d;
 		const uniforms = transitionUniforms(transition, frame.transition.progress, WIDTH, HEIGHT);
 		return mixTransitionPixel(transitionPixel(uniforms, u, v), a, b, uniforms.color);
@@ -112,6 +130,23 @@ export function expectedPixel(document: CFDocument, ms: number, data: PixelData,
 	] as const) {
 		const shifted = evaluate(dx, dy);
 		if (shifted.some((value, index) => Math.abs(value - (centre[index] as number)) > 1 / 255)) return undefined;
+	}
+	if (frame.transition && isTransition3d(frame.transition.transition)) {
+		const eu = edgePx / data.width;
+		const ev = edgePx / data.height;
+		for (const [du, dv] of [
+			[eu, 0],
+			[-eu, 0],
+			[0, ev],
+			[0, -ev],
+			[eu, ev],
+			[-eu, -ev],
+			[eu, -ev],
+			[-eu, ev]
+		] as const) {
+			const shifted = evaluate(0, 0, du, dv);
+			if (shifted.some((value, index) => Math.abs(value - (centre[index] as number)) > 1 / 255)) return undefined;
+		}
 	}
 	const alpha = centre[3];
 	if (alpha <= 0) return [0, 0, 0, 0];
@@ -148,4 +183,20 @@ export function hashPixels(data: PixelData): string {
 	let hash = 0x811c9dc5;
 	for (const value of data.pixels) hash = Math.imul(hash ^ value, 0x01000193) >>> 0;
 	return `${data.width}x${data.height}:${hash.toString(16)}`;
+}
+
+/** Pixels of `renderer.extract({ scale })` (straight RGBA, decoded from the PNG). */
+export async function extractPixels(renderer: Renderer, scale: number): Promise<PixelData> {
+	const blob = await renderer.extract({ scale });
+	const bitmap = await createImageBitmap(blob, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+	try {
+		const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+		const context = canvas.getContext('2d');
+		if (!context) throw new Error('no 2D context');
+		context.drawImage(bitmap, 0, 0);
+		const image = context.getImageData(0, 0, bitmap.width, bitmap.height);
+		return { width: image.width, height: image.height, pixels: image.data };
+	} finally {
+		bitmap.close();
+	}
 }

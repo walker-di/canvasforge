@@ -131,8 +131,8 @@ describe('crossfade and fade_color', () => {
 	});
 });
 
-describe('3D kinds until CF-302', () => {
-	it('get the values of a crossfade at the same progress', () => {
+describe('3D kinds (drawn as a mesh, transition3d.ts)', () => {
+	it('get the values of a crossfade at the same progress (the WebGL 1 fallback)', () => {
 		const out = transitionUniforms(crossfade, 0, W, H);
 		for (const kind of ['cube3d', 'flip3d', 'door3d'] as const) {
 			transitionUniforms({ kind: 'glitch', durationMs: 500 }, 0.5, W, H, out);

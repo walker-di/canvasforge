@@ -76,6 +76,21 @@ export {
 	type TransitionUniforms
 } from './transition.js';
 export {
+	TRANSITION_3D_CAMERA_DISTANCE,
+	TRANSITION_3D_KINDS,
+	TRANSITION_3D_MAX_FACES,
+	TRANSITION_3D_SHADE,
+	isTransition3d,
+	mixTransition3dPixel,
+	transition3dGeometry,
+	transition3dPixel,
+	type Transition3d,
+	type Transition3dFace,
+	type Transition3dGeometry,
+	type Transition3dKind,
+	type Transition3dSample
+} from './transition3d.js';
+export {
 	MAX_MIGRATION_STEPS,
 	MIGRATIONS,
 	migrate,

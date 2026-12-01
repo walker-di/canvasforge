@@ -40,4 +40,5 @@ export { parseHexColor, type ParsedColor } from './color.js';
 export { planPatches, type PatchPlan } from './patches.js';
 export type { AssetError } from './assets.js';
 export { CHROMA_KEY_GLSL, CHROMA_KEY_WGSL, ChromaKeyFilter, type ChromaKeyFilterOptions } from './chroma-key.js';
+export { TRANSITION_3D_GLSL, TRANSITION_3D_VERTEX_GLSL, TRANSITION_3D_WGSL, TransitionMesh3d } from './transition-mesh.js';
 export { TRANSITION_GLSL, TRANSITION_VERTEX_GLSL, TRANSITION_WGSL, TransitionQuad } from './transition-quad.js';

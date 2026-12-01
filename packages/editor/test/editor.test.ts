@@ -59,6 +59,8 @@ describe('createEditor', () => {
 		expect(fake.options.resolution).toBe(2);
 		expect(fake.options.fonts).toBe(fonts);
 		expect(fake.options.measurer).toBe(measurer);
+		// Opaque canvas: the Studio README says 3D transitions show black behind their faces.
+		expect(fake.options.transparent).toBeUndefined();
 	});
 });
 
