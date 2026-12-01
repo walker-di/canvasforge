@@ -66,6 +66,18 @@ function expectColor(actual: Rgb, expected: Rgb, tolerance = 14, label = ''): vo
 	expect(colorDistance(actual, expected), `${label} got ${actual.join(',')}, expected ${expected.join(',')}`).toBeLessThanOrEqual(tolerance);
 }
 
+/** Render `ms` until the preview element has presented the expected frame (at most 3 s), and return the colour drawn. */
+async function previewColor(renderer: Awaited<ReturnType<typeof makeRenderer>>, ms: number, expected: Rgb): Promise<Rgb> {
+	let color: Rgb = [0, 0, 0];
+	for (let attempt = 0; attempt < 60; attempt++) {
+		await renderer.renderAt(ms);
+		color = rgb(await renderer.readPixels(), 12, 32);
+		if (colorDistance(color, expected) <= 20) break;
+		await new Promise((resolve) => setTimeout(resolve, 50));
+	}
+	return color;
+}
+
 function scaled(color: Rgb, factor: number): Rgb {
 	return [color[0] * factor, color[1] * factor, color[2] * factor];
 }
@@ -146,12 +158,29 @@ describe('renderer + media pipeline', () => {
 		await renderer.renderAt(350);
 		const element = pipeline.previewElement('v') as HTMLVideoElement;
 		expect(element).toBeInstanceOf(HTMLVideoElement);
-		if (element.readyState < 2 || element.seeking) {
-			await new Promise<void>((resolve) => element.addEventListener('seeked', () => resolve(), { once: true }));
-		}
-		await renderer.renderAt(350);
+		expectColor(await previewColor(renderer, 350, frameColor(3)), frameColor(3), 20, 'preview frame');
 		expect(pipeline.frame('v')?.resource).toBe(element);
-		expectColor(rgb(await renderer.readPixels(), 12, 32), frameColor(3), 20, 'preview frame');
+	});
+
+	it('counts no new frame while the element seeks, then re-uploads once the sought frame is there', async () => {
+		const clock = { playing: false, rate: 1 };
+		const assets = memoryAssets({ [ASSET.id]: split });
+		const renderer = await makeRenderer({ assets });
+		renderer.setDocument(doc([scene('s', [video()])], { assets: { [ASSET.id]: ASSET } }));
+		const pipeline = createMediaPipeline({ renderer, assets, clock, mode: 'preview' });
+		pipelines.push(pipeline);
+		expectColor(await previewColor(renderer, 350, frameColor(3)), frameColor(3), 20, 'first frame');
+		const element = pipeline.previewElement('v') as HTMLVideoElement;
+		const before = pipeline.frame('v')?.version;
+		// Chromium on Linux keeps readyState at 2+ while a seek is pending: model that state.
+		Object.defineProperty(element, 'seeking', { configurable: true, get: () => true });
+		Object.defineProperty(element, 'readyState', { configurable: true, get: () => 4 });
+		await renderer.renderAt(650);
+		expect(pipeline.frame('v')?.version, 'no new version while seeking').toBe(before);
+		delete (element as { seeking?: boolean }).seeking;
+		delete (element as { readyState?: number }).readyState;
+		expectColor(await previewColor(renderer, 650, frameColor(6)), frameColor(6), 20, 'sought frame');
+		expect(pipeline.frame('v')?.version).not.toBe(before);
 	});
 
 	it('keeps the placeholder without a provider and after the pipeline is destroyed', async () => {

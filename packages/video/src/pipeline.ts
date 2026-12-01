@@ -608,6 +608,17 @@ class Pipeline implements MediaPipeline {
 		};
 		element.addEventListener('error', onError);
 		state.onElementError = onError;
+		// A frame the element has actually presented is new pixels, also when it arrives after the
+		// render that asked for it (Chromium on Linux can report HAVE_CURRENT_DATA before the
+		// sought frame is presented, and uploading then gives a black texture).
+		if (typeof element.requestVideoFrameCallback === 'function') {
+			const onPresented = (): void => {
+				if (this.destroyed || this.nodes.get(state.nodeId) !== state || (state.element !== undefined && state.element !== element)) return;
+				state.elementVersion++;
+				element.requestVideoFrameCallback(onPresented);
+			};
+			element.requestVideoFrameCallback(onPresented);
+		}
 		element.src = url;
 		return element;
 	}
@@ -650,8 +661,9 @@ class Pipeline implements MediaPipeline {
 					this.previewSeeks++;
 				}
 			}
-			// New pixels when the element has data at a new time or more data (2 -> 4), never while it seeks.
-			if (element.readyState >= 2 && (element.currentTime !== state.elementTime || element.readyState !== state.elementReady)) {
+			// New pixels when the element has data at a new time or more data (2 -> 4), never while it
+			// seeks: readyState can stay at 2+ during a seek, before the sought frame exists.
+			if (!element.seeking && element.readyState >= 2 && (element.currentTime !== state.elementTime || element.readyState !== state.elementReady)) {
 				state.elementTime = element.currentTime;
 				state.elementReady = element.readyState;
 				state.elementVersion++;
