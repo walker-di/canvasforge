@@ -103,19 +103,25 @@ export interface RendererStats {
  * at most about three scenes' textures alive. Rendering an evicted scene again
  * rebuilds it and loads its assets again (same pixels).
  *
- * WebGL context loss: while the context is lost ({@link Renderer.contextLost}),
- * `renderAt` / `renderScene` resolve without drawing but remember the request,
- * and `extract` / `readPixels` reject with an Error mentioning "context lost".
- * When the browser restores the context, every display and asset texture is
- * rebuilt from the current document and the last requested frame is drawn
- * again (queued like a render; `whenReady()` waits for it).
+ * Context loss (a lost WebGL context or a lost WebGPU device): while the
+ * context is lost ({@link Renderer.contextLost}), `renderAt` / `renderScene`
+ * resolve without drawing but remember the request, and `extract` /
+ * `readPixels` reject with an Error mentioning "context lost". When the
+ * browser restores the context (WebGL) or Pixi has requested a new device
+ * (WebGPU), every display and asset texture is rebuilt from the current
+ * document and the last requested frame is drawn again (queued like a render;
+ * `whenReady()` waits for it). A WebGPU device that cannot be replaced (no
+ * adapter) stays lost and is reported by `getErrors()` under
+ * {@link GPU_DEVICE_ERROR_ID}.
  */
 export interface Renderer {
 	/** The canvas drawn into. */
 	readonly canvas: HTMLCanvasElement;
 	/**
 	 * `true` from the moment the WebGL context is lost until the renderer has
-	 * handled `webglcontextrestored`. Always `false` with WebGPU.
+	 * handled `webglcontextrestored`, or (WebGPU) from the moment the device is
+	 * lost until Pixi has replaced it with a new device. Stays `true` when the
+	 * replacement fails.
 	 */
 	readonly contextLost: boolean;
 	/** Full sync: drop every display, release assets the new document no longer references. */
@@ -146,13 +152,13 @@ export interface Renderer {
 	 * frame at `resolution * scale` (text and texture-mode SVGs re-rasterised
 	 * at that resolution, so the result matches a renderer created with that
 	 * resolution).
-	 * @throws Error (rejects) while the WebGL context is lost ("context lost", checked first), or
+	 * @throws Error (rejects) while the context is lost ("context lost", checked first), or
 	 * before the first render and after a restore whose re-render failed ("nothing rendered yet").
 	 */
 	extract(opts?: ExtractOptions): Promise<Blob>;
 	/**
 	 * RGBA of the last rendered frame at full canvas size (device px). Rejects
-	 * before the first render and while the WebGL context is lost ("context lost").
+	 * before the first render and while the context is lost ("context lost").
 	 */
 	readPixels(): Promise<PixelData>;
 	/** Container of a node while its scene's display tree is built (rendered and still retained); `undefined` otherwise. */
@@ -174,7 +180,11 @@ export interface Renderer {
 	whenReady(): Promise<void>;
 	/** Resize the output (canvas and offscreen targets). The next render draws at the new size. */
 	resize(width: number, height: number): void;
-	/** Asset loads that failed (those nodes draw as placeholders). Cleared by `setDocument`. */
+	/**
+	 * Asset loads that failed (those nodes draw as placeholders; cleared by
+	 * `setDocument`), then, under {@link GPU_DEVICE_ERROR_ID}, a lost WebGPU
+	 * device that could not be replaced (kept until a later device is restored).
+	 */
 	getErrors(): ReadonlyArray<AssetError>;
 	/** Current resource counters, e.g. to check that textures do not leak. Valid until `destroy`. */
 	stats(): RendererStats;
@@ -280,8 +290,41 @@ function unpremultiply(pixels: Uint8ClampedArray): Uint8ClampedArray {
 	return out;
 }
 
-/** Message of the Error that `extract` / `readPixels` reject with while the WebGL context is lost. */
-const CONTEXT_LOST_MESSAGE = 'WebGL context lost: the frame cannot be read until the browser restores it';
+/** Message of the Error that `extract` / `readPixels` reject with while the context is lost. */
+const CONTEXT_LOST_MESSAGE = 'GPU context lost: the frame cannot be read until the browser restores it';
+
+/** `assetId` under which `Renderer.getErrors()` reports a lost WebGPU device that could not be replaced. */
+export const GPU_DEVICE_ERROR_ID = '#gpu-device';
+
+/** What Pixi 8.23's WebGPU renderer passes to its `contextChange` runner. */
+interface GpuLike {
+	readonly device: { readonly lost: Promise<{ reason?: string; message: string }> };
+}
+
+function isGpu(value: unknown): value is GpuLike {
+	return typeof value === 'object' && value !== null && 'device' in value && typeof (value as GpuLike).device?.lost?.then === 'function';
+}
+
+/**
+ * Pixi 8.23 `GpuDeviceSystem` (`renderer.device`) replaces a lost device in
+ * its private `_restoreDevice` and only logs a warning when that fails (no
+ * adapter). The instance method is wrapped so the failure reaches `onFailure`;
+ * Pixi's own catch still runs. A Pixi without that method leaves the device
+ * reported lost without the error.
+ */
+function observeDeviceRestore(app: Application, onFailure: (error: unknown) => void): void {
+	const system = (app.renderer as { device?: { _restoreDevice?: () => Promise<void> } }).device;
+	const original = system?._restoreDevice;
+	if (!system || typeof original !== 'function') return;
+	system._restoreDevice = async function (this: unknown): Promise<void> {
+		try {
+			await original.call(this);
+		} catch (error) {
+			onFailure(error);
+			throw error;
+		}
+	};
+}
 
 /**
  * Number of texture sources the WebGL / WebGPU texture system currently
@@ -345,8 +388,30 @@ class PixiRenderer implements Renderer {
 	private readonly onContextRestored = (): void => {
 		if (this.destroyed) return;
 		this.lost = false;
-		this.rebuildAfterRestore();
+		this.rebuildAfterRestore('WebGL context restore');
 	};
+	/** The WebGPU device whose loss is watched (`undefined` with WebGL). */
+	private device: GpuLike['device'] | undefined;
+	/** Why the last lost WebGPU device could not be replaced; cleared by a successful restore. */
+	private deviceError: string | undefined;
+	/** Pixi `contextChange` runner item: with WebGPU, a new device after a loss. */
+	private readonly gpuRunner = {
+		contextChange: (gpu: unknown): void => {
+			if (this.destroyed || !isGpu(gpu) || gpu.device === this.device) return;
+			this.watchDevice(gpu.device);
+			this.deviceError = undefined;
+			this.lost = false;
+			this.rebuildAfterRestore('WebGPU device restore');
+		}
+	};
+
+	private watchDevice(device: GpuLike['device']): void {
+		this.device = device;
+		void device.lost.then(() => {
+			// A device replaced or destroyed with the renderer is no loss.
+			if (!this.destroyed && this.device === device) this.lost = true;
+		});
+	}
 
 	constructor(
 		private readonly app: Application,
@@ -367,6 +432,17 @@ class PixiRenderer implements Renderer {
 		// GPU state (contextChange runner) by the time our handler rebuilds the document.
 		app.canvas.addEventListener('webglcontextlost', this.onContextLost, false);
 		app.canvas.addEventListener('webglcontextrestored', this.onContextRestored, false);
+		// WebGPU: Pixi's GpuDeviceSystem watched the device first, so on loss it is already requesting
+		// a new one; it emits contextChange (systems first, then this item) once that device is set.
+		const gpu = (app.renderer as { gpu?: unknown }).gpu;
+		if (isGpu(gpu)) {
+			this.watchDevice(gpu.device);
+			app.renderer.runners.contextChange.add(this.gpuRunner);
+			observeDeviceRestore(app, (error) => {
+				if (this.destroyed) return;
+				this.deviceError = `WebGPU device lost and could not be restored: ${error instanceof Error ? error.message : String(error)}`;
+			});
+		}
 	}
 
 	get canvas(): HTMLCanvasElement {
@@ -382,13 +458,14 @@ class PixiRenderer implements Renderer {
 	}
 
 	/**
-	 * Handle `webglcontextrestored`: Pixi has re-initialised its systems on the
-	 * same context (textures re-upload from their sources on next use). Drop
+	 * Handle `webglcontextrestored` or a new WebGPU device: Pixi has
+	 * re-initialised its systems on the restored context or new device
+	 * (textures re-upload from their sources on next use). Drop
 	 * every display tree, asset texture and render target, as `setDocument`
 	 * would, so the next frame is built entirely on the new context, then draw
 	 * the last requested frame again.
 	 */
-	private rebuildAfterRestore(): void {
+	private rebuildAfterRestore(what: string): void {
 		this.version++;
 		for (const id of [...this.scenes.keys()]) this.destroyScene(id);
 		this.dirtyScenes.clear();
@@ -405,7 +482,7 @@ class PixiRenderer implements Renderer {
 		void this.enqueue(() => this.drawRequest(request)).catch((error: unknown) => {
 			// Every failed restore is reported (not once per page): each one leaves the canvas empty.
 			console.warn(
-				`[canvasforge/renderer-pixi] re-render after WebGL context restore failed: ${error instanceof Error ? error.message : String(error)}`
+				`[canvasforge/renderer-pixi] re-render after ${what} failed: ${error instanceof Error ? error.message : String(error)}`
 			);
 		});
 	}
@@ -862,7 +939,7 @@ class PixiRenderer implements Renderer {
 	 * renderer's own targets, read after loading, when `targets` is omitted).
 	 * Re-prepares if the document changed meanwhile. Afterwards evicts scenes
 	 * and textures outside the retained window (see {@link PixiRenderer.evict}).
-	 * @returns `false`, without drawing anything, while the WebGL context is lost.
+	 * @returns `false`, without drawing anything, while the context is lost.
 	 */
 	private async draw(request: Request, targets?: Targets): Promise<boolean> {
 		for (;;) {
@@ -1078,7 +1155,9 @@ class PixiRenderer implements Renderer {
 	}
 
 	getErrors(): ReadonlyArray<AssetError> {
-		return this.assets.getErrors();
+		const errors = this.assets.getErrors();
+		if (this.deviceError !== undefined) errors.push({ assetId: GPU_DEVICE_ERROR_ID, message: this.deviceError });
+		return errors;
 	}
 
 	stats(): RendererStats {
@@ -1095,6 +1174,7 @@ class PixiRenderer implements Renderer {
 		this.destroyed = true;
 		this.app.canvas.removeEventListener('webglcontextlost', this.onContextLost, false);
 		this.app.canvas.removeEventListener('webglcontextrestored', this.onContextRestored, false);
+		this.app.renderer.runners.contextChange.remove(this.gpuRunner);
 		for (const id of [...this.scenes.keys()]) this.destroyScene(id);
 		this.presentSprite.texture = null as never;
 		this.compositeA.texture = null as never;

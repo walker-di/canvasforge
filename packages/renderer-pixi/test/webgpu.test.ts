@@ -6,21 +6,21 @@
  * The renderer-pixi project launches Chromium with `--enable-unsafe-webgpu`
  * and Dawn's SwiftShader adapter (vitest.config.ts). That gives an adapter on
  * macOS (checked). On a Linux runner a missing adapter, or a WebGPU device that
- * Dawn loses, is reported as a skip with its reason rather than passing
- * silently; on any other platform both fail the test.
+ * Dawn loses and Pixi cannot replace (the renderer reports it through
+ * `contextLost` and `getErrors()`), is reported as a skip with its reason
+ * rather than passing silently; on any other platform both fail the test.
  *
  * The Pixi test runs first, before the compile test creates and destroys a raw
  * device of its own, so the two never share an adapter's lifetime.
  */
 import { afterEach, describe, expect, it } from 'vitest';
-import { CHROMA_KEY_WGSL } from '../src/index.js';
+import { CHROMA_KEY_WGSL, GPU_DEVICE_ERROR_ID } from '../src/index.js';
 import { expected, greenScreen, imageNode, key, photoAsset } from './chroma-fixtures.js';
 import { cleanup, doc, makeRenderer, memoryAssets, px, scene } from './helpers.js';
 
 declare const __CF_PLATFORM__: string;
 
 interface GPUDeviceLike {
-	readonly lost: Promise<{ reason?: string; message: string }>;
 	createShaderModule(d: { code: string }): { getCompilationInfo(): Promise<{ messages: { type: string; message: string }[] }> };
 	destroy(): void;
 }
@@ -32,27 +32,6 @@ interface GPULike {
 }
 
 const gpu = (navigator as Navigator & { gpu?: GPULike }).gpu;
-
-/** Every device-loss message of the devices requested while `run` runs (Pixi's included). */
-async function watchingDeviceLoss<T>(run: () => Promise<T>): Promise<{ result: T; lost: string[] }> {
-	const lost: string[] = [];
-	const proto = (globalThis as { GPUAdapter?: { prototype: GPUAdapterLike } }).GPUAdapter?.prototype;
-	const original = proto?.requestDevice;
-	if (proto && original) {
-		proto.requestDevice = async function (this: GPUAdapterLike, descriptor?: unknown) {
-			const device = await original.call(this, descriptor);
-			// Any loss while `run` runs counts, whatever its reason (Dawn may report one as `destroyed`):
-			// the renderer is only destroyed on purpose afterwards, by `cleanup`.
-			void device.lost.then((info) => lost.push(`${info.reason ?? 'unknown'}: ${info.message || 'no message'}`));
-			return device;
-		};
-	}
-	try {
-		return { result: await run(), lost };
-	} finally {
-		if (proto && original) proto.requestDevice = original;
-	}
-}
 
 /** Skip on a Linux runner, fail anywhere else. */
 function unavailable(context: { skip(note?: string): never }, why: string): never {
@@ -71,20 +50,28 @@ describe('chroma key on WebGPU', () => {
 		// semi-transparent pixels is not compared: WebGPU canvases read back differently).
 		const { png, source } = await greenScreen();
 		const { width, height } = source;
-		const { result: outputs, lost } = await watchingDeviceLoss(async () => {
-			const renderer = await makeRenderer({ width, height, preference: 'webgpu', assets: memoryAssets({ photo: png }) });
-			const frames: { filter: ReturnType<typeof key>; out: Awaited<ReturnType<typeof renderer.readPixels>>; errors: unknown[] }[] = [];
-			for (const filter of [key(0.3, 0.15, 0.4), key(0.4, 0, 0)]) {
-				renderer.setDocument(doc([scene('s', [imageNode('i', width, height, { filters: [filter] })], { background: '#000000' })], { width, height, assets: photoAsset }));
-				await renderer.renderAt(0);
-				await renderer.whenReady();
-				frames.push({ filter, out: await renderer.readPixels(), errors: renderer.getErrors() });
-			}
-			return frames;
-		});
+		const renderer = await makeRenderer({ width, height, preference: 'webgpu', assets: memoryAssets({ photo: png }) });
+		const deviceLost = () => {
+			const error = renderer.getErrors().find((item) => item.assetId === GPU_DEVICE_ERROR_ID);
+			return error?.message ?? (renderer.contextLost ? 'the WebGPU device was lost' : undefined);
+		};
+		const outputs: { filter: ReturnType<typeof key>; out: Awaited<ReturnType<typeof renderer.readPixels>>; errors: unknown[] }[] = [];
+		for (const filter of [key(0.3, 0.15, 0.4), key(0.4, 0, 0)]) {
+			renderer.setDocument(doc([scene('s', [imageNode('i', width, height, { filters: [filter] })], { background: '#000000' })], { width, height, assets: photoAsset }));
+			await renderer.renderAt(0);
+			await renderer.whenReady();
+			// A lost device rejects the read ("context lost") instead of returning a blank frame.
+			const out = await renderer.readPixels().catch((error: unknown) => {
+				const why = deviceLost();
+				if (why) return unavailable(context, why);
+				throw error;
+			});
+			outputs.push({ filter, out, errors: renderer.getErrors() });
+		}
 		// Let a loss reported during the last frame settle before deciding.
 		await new Promise((resolve) => setTimeout(resolve, 100));
-		if (lost.length > 0) unavailable(context, `the WebGPU device was lost: ${lost.join('; ')}`);
+		const why = deviceLost();
+		if (why) unavailable(context, why);
 
 		for (const { filter, out, errors } of outputs) {
 			expect(errors).toEqual([]);

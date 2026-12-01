@@ -1,6 +1,7 @@
 // Public API of @canvasforge/renderer-pixi (plan section 2.3, CF-105 / CF-106 / CF-205).
 export {
 	createRenderer,
+	GPU_DEVICE_ERROR_ID,
 	type ExtractOptions,
 	type PixelData,
 	type RenderOptions,
