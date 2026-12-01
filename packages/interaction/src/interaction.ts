@@ -22,10 +22,12 @@ import {
 	groupSelection,
 	isLockedInDocument,
 	nudgeSelection,
+	releaseSelectionMask,
 	removeSelection,
 	reorderSelection,
 	selectionKey,
-	ungroupSelection
+	ungroupSelection,
+	useSelectionAsMask
 } from './commands.js';
 import {
 	CROP_CORNERS,
@@ -1610,6 +1612,19 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 				case 'reorder':
 					if (selection.length === 0) return false;
 					reorderSelection(store, selection, command.direction);
+					return true;
+				case 'use-as-mask':
+					if (selection.length === 0) return false;
+					useSelectionAsMask(store, selection);
+					return true;
+				case 'release-mask':
+					if (selection.length === 0) return false;
+					releaseSelectionMask(store, selection);
+					return true;
+				case 'toggle-mask':
+					if (selection.length === 0) return false;
+					// The same action as the enabled button: "Use as mask" when it applies, else "Release mask".
+					if (useSelectionAsMask(store, selection) === null) releaseSelectionMask(store, selection);
 					return true;
 			}
 		} catch (error) {

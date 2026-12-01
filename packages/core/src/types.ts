@@ -161,6 +161,39 @@ export interface Stroke {
 	join?: 'miter' | 'round' | undefined;
 }
 
+/**
+ * A node filter (`NodeBase.filters`, at most `MAX_FILTERS`, applied in array
+ * order to the node's drawn content, children included for a group).
+ *
+ * Lengths (`blur.strength`, `drop_shadow.blur`, `offsetX`, `offsetY`) are px
+ * in the node's own coordinate space, like its `width`: they scale and rotate
+ * with the node's transform, its groups, the scene camera and the output
+ * resolution (as SVG and CSS filters do). Colours are straight (not
+ * premultiplied) sRGB values in `0..1`.
+ *
+ * - `blur`: Gaussian-like blur; `strength` is the blur radius in px
+ *   (`0..MAX_FILTER_BLUR`, 0 = none), sampled every frame.
+ * - `color`: four adjustments composed into ONE 4x5 colour matrix
+ *   (`colorAdjustmentMatrix`) applied to the unpremultiplied colour. A pixel
+ *   goes through them in the order hue, saturation, contrast, brightness
+ *   (matrix `B * C * S * H`), with no clamping between steps:
+ *   `hue` rotates around the grey axis by that many degrees (-360..360, neutral 0);
+ *   `saturation` (-1..10, neutral 0, -1 = grey as the mean of r, g, b) scales the
+ *   distance from that grey by `1 + saturation`; `contrast` (-1..10, neutral 0,
+ *   -1 = flat 50 % grey) scales around 0.5 by `1 + contrast`; `brightness`
+ *   (0..10, neutral 1, 0 = black) multiplies r, g, b. A missing field is neutral;
+ *   a filter whose fields are all neutral draws nothing different (it is skipped).
+ * - `color_matrix`: 20 numbers, row-major 4x5 (rows r, g, b, a; columns r, g,
+ *   b, a, offset) applied to the unpremultiplied colour in `0..1`; offsets are
+ *   `0..1` units, as in SVG `feColorMatrix` (not 0..255). The identity is skipped.
+ * - `drop_shadow`: the node's alpha silhouette tinted `color`, blurred by
+ *   `blur` px (`0..MAX_FILTER_BLUR`), moved by `offsetX`/`offsetY` px
+ *   (`|v| <= MAX_FILTER_OFFSET`) and drawn under the node at opacity
+ *   `alpha * colourAlpha` (`alpha` 0..1; `#rrggbbaa` alpha multiplies it).
+ * - `chroma_key`: keys out pixels near `color` (its alpha is ignored); see
+ *   `chromaKeyPixel` for the exact maths. `similarity`, `smoothness` and
+ *   `spill` are `0..1`; all three 0 changes nothing.
+ */
 export type Filter =
 	| { type: 'blur'; strength: Animatable<number> }
 	| {
@@ -173,6 +206,37 @@ export type Filter =
 	| { type: 'color_matrix'; matrix: number[] }
 	| { type: 'drop_shadow'; color: Color; blur: number; offsetX: number; offsetY: number; alpha: number }
 	| { type: 'chroma_key'; color: Color; similarity: number; smoothness: number; spill: number };
+
+/** The `type` of every {@link Filter}. */
+export const FILTER_TYPES = ['blur', 'color', 'color_matrix', 'drop_shadow', 'chroma_key'] as const;
+
+/**
+ * `NodeBase.mask`: the node is drawn only where the mask target `nodeId`
+ * covers (or, with `inverse`, only where it does not).
+ *
+ * Rules (RF-09; the renderer follows them, the editing commands enforce them):
+ * - The target is a `shape` or `path` node of the same scene, in any layer,
+ *   that is neither the node itself nor one of its ancestors or descendants.
+ * - A mask target is never drawn as content. Its coverage is binary: its
+ *   fill and stroke geometry at the frame (transform, keyframes and effects
+ *   included); colours, opacity, filters, blend mode and its own mask are ignored.
+ * - The target masks while it is visible at the frame: its own `visible` flag
+ *   and clip window and those of its groups count; its layer's visibility,
+ *   opacity and guide role do not (a hidden or guide layer is a good place to
+ *   keep mask shapes). A target that is not visible covers nothing: a normal
+ *   mask then hides the node, an inverse mask shows all of it.
+ * - Filters of the masked node apply first; the mask clips the result (a
+ *   drop shadow outside the mask area is cut off: shadow a group instead).
+ * - Several nodes may share one target. A mask target cannot itself be
+ *   masked, and a masked node cannot be a mask target, so masks never chain
+ *   or form cycles.
+ * - The schema only checks that the target exists in the same scene; a
+ *   renderer draws a node whose mask breaks another rule unmasked.
+ */
+export interface NodeMask {
+	nodeId: Id;
+	inverse?: boolean | undefined;
+}
 
 export const EFFECT_PRESETS = [
 	'fade',
@@ -216,8 +280,10 @@ export interface NodeBase {
 	transform: NodeTransform;
 	opacity: Animatable<number>;
 	blendMode?: (typeof BLEND_MODES)[number] | undefined;
+	/** See {@link Filter}. */
 	filters?: Filter[] | undefined;
-	mask?: { nodeId: Id; inverse?: boolean | undefined } | undefined;
+	/** See {@link NodeMask}. */
+	mask?: NodeMask | undefined;
 	/** Visibility window inside the scene. */
 	clip?: { startMs: Ms; durationMs: Ms } | undefined;
 	effects?: EffectRef[] | undefined;

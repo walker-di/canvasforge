@@ -1,15 +1,22 @@
 import {
 	CommandError,
+	addFilter as coreAddFilter,
 	addScene as coreAddScene,
+	clearMask as coreClearMask,
 	createStore,
 	createTimelineClock,
 	duplicateScene as coreDuplicateScene,
 	moveScene as coreMoveScene,
+	removeFilter as coreRemoveFilter,
 	removeScene as coreRemoveScene,
 	resolveFrame,
+	setFilters as coreSetFilters,
+	setMask as coreSetMask,
 	totalDurationMs,
+	updateFilter as coreUpdateFilter,
 	updateScene,
 	type CFDocument,
+	type Filter,
 	type CFPatch,
 	type DocumentStore,
 	type FrameScheduler,
@@ -24,8 +31,11 @@ import {
 } from '@canvasforge/core';
 import {
 	createInteraction,
+	releaseSelectionMask,
 	resetCrop as resetNodeCrop,
+	useSelectionAsMask,
 	type Interaction,
+	type MaskPlan,
 	type InteractionMessageOverrides,
 	type InteractionOptions,
 	type InteractionState,
@@ -234,6 +244,38 @@ export interface SceneCommands {
 	redo(): boolean;
 }
 
+/**
+ * Scene-strip commands plus the node filter and mask commands (CF-205).
+ * Each is one store transaction with core's (or interaction's) label;
+ * a stage drag or text session ends first, and a `CommandError` leaves
+ * the document untouched.
+ */
+export interface EditorCommands extends SceneCommands {
+	/** Replace a node's filter list (core `setFilters`, label `set-filters`; `[]` removes the key). @throws CommandError `not_found` / `invalid`. */
+	setFilters(nodeId: string, filters: readonly Filter[]): void;
+	/** Insert a filter (core `addFilter`, label `add-filter`; default at the end). @returns Its index. @throws CommandError `not_found` / `invalid`. */
+	addFilter(nodeId: string, filter: Filter, index?: number): number;
+	/** Merge fields into filter `index` (core `updateFilter`, label `update-filter`; `undefined` removes an optional field; the type cannot change). @throws CommandError `not_found` / `invalid`. */
+	updateFilter(nodeId: string, index: number, patch: Record<string, unknown>): void;
+	/** Remove filter `index` (core `removeFilter`, label `remove-filter`). @throws CommandError `not_found`. */
+	removeFilter(nodeId: string, index: number): void;
+	/** Mask nodes with a shape or path of the same scene (core `setMask`, label `set-mask`). @throws CommandError `not_found` / `invalid` (core `maskBlocker`). */
+	setMask(nodeIds: string | readonly string[], targetId: string, options?: { inverse?: boolean }): void;
+	/** Remove the masks of nodes (core `clearMask`, label `clear-mask`). @throws CommandError `not_found`. */
+	clearMask(nodeIds: string | readonly string[]): void;
+	/**
+	 * "Use as mask" (interaction `useSelectionAsMask`, label `use-as-mask`):
+	 * the top-most shape or path of `ids` (default: the stage selection) masks
+	 * the other unlocked ones. @returns The applied plan, or `null` (nothing changed).
+	 */
+	useAsMask(ids?: readonly string[]): MaskPlan | null;
+	/**
+	 * "Release mask" (interaction `releaseSelectionMask`, label `release-mask`)
+	 * on `ids` (default: the stage selection). @returns The unmasked ids, or `null`.
+	 */
+	releaseMask(ids?: readonly string[]): string[] | null;
+}
+
 /** The editor controller. See {@link createEditor}. */
 export interface Editor {
 	/** The document store (core `createStore`). Edits made directly on it are picked up like commands. */
@@ -245,7 +287,7 @@ export interface Editor {
 	/** The canvas: `width`/`height` attributes are the scene size times `resolution`; its CSS size is the scene size times the zoom. */
 	readonly canvas: HTMLCanvasElement;
 	/** Scene-strip commands. */
-	readonly commands: SceneCommands;
+	readonly commands: EditorCommands;
 	/** Export helpers. */
 	readonly export: EditorExport;
 	/**
@@ -960,7 +1002,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		return store.redo();
 	}
 
-	const commands: SceneCommands = {
+	const commands: EditorCommands = {
 		addScene() {
 			assertAlive();
 			cancelDrag();
@@ -1003,6 +1045,46 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			assertAlive();
 			cancelDrag();
 			updateScene(store, sceneId, { durationMs });
+		},
+		setFilters(nodeId, filters) {
+			assertAlive();
+			cancelDrag();
+			coreSetFilters(store, nodeId, filters);
+		},
+		addFilter(nodeId, filter, index) {
+			assertAlive();
+			cancelDrag();
+			return coreAddFilter(store, nodeId, filter, index);
+		},
+		updateFilter(nodeId, index, patch) {
+			assertAlive();
+			cancelDrag();
+			coreUpdateFilter(store, nodeId, index, patch);
+		},
+		removeFilter(nodeId, index) {
+			assertAlive();
+			cancelDrag();
+			coreRemoveFilter(store, nodeId, index);
+		},
+		setMask(nodeIds, targetId, options = {}) {
+			assertAlive();
+			cancelDrag();
+			coreSetMask(store, nodeIds, targetId, options.inverse === true ? { inverse: true } : {});
+		},
+		clearMask(nodeIds) {
+			assertAlive();
+			cancelDrag();
+			coreClearMask(store, nodeIds);
+		},
+		useAsMask(ids) {
+			assertAlive();
+			cancelDrag();
+			return useSelectionAsMask(store, ids ?? interaction?.selection ?? []);
+		},
+		releaseMask(ids) {
+			assertAlive();
+			cancelDrag();
+			return releaseSelectionMask(store, ids ?? interaction?.selection ?? []);
 		},
 		undo,
 		redo

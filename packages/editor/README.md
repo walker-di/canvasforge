@@ -76,7 +76,7 @@ Rejects when the document has no scene, the resolution is not a positive number,
 
 ### Commands
 
-Each command is one store transaction with core's label; arguments are validated first and a `CommandError` leaves the document untouched.
+`editor.commands` (`EditorCommands`, which extends `SceneCommands`). Each command is one store transaction with core's (or interaction's) label; arguments are validated first and a `CommandError` leaves the document untouched.
 
 | Command | Label | |
 |---|---|---|
@@ -86,6 +86,10 @@ Each command is one store transaction with core's label; arguments are validated
 | `moveScene(id, toIndex)` | `move-scene` | `toIndex` in the resulting order; integer in range or `invalid`. |
 | `renameScene(id, name)` | `update-scene` | Targeted at the scene, so typing coalesces into one undo step. |
 | `setSceneDuration(id, ms)` | `update-scene` | Integer 200 … 600000 ms or `invalid`. |
+| `setFilters(nodeId, filters)` | `set-filters` | Replace the node's filter list (validated by core `filterSchema`: at most `MAX_FILTERS` (8), ranges in the `Filter` docs); `[]` removes the key. |
+| `addFilter(nodeId, filter, index?)` / `updateFilter(nodeId, index, patch)` / `removeFilter(nodeId, index)` | `add-filter` / `update-filter` / `remove-filter` | One filter; `addFilter` returns its index; `updateFilter` merges fields (the type cannot change; `undefined` removes an optional field). Quick `updateFilter` calls on one filter coalesce (slider drags), as do quick `setFilters` calls on one node; every `addFilter` and `removeFilter` is its own undo step. |
+| `setMask(nodeIds, targetId, { inverse? })` / `clearMask(nodeIds)` | `set-mask` / `clear-mask` | Mask with a shape or path of the same scene; refused (`invalid`) by core `maskBlocker`: self, ancestor, descendant, another scene, not a shape or path, a masked target, or a node that is a mask target itself (masks never chain). |
+| `useAsMask(ids = selection)` / `releaseMask(ids = selection)` | `use-as-mask` / `release-mask` | The toolbar commands: the top-most shape or path masks the other selected nodes; release unmasks selected masked nodes and the nodes masked by a selected target. `null` and nothing recorded when they do not apply. |
 | `undo()` / `redo()` | | Same as `editor.undo` / `editor.redo`. |
 
 ## Behaviour
@@ -100,7 +104,7 @@ Each command is one store transaction with core's label; arguments are validated
 
 ## Re-exports for bindings
 
-UI bindings may import only `@canvasforge/editor` and `@canvasforge/storyboard` (plan §2.1), so this package re-exports what they need: from core `findNode`, `HistoryEntry`, `CFDocument`, `Scene`, `Layer`, `Node`, `Transition`, `NormRect`, `CFPatch`, `PatchSource`, `DocumentStore`, `TimelineClock`, `FrameScheduler`, `TextMeasurer`, `AssetRef`, `Color`, `Id`, `Ms`, `Fps`, `TimelineSegment`, `ResolvedFrame`, `ParseResult`, `ValidationIssue`, `CommandError`, `CommandErrorCode`, `formatTimecode`, `totalDurationMs`, `resolveTimeline`, `resolveFrame`, `frameToMs`, `frameCount`, `parseDocument`, `parseAnyVersion`, `MIN_SCENE_DURATION_MS`, `MAX_SCENE_DURATION_MS`, `TIMED_TRANSITION_KINDS`, `DIRECTIONAL_TRANSITION_KINDS`; from renderer-pixi `createRenderer`, `createBrowserFontLoader`, `AssetLoader`, `FontLoader`, `FontRequest`, `Renderer`, `RendererOptions`, `RenderOptions`, `ExtractOptions`, `PixelData`, `RendererStats`; from core also `MIXED`, `MIN_FONT_SIZE`, `MAX_FONT_SIZE`, `NO_BACKGROUND`, `TextNode`, `TextRun`, `TextStyle`, `TextStylePatch`, `TextStyleState`, `TextToggle`; from interaction `TEXT_TOOLBAR_ATTR`, `cropBlocker`, `CropBlocker`, `defaultInteractionMessages`, `Interaction`, `InteractionState`, `InteractionTool`, `InteractionGestureKind`, `InteractionOptions`, `InteractionMessages`, `InteractionMessageOverrides`, `KeyCommand`, `KeyLike`, `SnapHook`, `SnapProposal`.
+UI bindings may import only `@canvasforge/editor` and `@canvasforge/storyboard` (plan §2.1), so this package re-exports what they need: from core `findNode`, `maskBlocker`, `nodesMaskedBy`, `MaskBlocker`, `Filter`, `NodeMask`, `FILTER_TYPES`, `MAX_FILTERS`, `MAX_FILTER_BLUR`, `MAX_FILTER_OFFSET`, `COLOR_FILTER_RANGES`, `HistoryEntry`, `CFDocument`, `Scene`, `Layer`, `Node`, `Transition`, `NormRect`, `CFPatch`, `PatchSource`, `DocumentStore`, `TimelineClock`, `FrameScheduler`, `TextMeasurer`, `AssetRef`, `Color`, `Id`, `Ms`, `Fps`, `TimelineSegment`, `ResolvedFrame`, `ParseResult`, `ValidationIssue`, `CommandError`, `CommandErrorCode`, `formatTimecode`, `totalDurationMs`, `resolveTimeline`, `resolveFrame`, `frameToMs`, `frameCount`, `parseDocument`, `parseAnyVersion`, `MIN_SCENE_DURATION_MS`, `MAX_SCENE_DURATION_MS`, `TIMED_TRANSITION_KINDS`, `DIRECTIONAL_TRANSITION_KINDS`; from renderer-pixi `createRenderer`, `createBrowserFontLoader`, `AssetLoader`, `FontLoader`, `FontRequest`, `Renderer`, `RendererOptions`, `RenderOptions`, `ExtractOptions`, `PixelData`, `RendererStats`; from core also `MIXED`, `MIN_FONT_SIZE`, `MAX_FONT_SIZE`, `NO_BACKGROUND`, `TextNode`, `TextRun`, `TextStyle`, `TextStylePatch`, `TextStyleState`, `TextToggle`; from interaction `TEXT_TOOLBAR_ATTR`, `planUseAsMask`, `releasableMasks`, `MaskPlan`, `USE_AS_MASK_LABEL`, `RELEASE_MASK_LABEL`, `cropBlocker`, `CropBlocker`, `defaultInteractionMessages`, `Interaction`, `InteractionState`, `InteractionTool`, `InteractionGestureKind`, `InteractionOptions`, `InteractionMessages`, `InteractionMessageOverrides`, `KeyCommand`, `KeyLike`, `SnapHook`, `SnapProposal`.
 
 `createMemoryAssetLoader(map)` builds an `AssetLoader` from `{ [assetId]: Uint8Array | Blob | url }`.
 

@@ -45,6 +45,10 @@ export interface Messages {
 	group: string;
 	/** Ungroup button (ungroups the selected groups; Shift+Ctrl/Cmd+G). */
 	ungroup: string;
+	/** Use as mask button (the top-most selected shape masks the other selected elements; Ctrl+Alt+M / Cmd+Option+M). */
+	useAsMask: string;
+	/** Release mask button (removes the masks of the selected elements or of the elements a selected shape masks; Ctrl+Alt+M / Cmd+Option+M). */
+	releaseMask: string;
 	/** Delete button (removes the selected elements; Delete/Backspace). */
 	deleteSelection: string;
 	/** Toggle button (`aria-pressed`): moves and resizes on the stage snap to smart guides. */
@@ -154,6 +158,8 @@ export const en: Messages = Object.freeze({
 	selectionActions: 'Selection actions',
 	group: 'Group',
 	ungroup: 'Ungroup',
+	useAsMask: 'Use as mask',
+	releaseMask: 'Release mask',
 	deleteSelection: 'Delete selected',
 	snapToGuides: 'Snap to guides',
 	crop: 'Crop',
@@ -239,6 +245,8 @@ export const ja: Messages = Object.freeze({
 	selectionActions: '選択範囲の操作',
 	group: 'グループ化',
 	ungroup: 'グループ解除',
+	useAsMask: 'マスクとして使用',
+	releaseMask: 'マスクを解除',
 	deleteSelection: '選択した要素を削除',
 	snapToGuides: 'ガイドにスナップ',
 	crop: 'トリミング',
@@ -324,6 +332,8 @@ export const ptBR: Messages = Object.freeze({
 	selectionActions: 'Ações da seleção',
 	group: 'Agrupar',
 	ungroup: 'Desagrupar',
+	useAsMask: 'Usar como máscara',
+	releaseMask: 'Liberar máscara',
 	deleteSelection: 'Excluir seleção',
 	snapToGuides: 'Ajustar às guias',
 	crop: 'Recortar',

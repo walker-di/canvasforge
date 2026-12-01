@@ -14,9 +14,22 @@ const alias = {
 	'@canvasforge/interaction': interactionSource,
 	'@canvasforge/editor': editorSource
 };
-/** Headless Chromium with software WebGL (SwiftShader), one provider per browser project. */
-const browserProvider = () =>
-	playwright({ launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } });
+/**
+ * Headless Chromium with software WebGL (SwiftShader), one provider per browser project. `webgpu` also
+ * turns on WebGPU with Dawn's SwiftShader adapter, so renderer tests can compile and run WGSL (the
+ * renderers under test still choose WebGL unless a test asks for WebGPU).
+ */
+const browserProvider = (webgpu = false) =>
+	playwright({
+		launchOptions: {
+			args: [
+				'--use-gl=angle',
+				'--use-angle=swiftshader',
+				'--enable-unsafe-swiftshader',
+				...(webgpu ? ['--enable-unsafe-webgpu', '--use-webgpu-adapter=swiftshader'] : [])
+			]
+		}
+	});
 
 export default defineConfig({
 	resolve: { alias },
@@ -47,7 +60,7 @@ export default defineConfig({
 					browser: {
 						enabled: true,
 						headless: true,
-						provider: browserProvider(),
+						provider: browserProvider(true),
 						instances: [{ browser: 'chromium' }],
 						viewport: { width: 800, height: 600 }
 					}

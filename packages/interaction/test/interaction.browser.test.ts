@@ -6,6 +6,7 @@ import {
 	OVERLAY_HALO,
 	OVERLAY_STROKE,
 	createInteraction,
+	planUseAsMask,
 	selectionKey,
 	type Interaction,
 	type InteractionOptions,
@@ -13,7 +14,7 @@ import {
 	type InteractionView,
 	type SnapProposal
 } from '../src/index.js';
-import { ellipse, group, rect, single } from './helpers.js';
+import { ellipse, group, rect, single, text } from './helpers.js';
 
 interface Harness {
 	host: HTMLElement;
@@ -478,6 +479,60 @@ describe('createInteraction: execute and announce', () => {
 		expect(store.history().map((entry) => entry.label)).toEqual(['group-nodes', 'ungroup', 'remove-nodes']);
 		interaction.destroy();
 		expect(interaction.execute({ type: 'select-all' })).toBe(false);
+	});
+
+	it('use as mask, release mask and the Ctrl+Alt+M toggle: one entry each, selection kept', () => {
+		const host = document.createElement('div');
+		host.style.cssText = 'position:absolute;left:0;top:0;width:640px;height:360px;';
+		document.body.append(host);
+		const store = createStore(single(twoRects()));
+		const interaction = createInteraction({ store, viewport: host, getView: () => ({ sceneId: 's1', localMs: 0, displayScale: 0.5, enabled: true }), options: { announce: false } });
+		cleanups.push(() => {
+			interaction.destroy();
+			host.remove();
+		});
+		expect(interaction.execute({ type: 'use-as-mask' })).toBe(false);
+		interaction.setSelection(['a', 'b']);
+		expect(interaction.execute({ type: 'use-as-mask' })).toBe(true);
+		expect(findNode(store.get(), 'a')!.node.mask).toEqual({ nodeId: 'b' });
+		expect(interaction.selection).toEqual(['a', 'b']);
+		expect(interaction.execute({ type: 'release-mask' })).toBe(true);
+		expect(findNode(store.get(), 'a')!.node.mask).toBeUndefined();
+		expect(interaction.handleKeydown(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true, cancelable: true }))).toBe(true);
+		expect(findNode(store.get(), 'a')!.node.mask).toEqual({ nodeId: 'b' });
+		interaction.setSelection(['b']);
+		expect(interaction.handleKeydown(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true, cancelable: true }))).toBe(true);
+		expect(findNode(store.get(), 'a')!.node.mask).toBeUndefined();
+		expect(store.history().map((entry) => entry.label)).toEqual(['use-as-mask', 'release-mask', 'use-as-mask', 'release-mask']);
+	});
+
+	it('Ctrl+Alt+M does what the enabled "Use as mask" does when the selection also has masks to release', () => {
+		const host = document.createElement('div');
+		host.style.cssText = 'position:absolute;left:0;top:0;width:640px;height:360px;';
+		document.body.append(host);
+		// j is masked by s; t is masked by u.
+		const store = createStore(
+			single([rect('j', {}, { mask: { nodeId: 's' } }), rect('s'), text('i'), text('t', { y: 200 }, { mask: { nodeId: 'u' } }), rect('u'), rect('n', { x: 300 })])
+		);
+		const interaction = createInteraction({ store, viewport: host, getView: () => ({ sceneId: 's1', localMs: 0, displayScale: 0.5, enabled: true }), options: { announce: false } });
+		cleanups.push(() => {
+			interaction.destroy();
+			host.remove();
+		});
+		const toggle = () => interaction.handleKeydown(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true, cancelable: true }));
+		// Adding i to s's mask: the button would mask i with s, and so does the shortcut (j keeps its mask).
+		interaction.setSelection(['s', 'i']);
+		expect(planUseAsMask(store.get(), ['s', 'i'])).toEqual({ targetId: 's', maskedIds: ['i'] });
+		expect(toggle()).toBe(true);
+		expect([findNode(store.get(), 'j')!.node.mask, findNode(store.get(), 'i')!.node.mask]).toEqual([{ nodeId: 's' }, { nodeId: 's' }]);
+		// Re-masking t with a new top-most shape n replaces its mask instead of releasing it.
+		interaction.setSelection(['t', 'n']);
+		expect(toggle()).toBe(true);
+		expect(findNode(store.get(), 't')!.node.mask).toEqual({ nodeId: 'n' });
+		// Pressed again on the same selection, it releases.
+		expect(toggle()).toBe(true);
+		expect(findNode(store.get(), 't')!.node.mask).toBeUndefined();
+		expect(store.history().map((entry) => entry.label)).toEqual(['use-as-mask', 'use-as-mask', 'release-mask']);
 	});
 });
 

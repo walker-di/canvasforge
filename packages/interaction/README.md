@@ -111,6 +111,7 @@ Crop is "adjust the image inside its frame": only `node.crop` (normalised to the
 | Ctrl/Cmd+G / Shift+Ctrl/Cmd+G | Group (selects the group) / ungroup (selects the children) | `group-nodes` / `ungroup` (one per group) |
 | Ctrl/Cmd+D | Duplicate, offset +10/+10, select the copies | `duplicate-nodes` |
 | Ctrl/Cmd+] / [ (Shift: to front / back) | Z-order | `bring-forward`, `send-backward`, `bring-to-front`, `send-to-back` |
+| Ctrl+Alt+M / Cmd+Option+M | Toggle mask (CF-205): when "Use as mask" applies (`planUseAsMask` is not `null`), use the top-most selected shape or path as the mask of the other selected nodes; otherwise release the selection's masks (a selected masked node, or a selected mask target). So the shortcut always does what the enabled button does, and pressing it again on a selection it just masked releases it. Only `key` "m" counts with Ctrl+Alt, so AltGr+M on Windows layouts still types its character; with Cmd+Option the physical key M also counts. | `release-mask` / `use-as-mask` |
 
 While a drag runs, every shortcut except Escape is swallowed (returns `true`, does nothing). Undo/redo (Ctrl/Cmd+Z) are not handled: they stay with the host.
 
@@ -139,19 +140,21 @@ Plan D8: a `contenteditable` box (`[data-cf-text-editor]`, `role="textbox"`, `ar
 
 | Export | |
 |---|---|
-| `hitTest(doc, sceneId, localMs, point, { measurer?, enteredGroupId?, deep? })` | Topmost selectable node id (scene px), or `null`. Excludes hidden/locked layers, invisible nodes (own flag, ancestors, clip window) and locked nodes. Ellipses hit exactly, other leaves by oriented box (a stroked path's box grows by half the stroke width, so straight lines are hit along their stroke); groups through their descendants. Resolves to the outermost group, the entered group's child, or with `deep` the leaf. |
-| `marqueeHits(doc, sceneId, localMs, rect, opts)` | Ids at the current level whose oriented box intersects `rect`. |
+| `hitTest(doc, sceneId, localMs, point, { measurer?, enteredGroupId?, deep? })` | Topmost selectable node id (scene px), or `null`. Excludes hidden/locked layers, invisible nodes (own flag, ancestors, clip window) and locked nodes. Ellipses hit exactly, other leaves by oriented box (a stroked path's box grows by half the stroke width, so straight lines are hit along their stroke); groups through their descendants. Masks (CF-205) count as drawn: a mask target (core `sceneMasks`) is never hit, and a masked node, or a node in a masked group, is hit only where its target covers the point (an inverse mask: where it does not; a hidden target covers nothing; stars, polygons and paths cover their box). Resolves to the outermost group, the entered group's child, or with `deep` the leaf. |
+| `marqueeHits(doc, sceneId, localMs, rect, opts)` | Ids at the current level whose oriented box intersects `rect`. Mask targets never match; a node clipped by a normal mask also needs `rect` to meet the box of its (shown) target. `selectableAtLevel` (Ctrl+A) still includes mask targets, so moving everything keeps masks aligned. |
 | `selectableAtLevel(doc, sceneId, localMs, opts)` | What Ctrl/Cmd+A selects. |
 | `selectionBox(doc, sceneId, localMs, ids, { measurer? })` | `OrientedBox` `{ matrix, rect, corners, center, bounds }`: one node's oriented box, or the axis-aligned union for several. `handlePoint(box, handle)` gives handle positions. |
 | `computeTransform(input)` | Edits of one drag frame from the start document: move, resize, rotate or skew (see the JSDoc for the exact rules and the multi-selection approximation for rotated members). |
 | `applyTransformEdits(draft, startDoc, edits, localMs)` | Write the edits; animated fields get a keyframe at `round(localMs)` whose value makes the field equal the edit at `localMs` (existing keyframe: value replaced, easing kept; new keyframe: the neighbouring easing). Width, height and anchor stay static. |
-| `collectSnapTargets(doc, sceneId, localMs, ids, { measurer? })` | Smart-guide targets of a drag of `ids` (see Smart guides). |
+| `collectSnapTargets(doc, sceneId, localMs, ids, { measurer? })` | Smart-guide targets of a drag of `ids` (see Smart guides). Mask targets are not targets: they are never drawn. |
 | `snapMove(targets, bounds, delta, { threshold, lockedAxis? })` / `snapResize(targets, box, handle, delta, modifiers, threshold, { lockHeight? })` | Snap a move or a resize: `{ delta, guides, spacing }`. |
 | `smartSnap(targets, proposal, scale)` / `createSnapHook(targets, scale, onResult?)` / `snapThreshold(scale)` | Snap a `SnapProposal` at a view scale; a `SnapHook` for `computeTransform`. |
 | `cropLayout(frame)` / `cropFromExtent(window, extent)` | Window (where the crop region is drawn) and extent (where the whole source would be drawn) in node-local px, consistent with core `placeImage` for every fit; and the inverse. `cropFrameOf(doc, id)` builds the `CropFrame` (box, source size from the asset, fit, crop). |
 | `panCrop(frame, delta)` / `scaleCrop(frame, corner, pointer, { fromCenter? })` | New `{ crop, extent }` for a pan or a corner scale, with the limits above; they round-trip through `placeImage`. `tidyCrop` rounds to 6 decimals inside the source. |
 | `resetCrop(store, id)` / `nudgeCrop(store, sceneId, localMs, id, delta)` | Remove the crop / move the image by scene px (label `crop`). |
 | `nudgeSelection`, `removeSelection`, `duplicateSelection`, `groupSelection`, `ungroupSelection`, `reorderSelection` | The keyboard commands, usable from toolbars (the Studio's Group / Ungroup / Delete buttons). |
+| `planUseAsMask(doc, ids)` / `useSelectionAsMask(store, ids)` | "Use as mask": the top-most selected shape or path (paint order) masks the other unlocked top-level selected nodes; one `use-as-mask` entry. `null` (nothing changes) with fewer than two nodes, no shape or path, several scenes, a locked or masked target, or a node core `maskBlocker` refuses (masks never chain). |
+| `releasableMasks(doc, ids)` / `releaseSelectionMask(store, ids)` | "Release mask": removes the masks of the selected unlocked nodes and of the unlocked nodes masked by a selected node; one `release-mask` entry. The former target is drawn again. |
 | `resolveKeyCommand(e, { nudge?, bigNudge? })` | The shortcut table above as data. |
 | `placeScene`, `placeNode`, `placeSceneById` | Every node of a scene with its world matrix, local box, effective visibility and lock state. |
 

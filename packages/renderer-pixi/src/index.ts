@@ -1,4 +1,4 @@
-// Public API of @canvasforge/renderer-pixi (plan section 2.3, CF-105 / CF-106).
+// Public API of @canvasforge/renderer-pixi (plan section 2.3, CF-105 / CF-106 / CF-205).
 export {
 	createRenderer,
 	type ExtractOptions,
@@ -36,3 +36,4 @@ export {
 export { parseHexColor, type ParsedColor } from './color.js';
 export { planPatches, type PatchPlan } from './patches.js';
 export type { AssetError } from './assets.js';
+export { CHROMA_KEY_GLSL, CHROMA_KEY_WGSL, ChromaKeyFilter, type ChromaKeyFilterOptions } from './chroma-key.js';

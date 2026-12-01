@@ -20,4 +20,22 @@ export {
 	type Matrix
 } from './geometry.js';
 export { placeImage, type ImagePlacement } from './image.js';
+export {
+	CHROMA_CB_709,
+	CHROMA_CR_709,
+	IDENTITY_COLOR_MATRIX,
+	LUMA_709,
+	applyColorMatrix,
+	chromaDistance,
+	chromaKeyPixel,
+	chromaRamp,
+	colorAdjustmentMatrix,
+	isIdentityColorMatrix,
+	isNeutralFilter,
+	multiplyColorMatrix,
+	type ChromaKeyParams,
+	type ColorAdjustments,
+	type ColorMatrix
+} from './filters.js';
+export { sceneMasks, type SceneMasks } from './masks.js';
 export { PathDataError, parsePathData, pathBounds, type PathCommand, type Rect } from './path.js';

@@ -1,6 +1,7 @@
 import { createFixedMeasurer, textBoxHeight } from '@canvasforge/core';
 import { describe, expect, it } from 'vitest';
-import { RESIZE_HANDLES, handlePoint, hitTest, marqueeHits, quadIntersectsRect, selectableAtLevel, selectionBox } from '../src/index.js';
+import { createStore } from '@canvasforge/core';
+import { RESIZE_HANDLES, handlePoint, hitTest, marqueeHits, quadIntersectsRect, selectableAtLevel, selectionBox, useSelectionAsMask } from '../src/index.js';
 import { doc, ellipse, group, layer, path, rect, scene, single, text } from './helpers.js';
 
 function close(points: readonly { x: number; y: number }[], expected: [number, number][]): void {
@@ -138,6 +139,54 @@ describe('marqueeHits and selectableAtLevel', () => {
 		];
 		expect(quadIntersectsRect(diamond, { x: 0, y: 0, width: 3, height: 3 })).toBe(false);
 		expect(quadIntersectsRect(diamond, { x: 0, y: 0, width: 6, height: 6 })).toBe(true);
+	});
+});
+
+describe('picking masked content (CF-205)', () => {
+	// A 200x200 photo masked by a 100x100 ellipse at (50, 50), the target painted above it.
+	const photo = () => rect('photo', {}, { width: 200, height: 200 });
+	const star = (extra = {}) => ellipse('star', { x: 50, y: 50 }, { width: 100, height: 100, ...extra });
+
+	it('after "Use as mask" a click on the visible content picks the content, a click where it is clipped picks nothing', () => {
+		const store = createStore(single([photo(), star()]));
+		expect(useSelectionAsMask(store, ['photo', 'star'])).toEqual({ targetId: 'star', maskedIds: ['photo'] });
+		const d = store.get();
+		expect(hitTest(d, 's1', 0, { x: 100, y: 100 })).toBe('photo');
+		expect(hitTest(d, 's1', 0, { x: 10, y: 10 })).toBeNull();
+		// The ellipse's box corner is outside the drawn ellipse, so clipped too.
+		expect(hitTest(d, 's1', 0, { x: 55, y: 55 })).toBeNull();
+		// Marquee: never the undrawn target, and not the photo where it is clipped away.
+		expect(marqueeHits(d, 's1', 0, { x: 95, y: 95, width: 10, height: 10 })).toEqual(['photo']);
+		expect(marqueeHits(d, 's1', 0, { x: 0, y: 0, width: 10, height: 10 })).toEqual([]);
+		// Select all still takes the target, so moving everything keeps the mask aligned.
+		expect(selectableAtLevel(d, 's1', 0)).toEqual(['photo', 'star']);
+	});
+
+	it('inverse masks, hidden targets, masked groups and targets in hidden layers', () => {
+		const inverse = single([rect('photo', {}, { width: 200, height: 200, mask: { nodeId: 'star', inverse: true } }), star()]);
+		expect(hitTest(inverse, 's1', 0, { x: 100, y: 100 })).toBeNull();
+		expect(hitTest(inverse, 's1', 0, { x: 10, y: 10 })).toBe('photo');
+		expect(marqueeHits(inverse, 's1', 0, { x: 0, y: 0, width: 10, height: 10 })).toEqual(['photo']);
+		// A target that is not visible covers nothing: a normal mask hides everything, an inverse one nothing.
+		const hidden = single([rect('photo', {}, { width: 200, height: 200, mask: { nodeId: 'star' } }), star({ visible: false })]);
+		expect(hitTest(hidden, 's1', 0, { x: 100, y: 100 })).toBeNull();
+		expect(marqueeHits(hidden, 's1', 0, { x: 95, y: 95, width: 10, height: 10 })).toEqual([]);
+		// A masked group clips its children; the hit resolves to the group.
+		const grouped = single([group('g', [rect('c', {}, { width: 200, height: 200 })], {}, { mask: { nodeId: 'star' } }), star()]);
+		expect(hitTest(grouped, 's1', 0, { x: 100, y: 100 })).toBe('g');
+		expect(hitTest(grouped, 's1', 0, { x: 10, y: 10 })).toBeNull();
+		expect(hitTest(grouped, 's1', 0, { x: 10, y: 10 }, { deep: true })).toBeNull();
+		// The target's layer visibility does not count (a hidden layer is a place for mask shapes).
+		const layered = doc([scene('s1', [layer('l1', [rect('photo', {}, { width: 200, height: 200, mask: { nodeId: 'star' } })]), layer('masks', [star()], { visible: false })])]);
+		expect(hitTest(layered, 's1', 0, { x: 100, y: 100 })).toBe('photo');
+		expect(hitTest(layered, 's1', 0, { x: 10, y: 10 })).toBeNull();
+	});
+
+	it('a mask the renderer ignores does not clip picking either', () => {
+		// Target is a group (not a shape or path): the photo is drawn unmasked and the group is drawn.
+		const broken = single([rect('photo', {}, { width: 200, height: 200, mask: { nodeId: 'g' } }), group('g', [rect('c', { x: 300 })])]);
+		expect(hitTest(broken, 's1', 0, { x: 10, y: 10 })).toBe('photo');
+		expect(hitTest(broken, 's1', 0, { x: 310, y: 10 })).toBe('g');
 	});
 });
 

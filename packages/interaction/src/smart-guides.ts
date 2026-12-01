@@ -1,4 +1,4 @@
-import type { CFDocument, Rect, TextMeasurer } from '@canvasforge/core';
+import { sceneMasks, type CFDocument, type Rect, type TextMeasurer } from '@canvasforge/core';
 import { applyLinear, mapPoint, placeScene, sceneInfo, solveLinear, type Point } from './geometry.js';
 import { handleDirection, handlePoint, isCorner, nodeBox, type OrientedBox, type ResizeHandle } from './selection-box.js';
 import type { Modifiers, SnapHook, SnapProposal } from './transform-math.js';
@@ -144,7 +144,8 @@ function linesOf(rect: Rect, axis: SnapAxis, source: string | null): SnapLine[] 
  *   selected ones included (a drag never moves them). Nodes on `guide`-role
  *   layers are targets too: the editor draws guide layers while editing
  *   (they are hidden only in exports), so what the user sees is what snaps.
- *   Groups are targets as a whole, and so are their children.
+ *   Groups are targets as a whole, and so are their children. Mask targets
+ *   (core `sceneMasks`) are not: they are never drawn as content.
  */
 export function collectSnapTargets(
 	doc: CFDocument,
@@ -164,9 +165,10 @@ export function collectSnapTargets(
 	const x: SnapLine[] = linesOf(canvas, 'x', null);
 	const y: SnapLine[] = linesOf(canvas, 'y', null);
 	const boxes: SnapBox[] = [];
+	const maskTargets = sceneMasks(info.scene).targets;
 	for (const item of placed) {
 		const id = item.node.id;
-		if (!item.visible || selected.has(id) || ancestors.has(id) || item.groupPath.some((g) => selected.has(g))) continue;
+		if (!item.visible || maskTargets.has(id) || selected.has(id) || ancestors.has(id) || item.groupPath.some((g) => selected.has(g))) continue;
 		const box = nodeBox(item);
 		if (box === null) continue;
 		const rect = box.bounds;

@@ -454,11 +454,13 @@ describe('renderer: filters, masks and blend modes', () => {
 		expectPixel(pixels, 56, 8, [0, 0, 0, 255]);
 	});
 
-	it('ignores chroma_key in milestone 1', async () => {
+	it('applies chroma_key (keyed colour removed, far colours kept)', async () => {
 		const { pixels } = await draw([
-			rect('r', { width: 64, height: 64, filters: [{ type: 'chroma_key', color: '#ff0000', similarity: 0.5, smoothness: 0.1, spill: 0 }] })
+			rect('r', { width: 32, height: 64, filters: [{ type: 'chroma_key', color: '#ff0000', similarity: 0.5, smoothness: 0.1, spill: 0 }] }),
+			rect('b', { width: 32, height: 64, fill: '#00ff00', transform: { ...identity, x: 32 }, filters: [{ type: 'chroma_key', color: '#ff0000', similarity: 0.5, smoothness: 0.1, spill: 0 }] })
 		]);
-		expectPixel(pixels, 32, 32, [255, 0, 0, 255]);
+		expectPixel(pixels, 16, 32, [0, 0, 0, 255]);
+		expectPixel(pixels, 48, 32, [0, 255, 0, 255]);
 	});
 
 	it('masks with a node of the same scene, inverse too', async () => {

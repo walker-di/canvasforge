@@ -1,9 +1,14 @@
 import {
 	CommandError,
+	clearMask,
 	cloneNodeWithNewIds,
 	findNode,
 	groupNodes,
+	iterateNodes,
+	maskBlocker,
+	nodesMaskedBy,
 	removeNodes,
+	setMask,
 	sampleNumber,
 	ungroup,
 	type Animatable,
@@ -288,4 +293,96 @@ export function reorderSelection(store: DocumentStore, ids: readonly string[], d
 		}
 	});
 	return true;
+}
+
+/** Label of {@link useSelectionAsMask}. */
+export const USE_AS_MASK_LABEL = 'use-as-mask';
+/** Label of {@link releaseSelectionMask}. */
+export const RELEASE_MASK_LABEL = 'release-mask';
+
+/** What {@link useSelectionAsMask} would do: the node that becomes the mask and the nodes it masks. */
+export interface MaskPlan {
+	/** The top-most selected shape or path (paint order): the mask target. */
+	readonly targetId: string;
+	/** The other unlocked top-level selected nodes, in paint order. */
+	readonly maskedIds: readonly string[];
+}
+
+/**
+ * Plan "Use as mask" for a selection (pure). The selection is reduced to its
+ * top-level nodes (see `topLevelSelection`); like Illustrator's clipping
+ * mask, the top-most selected shape or path in paint order becomes the mask
+ * target and every other unlocked selected node gets `mask: { nodeId: target }`
+ * (an existing mask is replaced). `null` when nothing would happen or a rule
+ * is broken: fewer than two nodes, no shape or path, the selection spans
+ * scenes, the target is locked or masked itself, no other unlocked node, the
+ * nodes are already masked by that target (not inverted), or one of them cannot take this mask (core `maskBlocker`, for example a node
+ * that is already some node's mask target, since masks never chain).
+ */
+export function planUseAsMask(doc: CFDocument, ids: readonly string[]): MaskPlan | null {
+	const top = new Set(topLevelSelection(doc, ids));
+	if (top.size < 2) return null;
+	const ordered: Node[] = [];
+	let sceneIndex: number | undefined;
+	for (const location of iterateNodes(doc)) {
+		if (!top.has(location.node.id)) continue;
+		if (sceneIndex !== undefined && sceneIndex !== location.sceneIndex) return null;
+		sceneIndex = location.sceneIndex;
+		ordered.push(location.node);
+	}
+	let target: Node | undefined;
+	for (const node of ordered) if (node.type === 'shape' || node.type === 'path') target = node;
+	if (!target || isLockedInDocument(doc, target.id) || target.mask !== undefined) return null;
+	const maskedIds = ordered.filter((node) => node !== target && !isLockedInDocument(doc, node.id)).map((node) => node.id);
+	if (maskedIds.length === 0) return null;
+	if (maskedIds.some((id) => maskBlocker(doc, id, target.id) !== null)) return null;
+	// Already masked exactly so: nothing to do.
+	const same = (node: Node) => node.mask?.nodeId === target.id && node.mask.inverse !== true;
+	if (ordered.every((node) => node === target || !maskedIds.includes(node.id) || same(node))) return null;
+	return { targetId: target.id, maskedIds };
+}
+
+/**
+ * Use the top-most selected shape or path as the mask of the other selected
+ * nodes (see {@link planUseAsMask}): one transaction labelled
+ * {@link USE_AS_MASK_LABEL}.
+ * @returns The plan that was applied, or `null` when nothing changed.
+ */
+export function useSelectionAsMask(store: DocumentStore, ids: readonly string[]): MaskPlan | null {
+	const plan = planUseAsMask(store.get(), ids);
+	if (!plan) return null;
+	setMask(store, plan.maskedIds, plan.targetId, { label: USE_AS_MASK_LABEL });
+	return plan;
+}
+
+/**
+ * Ids "Release mask" would unmask (pure): the selected top-level unlocked
+ * nodes that have a mask, plus the unlocked nodes masked by a selected node
+ * (so selecting either the masked node or its mask releases it). Paint
+ * order, no duplicates; empty when there is nothing to release.
+ */
+export function releasableMasks(doc: CFDocument, ids: readonly string[]): string[] {
+	const out = new Set<string>();
+	for (const id of new Set(ids)) {
+		const location = findNode(doc, id);
+		if (!location) continue;
+		if (location.node.mask !== undefined && !isLockedInDocument(doc, id) && topLevelSelection(doc, ids).includes(id)) out.add(id);
+		for (const masked of nodesMaskedBy(doc, id)) if (!isLockedInDocument(doc, masked)) out.add(masked);
+	}
+	const order: string[] = [];
+	for (const { node } of iterateNodes(doc)) if (out.has(node.id)) order.push(node.id);
+	return order;
+}
+
+/**
+ * Release the masks of the selection (see {@link releasableMasks}): one
+ * transaction labelled {@link RELEASE_MASK_LABEL}. The former mask targets
+ * stay in the document and are drawn again.
+ * @returns The unmasked ids, or `null` when nothing changed.
+ */
+export function releaseSelectionMask(store: DocumentStore, ids: readonly string[]): string[] | null {
+	const released = releasableMasks(store.get(), ids);
+	if (released.length === 0) return null;
+	clearMask(store, released, { label: RELEASE_MASK_LABEL });
+	return released;
 }

@@ -1,5 +1,7 @@
 import {
 	PathDataError,
+	colorAdjustmentMatrix,
+	isNeutralFilter,
 	layoutText,
 	nodeIntrinsicSize,
 	parsePathData,
@@ -12,6 +14,7 @@ import {
 	type Filter as DocFilter,
 	type ImageNode,
 	type Node,
+	type NodeState,
 	type Paint,
 	type PathCommand,
 	type Stroke,
@@ -30,6 +33,7 @@ import {
 	FillGradient,
 	Graphics,
 	GraphicsPath,
+	Matrix,
 	Rectangle,
 	Sprite,
 	Text,
@@ -42,6 +46,7 @@ import {
 	type TextStyleFontWeight
 } from 'pixi.js';
 import type { AssetCache } from './assets.js';
+import { ChromaKeyFilter } from './chroma-key.js';
 import { parseHexColor } from './color.js';
 import { clampCornerRadius, linearGradientLine, placeImage, shapeVertices } from './geometry.js';
 import { sanitizeFontFamily } from './measure.js';
@@ -97,7 +102,23 @@ export interface NodeEntry {
 	width: number;
 	height: number;
 	children: NodeEntry[];
+	/** The enclosing group's entry; `undefined` for a direct layer child. */
+	parent: NodeEntry | undefined;
+	/**
+	 * The node's built filters in document order (neutral ones are never built).
+	 * The container carries them, except while the node is a mask target (the
+	 * renderer then detaches them: a mask target's filters do not apply).
+	 */
+	filters: Filter[];
+	/** Blur filters whose strength is re-sampled and rescaled every frame. */
 	blurs: { filter: BlurFilter; strength: Animatable<number> }[];
+	/** Drop shadows whose offset and blur are rescaled every frame. */
+	shadows: { filter: DropShadowFilter; blur: number; offsetX: number; offsetY: number }[];
+	/**
+	 * Node-local px to output (render target) px, as of the last
+	 * `applyNodeState`: filter lengths are node-local and go through it.
+	 */
+	world: Matrix;
 	text?: TextContent;
 	owned: Disposable[];
 	/** Every Pixi `Text` under this node (not under child entries), for resolution changes. */
@@ -222,46 +243,115 @@ function graphicsPath(commands: readonly PathCommand[]): GraphicsPath {
 	return path;
 }
 
-/** Build the colour filters of a node. Blur strengths are re-sampled per frame by the caller. */
+/**
+ * Release a filter built by {@link buildFilters} with the sub-filters PixiJS
+ * does not destroy itself (the two passes of a `BlurFilter`, the blur and
+ * copy passes of a `DropShadowFilter`).
+ */
+function disposeFilter(filter: Filter): void {
+	if (filter instanceof BlurFilter) {
+		filter.blurXFilter.destroy();
+		filter.blurYFilter.destroy();
+	} else if (filter instanceof DropShadowFilter) {
+		const inner = filter as unknown as { _blurFilter?: Filter; _basePass?: Filter };
+		inner._blurFilter?.destroy();
+		inner._basePass?.destroy();
+	}
+	filter.destroy();
+}
+
+/** Straight `0..1` r, g, b of a document colour. */
+function rgbUnit(color: string): [number, number, number] {
+	const { rgb } = parseHexColor(color);
+	return [((rgb >> 16) & 0xff) / 255, ((rgb >> 8) & 0xff) / 255, (rgb & 0xff) / 255];
+}
+
+/**
+ * Build the PixiJS filters of a node in document order (core `Filter`).
+ * Neutral filters (core `isNeutralFilter`) are not built. Every filter runs
+ * at the render target's resolution (`'inherit'`), so scaled exports stay
+ * sharp. Blur strengths and drop-shadow offsets and blurs are node-local px:
+ * {@link applyNodeState} samples and scales them every frame.
+ */
 function buildFilters(filters: readonly DocFilter[] | undefined, entry: NodeEntry): Filter[] {
 	const out: Filter[] = [];
 	for (const filter of filters ?? []) {
+		if (isNeutralFilter(filter)) continue;
 		switch (filter.type) {
 			case 'blur': {
-				const blur = new BlurFilter({ strength: sampleNumber(filter.strength, 0) });
+				const blur = new BlurFilter({ strength: sampleNumber(filter.strength, 0), resolution: 'inherit' });
 				entry.blurs.push({ filter: blur, strength: filter.strength });
 				out.push(blur);
 				break;
 			}
-			case 'color': {
-				const matrix = new ColorMatrixFilter();
-				if (filter.brightness !== undefined) matrix.brightness(filter.brightness, true);
-				if (filter.contrast !== undefined) matrix.contrast(filter.contrast, true);
-				if (filter.saturation !== undefined) matrix.saturate(filter.saturation, true);
-				if (filter.hue !== undefined) matrix.hue(filter.hue, true);
-				out.push(matrix);
-				break;
-			}
+			case 'color':
 			case 'color_matrix': {
-				const matrix = new ColorMatrixFilter();
-				matrix.matrix = [...filter.matrix] as ColorMatrixFilter['matrix'];
+				const matrix = new ColorMatrixFilter({ resolution: 'inherit' });
+				matrix.matrix = (filter.type === 'color' ? colorAdjustmentMatrix(filter) : [...filter.matrix]) as ColorMatrixFilter['matrix'];
 				out.push(matrix);
 				break;
 			}
 			case 'drop_shadow': {
-				const { rgb } = parseHexColor(filter.color);
-				out.push(
-					new DropShadowFilter({ color: rgb, alpha: filter.alpha, blur: filter.blur, offset: { x: filter.offsetX, y: filter.offsetY } })
-				);
+				const { rgb, alpha } = parseHexColor(filter.color);
+				const shadow = new DropShadowFilter({
+					color: rgb,
+					alpha: filter.alpha * alpha,
+					blur: filter.blur,
+					offset: { x: filter.offsetX, y: filter.offsetY },
+					resolution: 'inherit' as unknown as number
+				});
+				entry.shadows.push({ filter: shadow, blur: filter.blur, offsetX: filter.offsetX, offsetY: filter.offsetY });
+				out.push(shadow);
 				break;
 			}
 			case 'chroma_key':
-				warnOnce('chroma_key', 'the chroma_key filter is not supported yet (milestone 1); ignoring it');
+				out.push(
+					new ChromaKeyFilter({ keyColor: rgbUnit(filter.color), similarity: filter.similarity, smoothness: filter.smoothness, spill: filter.spill })
+				);
 				break;
 		}
 	}
-	for (const filter of out) entry.owned.push(filter);
+	for (const filter of out) entry.owned.push({ destroy: () => disposeFilter(filter) });
 	return out;
+}
+
+/**
+ * Scale the length-valued filter parameters of `entry` (node-local px) by
+ * its current world matrix `m` (node px to output px), see core `Filter`:
+ * a blur radius `s` becomes `s * |(a, c)|` horizontally and `s * |(b, d)|`
+ * vertically (the extents of a transformed circle, exact for any uniform
+ * scale and rotation); a drop-shadow offset is transformed by the linear
+ * part of `m` (it turns with the node); a drop-shadow blur is multiplied by
+ * `sqrt(|det m|)`. A filter that comes out with nothing to do is disabled.
+ */
+function scaleFilters(entry: NodeEntry, localMs: number): void {
+	const m = entry.world;
+	if (entry.blurs.length > 0) {
+		const kx = Math.hypot(m.a, m.c);
+		const ky = Math.hypot(m.b, m.d);
+		for (const blur of entry.blurs) {
+			const strength = sampleNumber(blur.strength, localMs);
+			const x = strength * kx;
+			const y = strength * ky;
+			if (blur.filter.strengthX !== x) blur.filter.strengthX = x;
+			if (blur.filter.strengthY !== y) blur.filter.strengthY = y;
+			blur.filter.enabled = x > 0 || y > 0;
+		}
+	}
+	if (entry.shadows.length > 0) {
+		const k = Math.sqrt(Math.abs(m.a * m.d - m.b * m.c));
+		for (const shadow of entry.shadows) {
+			const x = m.a * shadow.offsetX + m.c * shadow.offsetY;
+			const y = m.b * shadow.offsetX + m.d * shadow.offsetY;
+			const blur = shadow.blur * k;
+			if (shadow.filter.offsetX !== x || shadow.filter.offsetY !== y) shadow.filter.offset = { x, y };
+			if (shadow.filter.blur !== blur) shadow.filter.blur = blur;
+			// pixi-filters' Kawase pass still samples +-0.5 logical px at blur 0, which
+			// softens a hard shadow edge; a zero pixel size makes blur 0 exact.
+			const pixelSize = blur > 0 ? 1 : 0;
+			if (shadow.filter.pixelSizeX !== pixelSize) shadow.filter.pixelSize = pixelSize;
+		}
+	}
 }
 
 function pixiTextStyle(style: TextStyle): PixiTextStyle {
@@ -406,7 +496,7 @@ function buildContent(node: Node, entry: NodeEntry, context: BuildContext): void
 	switch (node.type) {
 		case 'group':
 			for (const child of node.children) {
-				const childEntry = buildNode(child, context);
+				const childEntry = buildNode(child, context, entry);
 				entry.children.push(childEntry);
 				entry.container.addChild(childEntry.container);
 			}
@@ -477,7 +567,7 @@ function buildContent(node: Node, entry: NodeEntry, context: BuildContext): void
  * procedural -> a placeholder rect; audio -> nothing. Missing or failed
  * assets draw the placeholder. Masks are linked later by the renderer.
  */
-export function buildNode(node: Node, context: BuildContext): NodeEntry {
+export function buildNode(node: Node, context: BuildContext, parent?: NodeEntry): NodeEntry {
 	const container = new Container({ label: node.id });
 	const size = nodeIntrinsicSize(node);
 	const entry: NodeEntry = {
@@ -486,7 +576,11 @@ export function buildNode(node: Node, context: BuildContext): NodeEntry {
 		width: size.width,
 		height: size.height,
 		children: [],
+		parent,
+		filters: [],
 		blurs: [],
+		shadows: [],
+		world: new Matrix(),
 		owned: [],
 		texts: new Set()
 	};
@@ -495,8 +589,8 @@ export function buildNode(node: Node, context: BuildContext): NodeEntry {
 		if (node.blendMode === 'overlay') registerOverlayBlend();
 		container.blendMode = BLEND[node.blendMode];
 	}
-	const filters = buildFilters(node.filters, entry);
-	if (filters.length > 0) container.filters = filters;
+	entry.filters = buildFilters(node.filters, entry);
+	if (entry.filters.length > 0) container.filters = entry.filters;
 	context.register(entry);
 	return entry;
 }
@@ -507,10 +601,26 @@ const DEG_TO_RAD = Math.PI / 180;
  * Apply the evaluated state of `entry` (and its subtree) at scene-local
  * `localMs`, using core `resolveNodeState`: position, scale, rotation and
  * skew (degrees -> radians), pivot = anchor * intrinsic size, alpha =
- * opacity, visible. Blur strengths are re-sampled and text runs follow the
- * typewriter count. Pure function of the document and `localMs`.
+ * opacity, visible. `parent` maps the parent's px to output px (for a layer
+ * child: the scene camera); the node's own world matrix is kept in
+ * `entry.world` and scales its filters (see `scaleFilters`). Blur strengths
+ * are re-sampled and text runs follow the typewriter count. Pure function of
+ * the document, `localMs` and `parent`.
  */
-export function applyNodeState(entry: NodeEntry, localMs: number, sceneDurationMs: number): void {
+export function applyNodeState(entry: NodeEntry, localMs: number, sceneDurationMs: number, parent: Matrix): void {
+	const state = applyNodeTransform(entry, localMs, sceneDurationMs, parent);
+	if (!state.visible) return;
+	scaleFilters(entry, localMs);
+	if (entry.text) updateText(entry, state.visibleChars);
+	for (const child of entry.children) applyNodeState(child, localMs, sceneDurationMs, entry.world);
+}
+
+/**
+ * Transform, alpha and visibility of one entry (not its children), and its
+ * world matrix from `parent`. Mask targets inside hidden groups need this
+ * too, since `applyNodeState` stops at an invisible node.
+ */
+export function applyNodeTransform(entry: NodeEntry, localMs: number, sceneDurationMs: number, parent: Matrix): NodeState {
 	const state = resolveNodeState(entry.node, localMs, sceneDurationMs);
 	const container = entry.container;
 	container.position.set(state.x, state.y);
@@ -520,10 +630,9 @@ export function applyNodeState(entry: NodeEntry, localMs: number, sceneDurationM
 	container.pivot.set(state.anchorX * entry.width, state.anchorY * entry.height);
 	container.alpha = state.opacity;
 	container.visible = state.visible;
-	if (!state.visible) return;
-	for (const blur of entry.blurs) blur.filter.strength = sampleNumber(blur.strength, localMs);
-	if (entry.text) updateText(entry, state.visibleChars);
-	for (const child of entry.children) applyNodeState(child, localMs, sceneDurationMs);
+	container.updateLocalTransform();
+	entry.world.copyFrom(parent).append(container.localTransform);
+	return state;
 }
 
 /**

@@ -11,6 +11,7 @@ import {
 	TIMED_TRANSITION_KINDS,
 	TRANSITION_DIRECTIONS,
 	type CFDocument,
+	type Filter,
 	type Layer,
 	type Node
 } from './types.js';
@@ -67,22 +68,45 @@ const stroke = z.object({
 	join: z.enum(['miter', 'round']).optional()
 });
 
-const filter = z.discriminatedUnion('type', [
-	z.object({ type: z.literal('blur'), strength: animatable(z.number().min(0)) }),
+/** Most filters one node may carry. */
+export const MAX_FILTERS = 8;
+/** Largest blur radius of `blur.strength` and `drop_shadow.blur`, px (node-local units). */
+export const MAX_FILTER_BLUR = 1000;
+/** Largest absolute `drop_shadow.offsetX` / `offsetY`, px (node-local units). */
+export const MAX_FILTER_OFFSET = MAX_CANVAS_SIDE * 4;
+/**
+ * Accepted `[min, max]` of each `color` filter field (see `Filter` in types.ts
+ * for the meaning; the neutral values are brightness 1, the others 0).
+ */
+export const COLOR_FILTER_RANGES: Readonly<Record<'brightness' | 'contrast' | 'saturation' | 'hue', readonly [number, number]>> = Object.freeze({
+	brightness: [0, 10],
+	contrast: [-1, 10],
+	saturation: [-1, 10],
+	hue: [-360, 360]
+});
+
+const blurRadius = z.number().min(0).max(MAX_FILTER_BLUR);
+const filterOffset = z.number().min(-MAX_FILTER_OFFSET).max(MAX_FILTER_OFFSET);
+const colorField = (key: keyof typeof COLOR_FILTER_RANGES) =>
+	z.number().min(COLOR_FILTER_RANGES[key][0]).max(COLOR_FILTER_RANGES[key][1]).optional();
+
+/** One node filter (zod). The editing commands validate filters with it. */
+export const filterSchema: z.ZodType<Filter> = z.discriminatedUnion('type', [
+	z.object({ type: z.literal('blur'), strength: animatable(blurRadius) }),
 	z.object({
 		type: z.literal('color'),
-		brightness: finite.optional(),
-		contrast: finite.optional(),
-		saturation: finite.optional(),
-		hue: finite.optional()
+		brightness: colorField('brightness'),
+		contrast: colorField('contrast'),
+		saturation: colorField('saturation'),
+		hue: colorField('hue')
 	}),
 	z.object({ type: z.literal('color_matrix'), matrix: z.array(finite).length(20) }),
 	z.object({
 		type: z.literal('drop_shadow'),
 		color,
-		blur: z.number().min(0),
-		offsetX: finite,
-		offsetY: finite,
+		blur: blurRadius,
+		offsetX: filterOffset,
+		offsetY: filterOffset,
 		alpha: unit
 	}),
 	z.object({ type: z.literal('chroma_key'), color, similarity: unit, smoothness: unit, spill: unit })
@@ -114,7 +138,7 @@ const nodeBase = {
 	}),
 	opacity: animatable(unit),
 	blendMode: z.enum(BLEND_MODES).optional(),
-	filters: z.array(filter).max(8).optional(),
+	filters: z.array(filterSchema).max(MAX_FILTERS).optional(),
 	mask: z.object({ nodeId: id, inverse: z.boolean().optional() }).optional(),
 	clip: z.object({ startMs: ms, durationMs: ms.min(1) }).optional(),
 	effects: z.array(effect).max(8).optional()

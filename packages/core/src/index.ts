@@ -1,9 +1,14 @@
 export * from './types.js';
 export {
+	COLOR_FILTER_RANGES,
 	documentJsonSchema,
 	documentSchema,
+	filterSchema,
 	parseDocument,
 	MAX_CANVAS_SIDE,
+	MAX_FILTERS,
+	MAX_FILTER_BLUR,
+	MAX_FILTER_OFFSET,
 	MAX_NODE_DEPTH,
 	MAX_SCENES,
 	MAX_SCENE_DURATION_MS,

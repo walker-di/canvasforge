@@ -1,5 +1,5 @@
-import { MAX_NODE_DEPTH, MAX_SCENE_DURATION_MS, MIN_SCENE_DURATION_MS } from '../schema.js';
-import type { Animatable, CFDocument, Easing, GroupNode, Keyframe, Layer, Node, NodeTransform, Scene } from '../types.js';
+import { MAX_FILTERS, MAX_NODE_DEPTH, MAX_SCENE_DURATION_MS, MIN_SCENE_DURATION_MS, filterSchema } from '../schema.js';
+import type { Animatable, CFDocument, Easing, Filter, GroupNode, Keyframe, Layer, Node, NodeTransform, Scene } from '../types.js';
 import { findLayer, findNode, findScene, iterateNodes, type NodeLocation } from './find.js';
 import { cloneJson, createId, remapNodeIds } from './ids.js';
 import type { CFDraft, DocumentStore } from './store.js';
@@ -585,11 +585,13 @@ export function removeNodes(store: DocumentStore, ids: string[]): void {
  * Removing `visible`, `locked`, `transform`, `opacity` or a `transform` field is refused,
  * and so is setting them to `null` or the wrong shape: `visible` / `locked` must be
  * booleans, `opacity` and every `transform` field a number or `{ keyframes }`, and
- * `transform` a plain object.
+ * `transform` a plain object. `filters` is validated like {@link setFilters}
+ * (schema ranges, at most `MAX_FILTERS`), and `mask` (after the one-level merge)
+ * like {@link setMask}: `{ nodeId, inverse? }` whose target passes {@link maskBlocker}.
  *
  * Label `opts.label ?? "set-props"`, target `opts.target ?? id`, so rapid
  * edits of one node (dragging a slider) coalesce into one undo step.
- * @throws CommandError `not_found` or `invalid`.
+ * @throws CommandError `not_found` (node, or mask target) or `invalid`.
  */
 export function setNodeProps(
 	store: DocumentStore,
@@ -604,6 +606,8 @@ export function setNodeProps(
 	}
 	checkPatch(patch, ['children'], REQUIRED_NODE_KEYS, 'node field');
 	checkNodeFields(patch);
+	if (patch['filters'] !== undefined) checkFilters(patch['filters']);
+	if (patch['mask'] !== undefined) checkMaskPatch(store.get(), id, current['mask'], patch['mask']);
 	store.transact(
 		opts.label ?? 'set-props',
 		(draft) => {
@@ -668,7 +672,10 @@ export function sendBackward(store: DocumentStore, id: string): void {
  * node has left its old place (`0..length`); default appends on top.
  * The node keeps its transform values (they become relative to the new parent).
  * When it changes scene, masks that would point across scenes are cleared
- * (masks must reference a node of the same scene). Label `move-node`.
+ * (masks must reference a node of the same scene). When the move puts a mask
+ * target inside a group that it masks (a target can never be a descendant of
+ * its masked node, see `NodeMask`), that group's mask is cleared in the same
+ * step. Label `move-node`.
  * @throws CommandError `not_found`, or `invalid` (moving into itself or a
  * descendant, too deep, bad index, parent mismatch).
  */
@@ -694,11 +701,17 @@ export function moveNode(store: DocumentStore, id: string, parent: NodeParent, i
 		for (const item of subtree(location.node)) keep.add(item.id);
 		moved = withoutMasks(location.node, (targetId) => keep.has(targetId));
 	}
+	const movedIds = new Set([...subtree(location.node)].map((item) => item.id));
+	const unmask = target.groupChain.filter((groupId) => {
+		const mask = findNode(doc, groupId)?.node.mask;
+		return mask !== undefined && movedIds.has(mask.nodeId);
+	});
 	store.transact('move-node', (draft) => {
 		const root = draftDoc(draft);
 		parentChildrenAt(root, location).splice(location.index, 1);
 		draftChildren(root, target).splice(at, 0, moved);
 		if (crossScene) sweepMasks(root, [location.sceneIndex]);
+		for (const groupId of unmask) delete (findNode(root, groupId)!.node as unknown as AnyRecord)['mask'];
 	});
 }
 
@@ -933,4 +946,241 @@ export function removeKeyframe(store: DocumentStore, nodeId: string, property: A
 		},
 		{ target: `${nodeId}:${property}` }
 	);
+}
+
+// ---------------------------------------------------------------------------
+// Filters (CF-205)
+
+/** Validate a filter list (schema of `NodeBase.filters`); `invalid` with the first issue otherwise. Returns a deep copy. */
+function checkFilters(filters: unknown): Filter[] {
+	if (!Array.isArray(filters)) fail('invalid', 'filters must be an array');
+	if (filters.length > MAX_FILTERS) fail('invalid', `a node has at most ${MAX_FILTERS} filters, got ${filters.length}`);
+	for (const [index, filter] of filters.entries()) {
+		const result = filterSchema.safeParse(filter);
+		if (!result.success) {
+			const issue = result.error.issues[0]!;
+			const where = issue.path.length > 0 ? `.${issue.path.join('.')}` : '';
+			fail('invalid', `filter ${index}${where}: ${issue.message}`);
+		}
+	}
+	return cloneJson(filters as Filter[]);
+}
+
+/** `target` makes consecutive edits coalesce (slider drags); discrete edits pass `undefined`. */
+function writeFilters(store: DocumentStore, location: NodeLocation, filters: Filter[], label: string, target: string | undefined): void {
+	store.transact(
+		label,
+		(draft) => {
+			const node = getAt(draft, location.path) as AnyRecord;
+			if (filters.length === 0) delete node['filters'];
+			else node['filters'] = filters;
+		},
+		{ target }
+	);
+}
+
+function currentFilters(location: NodeLocation): Filter[] {
+	return [...(location.node.filters ?? [])];
+}
+
+function checkFilterIndex(filters: readonly Filter[], index: number, nodeId: string): void {
+	if (!Number.isInteger(index) || index < 0 || index >= filters.length) {
+		fail('not_found', `node "${nodeId}" has no filter at index ${index} (it has ${filters.length})`);
+	}
+}
+
+/**
+ * Replace the filter list of a node (`[]` removes the `filters` key). Every
+ * filter is validated against the schema (ranges in `Filter`, at most
+ * `MAX_FILTERS`). Label `set-filters`, target the node id, so repeated
+ * edits of one node in quick succession coalesce.
+ * @throws CommandError `not_found` or `invalid`.
+ */
+export function setFilters(store: DocumentStore, nodeId: string, filters: readonly Filter[]): void {
+	const location = requireNode(store.get(), nodeId);
+	writeFilters(store, location, checkFilters(filters), 'set-filters', nodeId);
+}
+
+/**
+ * Insert a filter at `index` (`0..length`; default appends, i.e. applied
+ * last). Label `add-filter`, no target: every call is its own undo entry.
+ * @returns The index of the new filter.
+ * @throws CommandError `not_found`, or `invalid` (bad filter, bad index, more than `MAX_FILTERS`).
+ */
+export function addFilter(store: DocumentStore, nodeId: string, filter: Filter, index?: number): number {
+	const location = requireNode(store.get(), nodeId);
+	const filters = currentFilters(location);
+	const at = index ?? filters.length;
+	checkIndex(at, filters.length, 'filter index');
+	filters.splice(at, 0, filter);
+	writeFilters(store, location, checkFilters(filters), 'add-filter', undefined);
+	return at;
+}
+
+/**
+ * Merge `patch` into the filter at `index` (`undefined` removes an optional
+ * field, e.g. `{ hue: undefined }`). The filter keeps its `type`: a patch
+ * naming another type is refused (replace the list with {@link setFilters}).
+ * Label `update-filter`, target `"<nodeId>:filters.<index>"`, so dragging a
+ * slider coalesces into one undo step.
+ * @throws CommandError `not_found` (node or index) or `invalid` (type change, out-of-range value).
+ */
+export function updateFilter(store: DocumentStore, nodeId: string, index: number, patch: Record<string, unknown>): void {
+	const location = requireNode(store.get(), nodeId);
+	const filters = currentFilters(location);
+	checkFilterIndex(filters, index, nodeId);
+	const current = filters[index]! as unknown as AnyRecord;
+	if ('type' in patch && patch['type'] !== current['type']) fail('invalid', `filter ${index} is "${String(current['type'])}"; its type cannot change`);
+	const merged: AnyRecord = { ...current };
+	for (const [key, value] of Object.entries(patch)) {
+		if (value === undefined) delete merged[key];
+		else merged[key] = value;
+	}
+	filters[index] = merged as unknown as Filter;
+	writeFilters(store, location, checkFilters(filters), 'update-filter', `${nodeId}:filters.${index}`);
+}
+
+/**
+ * Remove the filter at `index`; removing the last one removes the `filters`
+ * key. Label `remove-filter`, no target: every call is its own undo entry.
+ * @throws CommandError `not_found` (node or index).
+ */
+export function removeFilter(store: DocumentStore, nodeId: string, index: number): void {
+	const location = requireNode(store.get(), nodeId);
+	const filters = currentFilters(location);
+	checkFilterIndex(filters, index, nodeId);
+	filters.splice(index, 1);
+	writeFilters(store, location, cloneJson(filters), 'remove-filter', undefined);
+}
+
+// ---------------------------------------------------------------------------
+// Masks (CF-205, RF-09)
+
+/**
+ * Why `nodeId` cannot be masked by `targetId` (see `NodeMask` for the rules):
+ * - `node-not-found` / `target-not-found`: no such node;
+ * - `other-scene`: the target is in another scene;
+ * - `self`: the node would mask itself;
+ * - `ancestor` / `descendant`: the target is an ancestor group / a descendant of the node;
+ * - `target-type`: the target is not a `shape` or `path` node;
+ * - `target-masked`: the target has a mask of its own (masks never chain);
+ * - `node-is-mask`: the node is already another node's mask target (it is not drawn, so masking it would do nothing).
+ */
+export type MaskBlocker =
+	| 'node-not-found'
+	| 'target-not-found'
+	| 'other-scene'
+	| 'self'
+	| 'ancestor'
+	| 'descendant'
+	| 'target-type'
+	| 'target-masked'
+	| 'node-is-mask';
+
+/** Ids of the nodes (any scene) whose mask targets `targetId`, in paint order. */
+export function nodesMaskedBy(doc: CFDocument, targetId: string): string[] {
+	const ids: string[] = [];
+	for (const { node } of iterateNodes(doc)) if (node.mask?.nodeId === targetId) ids.push(node.id);
+	return ids;
+}
+
+/**
+ * Whether `nodeId` may get `mask: { nodeId: targetId }` in `doc`: `null`
+ * when it may, otherwise the first rule it breaks ({@link MaskBlocker}).
+ * Locks are not checked (the commands edit locked nodes like `setNodeProps`;
+ * selection commands skip them).
+ */
+export function maskBlocker(doc: CFDocument, nodeId: string, targetId: string): MaskBlocker | null {
+	const node = findNode(doc, nodeId);
+	if (!node) return 'node-not-found';
+	const target = findNode(doc, targetId);
+	if (!target) return 'target-not-found';
+	if (node.sceneIndex !== target.sceneIndex) return 'other-scene';
+	if (nodeId === targetId) return 'self';
+	if (node.groupPath.includes(targetId)) return 'ancestor';
+	if (target.groupPath.includes(nodeId)) return 'descendant';
+	if (target.node.type !== 'shape' && target.node.type !== 'path') return 'target-type';
+	if (target.node.mask !== undefined) return 'target-masked';
+	if (nodesMaskedBy(doc, nodeId).length > 0) return 'node-is-mask';
+	return null;
+}
+
+const MASK_BLOCKER_TEXT: Readonly<Record<MaskBlocker, string>> = {
+	'node-not-found': 'not found',
+	'target-not-found': 'the mask target does not exist',
+	'other-scene': 'the mask target is in another scene',
+	self: 'a node cannot mask itself',
+	ancestor: 'the mask target is one of its groups',
+	descendant: 'the mask target is inside it',
+	'target-type': 'the mask target must be a shape or path node',
+	'target-masked': 'the mask target has a mask of its own',
+	'node-is-mask': 'it is the mask target of another node'
+};
+
+/** Validate a `mask` patch of {@link setNodeProps}: the merged mask must be `{ nodeId, inverse? }` passing {@link maskBlocker}. */
+function checkMaskPatch(doc: CFDocument, id: string, existing: unknown, patch: unknown): void {
+	if (!isPlainObject(patch)) fail('invalid', 'node "mask" must be an object { nodeId, inverse? }');
+	const merged: AnyRecord = isPlainObject(existing) ? { ...existing } : {};
+	for (const [key, value] of Object.entries(patch)) {
+		if (value === undefined) delete merged[key];
+		else merged[key] = value;
+	}
+	const targetId = merged['nodeId'];
+	if (typeof targetId !== 'string') fail('invalid', 'mask "nodeId" must be a string');
+	if (merged['inverse'] !== undefined && typeof merged['inverse'] !== 'boolean') fail('invalid', 'mask "inverse" must be a boolean');
+	const blocker = maskBlocker(doc, id, targetId);
+	if (blocker === 'target-not-found') fail('not_found', `mask target "${targetId}" not found`);
+	if (blocker !== null) fail('invalid', `node "${id}" cannot be masked by "${targetId}": ${MASK_BLOCKER_TEXT[blocker]}`);
+}
+
+function asIdList(ids: string | readonly string[]): string[] {
+	return [...new Set(typeof ids === 'string' ? [ids] : ids)];
+}
+
+/**
+ * Mask every node of `nodeIds` with the shape or path `targetId`
+ * (`mask: { nodeId: targetId }`, plus `inverse: true` when asked; an
+ * existing mask is replaced). All in one transaction; label
+ * `options.label ?? "set-mask"`. Each node is checked with
+ * {@link maskBlocker} first; one failure refuses the whole command.
+ * @throws CommandError `not_found` (a node or the target is missing),
+ * `invalid` (any other {@link MaskBlocker}, or an empty list).
+ */
+export function setMask(
+	store: DocumentStore,
+	nodeIds: string | readonly string[],
+	targetId: string,
+	options: { inverse?: boolean; label?: string } = {}
+): void {
+	const doc = store.get();
+	const ids = asIdList(nodeIds);
+	if (ids.length === 0) fail('invalid', 'setMask needs at least one node');
+	const locations: NodeLocation[] = [];
+	for (const id of ids) {
+		const blocker = maskBlocker(doc, id, targetId);
+		if (blocker === 'node-not-found') fail('not_found', `node "${id}" not found`);
+		if (blocker === 'target-not-found') fail('not_found', `mask target "${targetId}" not found`);
+		if (blocker !== null) fail('invalid', `node "${id}" cannot be masked by "${targetId}": ${MASK_BLOCKER_TEXT[blocker]}`);
+		locations.push(findNode(doc, id)!);
+	}
+	const mask = options.inverse === true ? { nodeId: targetId, inverse: true } : { nodeId: targetId };
+	store.transact(options.label ?? 'set-mask', (draft) => {
+		for (const location of locations) (getAt(draft, location.path) as AnyRecord)['mask'] = { ...mask };
+	});
+}
+
+/**
+ * Remove the mask of every node of `nodeIds` (nodes without one are left
+ * alone). One transaction; label `options.label ?? "clear-mask"`.
+ * @throws CommandError `not_found` when any id is missing (nothing changes).
+ */
+export function clearMask(store: DocumentStore, nodeIds: string | readonly string[], options: { label?: string } = {}): void {
+	const doc = store.get();
+	const locations = asIdList(nodeIds).map((id) => requireNode(doc, id));
+	store.transact(options.label ?? 'clear-mask', (draft) => {
+		for (const location of locations) {
+			const node = getAt(draft, location.path) as AnyRecord;
+			if ('mask' in node) delete node['mask'];
+		}
+	});
 }

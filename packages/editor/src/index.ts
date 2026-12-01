@@ -5,6 +5,7 @@ export {
 	NEW_SCENE_DURATION_MS,
 	createEditor,
 	type Editor,
+	type EditorCommands,
 	type EditorEvents,
 	type EditorExport,
 	type EditorMode,
@@ -22,6 +23,11 @@ export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
 // renderer-pixi is re-exported here.
 export {
 	CommandError,
+	COLOR_FILTER_RANGES,
+	FILTER_TYPES,
+	MAX_FILTERS,
+	MAX_FILTER_BLUR,
+	MAX_FILTER_OFFSET,
 	MAX_FONT_SIZE,
 	MIN_FONT_SIZE,
 	MIXED,
@@ -32,6 +38,8 @@ export {
 	TIMED_TRANSITION_KINDS,
 	findNode,
 	formatTimecode,
+	maskBlocker,
+	nodesMaskedBy,
 	frameCount,
 	frameToMs,
 	parseAnyVersion,
@@ -49,9 +57,12 @@ export {
 	type FrameScheduler,
 	type HistoryEntry,
 	type Id,
+	type Filter,
 	type Layer,
+	type MaskBlocker,
 	type Ms,
 	type Node,
+	type NodeMask,
 	type NormRect,
 	type ParseResult,
 	type PatchSource,
@@ -70,8 +81,12 @@ export {
 	type ValidationIssue
 } from '@canvasforge/core';
 export {
+	RELEASE_MASK_LABEL,
+	USE_AS_MASK_LABEL,
 	cropBlocker,
 	defaultInteractionMessages,
+	planUseAsMask,
+	releasableMasks,
 	type Interaction,
 	type InteractionGestureKind,
 	type InteractionMessageOverrides,
@@ -82,6 +97,7 @@ export {
 	type CropBlocker,
 	type KeyCommand,
 	type KeyLike,
+	type MaskPlan,
 	type SnapHook,
 	type SnapProposal,
 	TEXT_TOOLBAR_ATTR

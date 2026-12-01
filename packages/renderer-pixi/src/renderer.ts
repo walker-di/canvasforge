@@ -10,7 +10,7 @@ import {
 	type Scene,
 	type TextMeasurer
 } from '@canvasforge/core';
-import { Application, Container, Graphics, RenderTexture, Sprite, updateRenderGroupTransforms } from 'pixi.js';
+import { Application, Container, Graphics, RenderTexture, Sprite, updateRenderGroupTransforms, type Matrix } from 'pixi.js';
 import { AssetCache, type AssetError } from './assets.js';
 import { parseHexColor } from './color.js';
 import { createBrowserFontLoader, fontRequestKey, type AssetLoader, type FontLoader, type FontRequest } from './fonts.js';
@@ -18,6 +18,7 @@ import { cameraTransform } from './geometry.js';
 import { createCanvasMeasurer } from './measure.js';
 import {
 	applyNodeState,
+	applyNodeTransform,
 	buildNode,
 	destroyEntry,
 	resolveImageAssetId,
@@ -162,8 +163,9 @@ export interface Renderer {
 	 * decision D8). A hidden group hides its children. Unknown ids are kept
 	 * and apply once such a node exists. Replaces the previous set; pass an
 	 * empty list to show them again. Takes effect from the next render (the
-	 * caller re-renders). Hiding a node that is another node's mask target
-	 * also affects that mask while it is hidden.
+	 * caller re-renders). Mask targets are never drawn as content, so hiding
+	 * one changes nothing: its mask still applies. (A hidden group still hides
+	 * a mask target inside it.)
 	 */
 	setHiddenNodes(ids: Iterable<string>): void;
 	/** Ids hidden by {@link Renderer.setHiddenNodes} (a copy). */
@@ -196,6 +198,8 @@ interface SceneEntry {
 	layerOrder: string[];
 	/** Layers holding mask targets used from another layer, and the layers that use them. */
 	crossMasks: { targets: Set<LayerEntry>; masked: Set<LayerEntry> };
+	/** Entries currently linked as a mask target (never drawn as content). */
+	maskTargets: Set<NodeEntry>;
 }
 
 interface Targets {
@@ -238,6 +242,29 @@ function referencedAssets(doc: CFDocument): Set<string> {
 		}
 	}
 	return ids;
+}
+
+/** Whether `inner` is `outer` or below it in the entry tree. */
+function isInside(inner: NodeEntry, outer: NodeEntry): boolean {
+	for (let item: NodeEntry | undefined = inner; item; item = item.parent) if (item === outer) return true;
+	return false;
+}
+
+/**
+ * Bring a mask target and its groups up to date for this frame, even when a
+ * hidden group stopped {@link applyNodeState} above it (its visibility then
+ * still hides the mask, as core `NodeMask` says), and make its opacity and
+ * its groups' opacity irrelevant: a stencil mask with alpha 0 would draw nothing.
+ */
+function syncMaskTarget(target: NodeEntry, localMs: number, sceneDurationMs: number, root: Matrix): void {
+	const chain: NodeEntry[] = [];
+	for (let item: NodeEntry | undefined = target; item; item = item.parent) chain.unshift(item);
+	let parent = root;
+	for (const item of chain) {
+		applyNodeTransform(item, localMs, sceneDurationMs, parent);
+		parent = item.world;
+	}
+	target.container.alpha = 1;
 }
 
 /** Straight-alpha copy of premultiplied RGBA. */
@@ -410,6 +437,7 @@ class PixiRenderer implements Renderer {
 		for (const layer of entry.layers.values()) {
 			for (const top of layer.nodes.values()) for (const item of walkEntries(top)) if (item.container.mask) item.container.mask = null;
 		}
+		entry.maskTargets.clear();
 	}
 
 	private destroyNodeEntry(entry: NodeEntry): void {
@@ -532,7 +560,16 @@ class PixiRenderer implements Renderer {
 		}
 	}
 
-	/** Point every `node.mask` at the display of its target in the same scene. */
+	/**
+	 * Point every `node.mask` at the display of its target in the same scene,
+	 * following core `NodeMask`. A mask is ignored (the node draws unmasked,
+	 * with one console warning per node) when its target is missing from the
+	 * scene, is the node itself, an ancestor or a descendant of it, or is not
+	 * a shape or path node. A linked target is never drawn as content: its
+	 * filters are detached and its own mask is ignored (masks never chain), so
+	 * a node that is a mask target is not masked itself. A node referenced as
+	 * a target only by such ignored chains is not drawn either.
+	 */
 	private linkMasks(entry: SceneEntry): void {
 		const local = new Map<string, NodeEntry>();
 		const layerOf = new Map<NodeEntry, LayerEntry>();
@@ -545,28 +582,51 @@ class PixiRenderer implements Renderer {
 			}
 		}
 		entry.crossMasks = { targets: new Set(), masked: new Set() };
+		entry.maskTargets.clear();
+		const links: [NodeEntry, NodeEntry, boolean][] = [];
+		const referenced = new Set<NodeEntry>();
 		for (const item of local.values()) {
+			if (!item.container.renderable) item.container.renderable = true;
 			const mask = item.node.mask;
 			if (!mask) continue;
 			const target = local.get(mask.nodeId);
-			if (!target || target === item) continue;
-			let ancestor: Container | null = item.container.parent;
-			let cyclic = false;
-			while (ancestor) {
-				if (ancestor === target.container) cyclic = true;
-				ancestor = ancestor.parent;
-			}
-			if (cyclic) {
-				warnOnce(`mask:${item.node.id}`, `node "${item.node.id}" cannot be masked by its own ancestor "${mask.nodeId}"`);
+			const id = item.node.id;
+			let problem: string | undefined;
+			if (!target) problem = `its mask target "${mask.nodeId}" is not in this scene`;
+			else if (target === item) problem = 'it cannot mask itself';
+			else if (isInside(item, target)) problem = `its mask target "${mask.nodeId}" is one of its groups`;
+			else if (isInside(target, item)) problem = `its mask target "${mask.nodeId}" is inside it`;
+			else if (target.node.type !== 'shape' && target.node.type !== 'path') problem = `its mask target "${mask.nodeId}" is not a shape or path node`;
+			if (problem !== undefined || !target) {
+				warnOnce(`mask:${id}`, `node "${id}" is drawn unmasked: ${problem ?? 'invalid mask'}`);
 				continue;
 			}
-			item.container.setMask({ mask: target.container, inverse: mask.inverse ?? false });
+			links.push([item, target, mask.inverse ?? false]);
+			referenced.add(target);
+		}
+		for (const [item, target, inverse] of links) {
+			if (referenced.has(item)) {
+				warnOnce(`mask-chain:${item.node.id}`, `node "${item.node.id}" is a mask target, so its own mask is ignored (masks never chain)`);
+				continue;
+			}
+			item.container.setMask({ mask: target.container, inverse });
+			entry.maskTargets.add(target);
 			const itemLayer = layerOf.get(item) as LayerEntry;
 			const targetLayer = layerOf.get(target) as LayerEntry;
 			if (itemLayer !== targetLayer) {
 				entry.crossMasks.targets.add(targetLayer);
 				entry.crossMasks.masked.add(itemLayer);
 			}
+		}
+		for (const item of local.values()) {
+			// A mask target draws only its coverage: no filters (restored once it is no longer a target).
+			const wanted = entry.maskTargets.has(item) ? [] : item.filters;
+			const current = item.container.filters ?? [];
+			if (current.length !== wanted.length || current.some((filter, index) => filter !== wanted[index])) {
+				item.container.filters = wanted.length > 0 ? wanted : null;
+			}
+			// Referenced only through an ignored chain: still a mask shape, so not content either.
+			if (referenced.has(item) && !entry.maskTargets.has(item)) item.container.renderable = false;
 		}
 		// Pixi toggles `includeInBuild` on mask targets without telling the target's render
 		// group, so an already-built layer would keep drawing (or keep hiding) the target.
@@ -608,7 +668,16 @@ class PixiRenderer implements Renderer {
 			const background = new Graphics();
 			const camera = new Container();
 			root.addChild(background, camera);
-			entry = { root, background, backgroundKey: '', camera, layers: new Map(), layerOrder: [], crossMasks: { targets: new Set(), masked: new Set() } };
+			entry = {
+				root,
+				background,
+				backgroundKey: '',
+				camera,
+				layers: new Map(),
+				layerOrder: [],
+				crossMasks: { targets: new Set(), masked: new Set() },
+				maskTargets: new Set()
+			};
 			this.scenes.set(scene.id, entry);
 		}
 		if (!this.sceneNeedsWork(scene, entry)) return entry;
@@ -725,6 +794,9 @@ class PixiRenderer implements Renderer {
 		const camera = cameraTransform(rect, size.width, size.height, this.width, this.height);
 		entry.camera.position.set(camera.x, camera.y);
 		entry.camera.scale.set(camera.scaleX, camera.scaleY);
+		entry.camera.updateLocalTransform();
+		// Layers have no transform: their children's parent space is the camera's.
+		const root = entry.camera.localTransform;
 		for (const layer of scene.layers) {
 			const layerEntry = entry.layers.get(layer.id) as LayerEntry;
 			layerEntry.container.alpha = layer.opacity;
@@ -732,13 +804,18 @@ class PixiRenderer implements Renderer {
 			// A hidden layer draws nothing, but mask targets in it still stencil other layers,
 			// so their state must follow this frame too.
 			if (!layerEntry.container.visible && !entry.crossMasks.targets.has(layerEntry)) continue;
-			for (const node of layer.children) applyNodeState(layerEntry.nodes.get(node.id) as NodeEntry, localMs, scene.durationMs);
+			for (const node of layer.children) applyNodeState(layerEntry.nodes.get(node.id) as NodeEntry, localMs, scene.durationMs, root);
+		}
+		for (const target of entry.maskTargets) {
+			// The mask is binary coverage: the target's (and its groups') opacity does not matter.
+			syncMaskTarget(target, localMs, scene.durationMs, root);
 		}
 		// After the frame's own visibility: a node of another retained scene may be hidden too, which
-		// is harmless, since each draw sets every node's visibility again before this.
+		// is harmless, since each draw sets every node's visibility again before this. Mask targets
+		// are not content, so hiding one changes nothing.
 		for (const id of this.hidden) {
 			const hiddenEntry = this.entries.get(id);
-			if (hiddenEntry) hiddenEntry.container.visible = false;
+			if (hiddenEntry && !entry.maskTargets.has(hiddenEntry)) hiddenEntry.container.visible = false;
 		}
 		this.syncCrossLayerMasks(entry);
 		this.app.renderer.render({ container: entry.root, target, clear: true, clearColor: [0, 0, 0, 0] });

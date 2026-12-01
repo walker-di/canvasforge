@@ -1,5 +1,5 @@
-import type { CFDocument, Rect, TextMeasurer } from '@canvasforge/core';
-import { mapPoint, placeScene, unmapPoint, type PlacedNode, type Point } from './geometry.js';
+import { sceneMasks, type CFDocument, type NodeMask, type Rect, type TextMeasurer } from '@canvasforge/core';
+import { mapPoint, placeScene, sceneInfo, unmapPoint, type PlacedNode, type Point } from './geometry.js';
 
 /** Options of {@link hitTest} and {@link marqueeHits}. */
 export interface HitTestOptions {
@@ -34,6 +34,61 @@ export function resolvePick(placed: PlacedNode, enteredGroupId: string | null | 
 		if (at >= 0) return path[at + 1] ?? placed.node.id;
 	}
 	return path[0] ?? placed.node.id;
+}
+
+/**
+ * Masks of a scene at an instant, for picking what is drawn (core
+ * `sceneMasks`): mask targets are never drawn, masked nodes only where their
+ * target covers (inverse: where it does not).
+ */
+interface MaskView {
+	readonly targets: ReadonlySet<string>;
+	readonly links: ReadonlyMap<string, NodeMask>;
+	readonly byId: ReadonlyMap<string, PlacedNode>;
+}
+
+/** The {@link MaskView} of a placed scene, or `null` when it has no masks (the common case costs nothing more). */
+function maskView(doc: CFDocument, sceneId: string, placed: readonly PlacedNode[]): MaskView | null {
+	const info = sceneInfo(doc, sceneId);
+	if (!info) return null;
+	const { links, targets } = sceneMasks(info.scene);
+	if (links.size === 0 && targets.size === 0) return null;
+	const byId = new Map<string, PlacedNode>();
+	for (const item of placed) if (!byId.has(item.node.id)) byId.set(item.node.id, item);
+	return { targets, links, byId };
+}
+
+/**
+ * Whether a mask target masks at this instant: its own `visible` flag and
+ * clip window and those of its groups count, its layer's visibility does not
+ * (core `NodeMask`).
+ */
+function targetShown(target: PlacedNode, byId: ReadonlyMap<string, PlacedNode>): boolean {
+	return target.state.visible && target.groupPath.every((id) => byId.get(id)?.state.visible !== false);
+}
+
+/** The masks that clip `placed`: its own and those of its ancestor groups. */
+function masksOf(placed: PlacedNode, view: MaskView): { mask: NodeMask; target: PlacedNode | undefined }[] {
+	const out: { mask: NodeMask; target: PlacedNode | undefined }[] = [];
+	for (const id of [...placed.groupPath, placed.node.id]) {
+		const mask = view.links.get(id);
+		if (mask !== undefined) out.push({ mask, target: view.byId.get(mask.nodeId) });
+	}
+	return out;
+}
+
+/**
+ * Whether `point` is inside the area the masks of `placed` let through. A
+ * target covers its hit area ({@link containsPoint}: ellipses exactly, other
+ * shapes and paths by their box) while it is shown; a target that is not
+ * shown covers nothing.
+ */
+function maskLetsThrough(placed: PlacedNode, point: Point, view: MaskView): boolean {
+	for (const { mask, target } of masksOf(placed, view)) {
+		const covered = target !== undefined && targetShown(target, view.byId) && containsPoint(target, point);
+		if (covered === (mask.inverse === true)) return false;
+	}
+	return true;
 }
 
 /**
@@ -74,6 +129,11 @@ export function containsPoint(placed: PlacedNode, point: Point): boolean {
  * Topmost selectable node under scene point `point` (scene px, the scene's
  * own coordinates) at scene-local `localMs`, or `null`.
  *
+ * Masks (core `NodeMask`) count as drawn: a mask target is never hit (it is
+ * not drawn as content), and a masked node, or a node inside a masked group,
+ * is hit only where its mask target covers the point (inverse mask: where it
+ * does not). Target coverage uses the same geometry as {@link containsPoint}.
+ *
  * Geometry comes from core (`resolveNodeState`, `localMatrix`, the node's
  * intrinsic size), never from renderer display objects. Leaves are tested
  * from the top of the paint order down (later layers above earlier ones, a
@@ -89,9 +149,11 @@ export function containsPoint(placed: PlacedNode, point: Point): boolean {
  */
 export function hitTest(doc: CFDocument, sceneId: string, localMs: number, point: Point, options: HitTestOptions = {}): string | null {
 	const placed = [...placeScene(doc, sceneId, localMs, { measurer: options.measurer })];
+	const masks = maskView(doc, sceneId, placed);
 	for (let index = placed.length - 1; index >= 0; index--) {
 		const item = placed[index]!;
 		if (!isSelectable(item) || !containsPoint(item, point)) continue;
+		if (masks !== null && (masks.targets.has(item.node.id) || !maskLetsThrough(item, point, masks))) continue;
 		return resolvePick(item, options.enteredGroupId, options.deep === true);
 	}
 	return null;
@@ -164,14 +226,31 @@ export function isAtLevel(placed: PlacedNode, enteredGroupId: string | null | un
  * order (bottom first). Groups use the box of their children's bounds;
  * nodes without a box (empty groups) never match. A zero-size `rect` is a
  * point test against the boxes.
+ *
+ * Masks: mask targets never match (they are not drawn). A node clipped by a
+ * normal mask (its own or an ancestor group's) matches only when `rect` also
+ * meets the box of each shown mask target; a target that is not shown hides
+ * the node, so it never matches. Inverse masks do not narrow the box.
  */
 export function marqueeHits(doc: CFDocument, sceneId: string, localMs: number, rect: Rect, options: HitTestOptions = {}): string[] {
 	const ids: string[] = [];
 	const normalized = normalizeRect(rect);
-	for (const placed of placeScene(doc, sceneId, localMs, { measurer: options.measurer })) {
-		if (!isAtLevel(placed, options.enteredGroupId) || !isSelectable(placed)) continue;
-		const corners = worldCorners(placed);
-		if (corners !== null && quadIntersectsRect(corners, normalized)) ids.push(placed.node.id);
+	const placed = [...placeScene(doc, sceneId, localMs, { measurer: options.measurer })];
+	const masks = maskView(doc, sceneId, placed);
+	const meets = (item: PlacedNode): boolean => {
+		const corners = worldCorners(item);
+		return corners !== null && quadIntersectsRect(corners, normalized);
+	};
+	for (const item of placed) {
+		if (!isAtLevel(item, options.enteredGroupId) || !isSelectable(item) || !meets(item)) continue;
+		if (masks !== null) {
+			if (masks.targets.has(item.node.id)) continue;
+			const clipped = masksOf(item, masks).some(
+				({ mask, target }) => mask.inverse !== true && (target === undefined || !targetShown(target, masks.byId) || !meets(target))
+			);
+			if (clipped) continue;
+		}
+		ids.push(item.node.id);
 	}
 	return ids;
 }
@@ -185,7 +264,9 @@ export function normalizeRect(rect: Rect): Rect {
 
 /**
  * Ids of every selectable node at the current level (see {@link isAtLevel}),
- * in paint order: what Ctrl/Cmd-A selects.
+ * in paint order: what Ctrl/Cmd-A selects. Mask targets are included (unlike
+ * {@link hitTest} and {@link marqueeHits}), so moving everything keeps each
+ * mask aligned with the content it clips.
  */
 export function selectableAtLevel(doc: CFDocument, sceneId: string, localMs: number, options: HitTestOptions = {}): string[] {
 	const ids: string[] = [];

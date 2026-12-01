@@ -53,6 +53,13 @@ describe('resolveKeyCommand', () => {
 		[key('ArrowLeft', { altKey: true }), null],
 		[key('Delete', { ctrlKey: true }), null],
 		[key('g', { ctrlKey: true, altKey: true }), null],
+		[key('m', { ctrlKey: true, altKey: true, code: 'KeyM' }), { type: 'toggle-mask' }],
+		[key('M', { ctrlKey: true, altKey: true, code: 'KeyM' }), { type: 'toggle-mask' }],
+		[key('µ', { metaKey: true, altKey: true, code: 'KeyM' }), { type: 'toggle-mask' }],
+		[key('µ', { ctrlKey: true, altKey: true, code: 'KeyM' }), null],
+		[key('m', { ctrlKey: true, altKey: true, shiftKey: true, code: 'KeyM' }), null],
+		[key('m', { altKey: true, code: 'KeyM' }), null],
+		[key('m', { ctrlKey: true, code: 'KeyM' }), null],
 		[key('Escape', { isComposing: true }), null]
 	])('%o -> %o', (event, expected) => {
 		expect(resolveKeyCommand(event)).toEqual(expected);

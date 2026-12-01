@@ -24,7 +24,10 @@ export type KeyCommand =
 	| { readonly type: 'group' }
 	| { readonly type: 'ungroup' }
 	| { readonly type: 'duplicate' }
-	| { readonly type: 'reorder'; readonly direction: ReorderDirection };
+	| { readonly type: 'reorder'; readonly direction: ReorderDirection }
+	| { readonly type: 'use-as-mask' }
+	| { readonly type: 'release-mask' }
+	| { readonly type: 'toggle-mask' };
 
 /** Options of {@link resolveKeyCommand}. */
 export interface KeyOptions {
@@ -53,8 +56,13 @@ export const DEFAULT_BIG_NUDGE_PX = 10;
  * | Ctrl+G / Shift+Ctrl+G | `group` / `ungroup` |
  * | Ctrl+D | `duplicate` |
  * | Ctrl+] / Ctrl+[ | `reorder` forward / backward; with Shift front / back |
+ * | Ctrl+Alt+M (Cmd+Option+M) | `toggle-mask`: `use-as-mask` when it applies (`planUseAsMask` is not `null`), else `release-mask` |
  *
- * Alt with Ctrl is never a shortcut; nothing matches while `isComposing`.
+ * Ctrl+Alt+M is the only Alt combination (and needs `key` "m"/"M", so AltGr+M
+ * on Windows layouts, which types a character such as µ, never matches; with
+ * Cmd+Option the physical `code` KeyM also counts, since Option changes
+ * `key` on macOS). `use-as-mask` and `release-mask` have no key; hosts run
+ * them from buttons. Nothing matches while `isComposing`.
  */
 export function resolveKeyCommand(e: KeyLike, options: KeyOptions = {}): KeyCommand | null {
 	if (e.isComposing === true) return null;
@@ -80,8 +88,11 @@ export function resolveKeyCommand(e: KeyLike, options: KeyOptions = {}): KeyComm
 				return null;
 		}
 	}
-	if (alt) return null;
 	const key = e.key.toLowerCase();
+	if (alt) {
+		const m = key === 'm' || (e.metaKey === true && e.ctrlKey !== true && e.code === 'KeyM');
+		return m && !shift ? { type: 'toggle-mask' } : null;
+	}
 	if (key === 'a' && !shift) return { type: 'select-all' };
 	if (key === 'g') return shift ? { type: 'ungroup' } : { type: 'group' };
 	if (key === 'd' && !shift) return { type: 'duplicate' };

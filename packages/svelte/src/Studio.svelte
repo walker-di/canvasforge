@@ -47,6 +47,8 @@ to undo/redo (always with `history: 'external'`).
 		createEditor,
 		cropBlocker,
 		findNode,
+		planUseAsMask,
+		releasableMasks,
 		type AssetLoader,
 		type CFDocument,
 		type Editor,
@@ -144,6 +146,10 @@ to undo/redo (always with `history: 'external'`).
 	/** The selection buttons work only with a stage interaction and while paused (playing disables it). */
 	const canEditSelection = $derived(snapshot !== undefined && !snapshot.playing && editor?.interaction != null);
 	const canUngroup = $derived(snapshot !== undefined && selection.some((id) => findNode(snapshot!.document, id)?.node.type === 'group'));
+	/** "Use as mask" applies when the top-most selected shape or path can mask the other selected nodes (interaction `planUseAsMask`). */
+	const canUseAsMask = $derived(snapshot !== undefined && planUseAsMask(snapshot.document, selection) !== null);
+	/** "Release mask" applies when a selected node has a mask or masks other nodes (interaction `releasableMasks`). */
+	const canReleaseMask = $derived(snapshot !== undefined && releasableMasks(snapshot.document, selection).length > 0);
 	/** Snapping as the editor will start it (read once, like the other options), shown until its first state arrives. */
 	const initialSnapping = untrack(() => options?.snapping ?? options?.interaction?.smartGuides ?? true);
 	const snapping = $derived(snapshot?.snapping ?? initialSnapping);
@@ -485,11 +491,16 @@ to undo/redo (always with `history: 'external'`).
 
 	function onKeydown(event: KeyboardEvent): void {
 		const current = editor;
-		if (!current || event.defaultPrevented || event.isComposing || event.altKey) return;
+		if (!current || event.defaultPrevented || event.isComposing) return;
 		const target = event.target;
 		const onPage = target === window.document.body || target === window.document.documentElement;
 		const inside = target instanceof Node && (root?.contains(target) || (onPage && engagedStudio === token));
 		if (!inside || isTextEntry(target)) return;
+		// Alt is never a Studio shortcut; with Ctrl/Cmd it may be a stage one (Ctrl/Cmd+Alt+M toggles a mask).
+		if (event.altKey) {
+			if (event.ctrlKey || event.metaKey) current.handleKeydown(event);
+			return;
+		}
 		// The stage interaction first (selection shortcuts); it calls preventDefault when it handles a key.
 		// Unmodified keys (arrows, Delete/Backspace, Escape) reach it only from the stage or the page
 		// body: on another Studio control they belong to that control.
@@ -531,6 +542,8 @@ to undo/redo (always with `history: 'external'`).
 		<div class="cf-studio__tools" role="group" aria-label={m.selectionActions}>
 			<button type="button" class="cf-studio__button" disabled={!canEditSelection || selection.length === 0} aria-keyshortcuts="Control+G Meta+G" onclick={(event) => runSelection({ type: 'group' }, event)}>{m.group}</button>
 			<button type="button" class="cf-studio__button" disabled={!canEditSelection || !canUngroup} aria-keyshortcuts="Control+Shift+G Meta+Shift+G" onclick={(event) => runSelection({ type: 'ungroup' }, event)}>{m.ungroup}</button>
+			<button type="button" class="cf-studio__button" disabled={!canEditSelection || !canUseAsMask} aria-keyshortcuts="Control+Alt+M Meta+Alt+M" onclick={(event) => runSelection({ type: 'use-as-mask' }, event)}>{m.useAsMask}</button>
+			<button type="button" class="cf-studio__button" disabled={!canEditSelection || !canReleaseMask} aria-keyshortcuts="Control+Alt+M Meta+Alt+M" onclick={(event) => runSelection({ type: 'release-mask' }, event)}>{m.releaseMask}</button>
 			<button type="button" class="cf-studio__button" disabled={!canEditSelection || selection.length === 0} aria-keyshortcuts="Delete Backspace" onclick={(event) => runSelection({ type: 'delete' }, event)}>{m.deleteSelection}</button>
 			<button
 				type="button"

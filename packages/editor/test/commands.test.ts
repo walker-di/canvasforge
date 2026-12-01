@@ -1,7 +1,7 @@
 import { CommandError, type CFDocument } from '@canvasforge/core';
 import { afterEach, describe, expect, it } from 'vitest';
 import { NEW_SCENE_DURATION_MS, type Editor } from '../src/editor.js';
-import { makeEditor, threeScenes, type Harness } from './helpers.js';
+import { doc, makeEditor, rect, scene, threeScenes, type Harness } from './helpers.js';
 
 const live: Harness[] = [];
 
@@ -143,5 +143,38 @@ describe('scene commands: apply, undo, redo', () => {
 		expect(editor.commands.undo()).toBe(false);
 		expect(editor.commands.redo()).toBe(true);
 		expect(editor.commands.redo()).toBe(false);
+	});
+});
+
+describe('filter and mask commands (CF-205): apply, undo, redo', () => {
+	const filtersDoc = (): CFDocument =>
+		doc([scene('s1', 3000, [rect('a'), rect('b', { mask: { nodeId: 'm' } }), rect('m'), rect('plain')])]);
+
+	it('setFilters, addFilter, updateFilter and removeFilter are one entry each', async () => {
+		const editor = await setup(filtersDoc());
+		expectUndoRedo(editor, () => editor.commands.setFilters('a', [{ type: 'blur', strength: 4 }]), 'set-filters');
+		let index = -1;
+		expectUndoRedo(editor, () => (index = editor.commands.addFilter('a', { type: 'color', hue: 90 })), 'add-filter');
+		expect(index).toBe(1);
+		expectUndoRedo(editor, () => editor.commands.updateFilter('a', 1, { hue: 45 }), 'update-filter');
+		expectUndoRedo(editor, () => editor.commands.removeFilter('a', 0), 'remove-filter');
+		expect(editor.store.get().scenes[0]!.layers[0]!.children[0]!.filters).toEqual([{ type: 'color', hue: 45 }]);
+		const entries = editor.store.history().length;
+		expect(() => editor.commands.addFilter('a', { type: 'blur', strength: -1 })).toThrow(CommandError);
+		expect(() => editor.commands.removeFilter('a', 5)).toThrow(CommandError);
+		expect(editor.store.history()).toHaveLength(entries);
+	});
+
+	it('setMask, clearMask, useAsMask and releaseMask are one entry each', async () => {
+		const editor = await setup(filtersDoc());
+		expectUndoRedo(editor, () => editor.commands.setMask('a', 'm', { inverse: true }), 'set-mask');
+		expectUndoRedo(editor, () => editor.commands.clearMask(['a', 'b']), 'clear-mask');
+		expect(() => editor.commands.setMask('a', 'a')).toThrow(CommandError);
+		expectUndoRedo(editor, () => expect(editor.commands.useAsMask(['a', 'plain'])).toEqual({ targetId: 'plain', maskedIds: ['a'] }), 'use-as-mask');
+		expectUndoRedo(editor, () => expect(editor.commands.releaseMask(['plain'])).toEqual(['a']), 'release-mask');
+		const entries = editor.store.history().length;
+		expect(editor.commands.useAsMask(['a'])).toBeNull();
+		expect(editor.commands.releaseMask(['plain'])).toBeNull();
+		expect(editor.store.history()).toHaveLength(entries);
 	});
 });

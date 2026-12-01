@@ -51,6 +51,11 @@ describe('collectSnapTargets', () => {
 		expect(targets.boxes).toEqual([{ id: 'b', rect: { x: 400, y: 200, width: 100, height: 50 } }]);
 	});
 
+	it('leaves out mask targets: they are never drawn (CF-205)', () => {
+		const d = single([rect('a', { x: 100, y: 100 }, { mask: { nodeId: 'm' } }), rect('m', { x: 400, y: 200 }), rect('b', { x: 700, y: 300 })]);
+		expect(sources(collectSnapTargets(d, 's1', 0, ['b']))).toEqual(['canvas', 'a']);
+	});
+
 	it('uses the scene size when the scene has its own', () => {
 		const d = doc([scene('s1', [layer('l1', [])], { width: 800, height: 600 })]);
 		expect(collectSnapTargets(d, 's1', 0, []).x.map((l) => l.value)).toEqual([0, 400, 800]);

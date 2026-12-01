@@ -6,7 +6,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 
 > **Built for the [AI Maker Lab Storyboard](https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=readme)**, a storyboard, ekonte (絵コンテ) and animatic tool. The integration is in progress.
 
-**Status: early development.** `@canvasforge/core` (document schema, store with undo/redo, timeline, effects, text layout, bundles, templates) and `@canvasforge/renderer-pixi` (PixiJS renderer with image export) exist, with direct manipulation on the stage (`@canvasforge/interaction`: selection, handles, marquee, grouping, smart guides, crop, keyboard commands), a first editor controller (`@canvasforge/editor`), Svelte 5 bindings (`@canvasforge/svelte`) and an example Studio app (`apps/studio`). Nothing is published to npm yet. The [implementation plan](docs/implementation-plan.md) lists what is coming and in what order.
+**Status: early development.** `@canvasforge/core` (document schema, store with undo/redo, timeline, effects, text layout, bundles, templates) and `@canvasforge/renderer-pixi` (PixiJS renderer with filters, a chroma key, masks and image export) exist, with direct manipulation on the stage (`@canvasforge/interaction`: selection, handles, marquee, grouping, smart guides, crop, masks, keyboard commands), a first editor controller (`@canvasforge/editor`), Svelte 5 bindings (`@canvasforge/svelte`) and an example Studio app (`apps/studio`). Nothing is published to npm yet. The [implementation plan](docs/implementation-plan.md) lists what is coming and in what order.
 
 ## What it will do
 
@@ -24,11 +24,11 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 | Package | Purpose | State |
 |---|---|---|
 | `@canvasforge/core` | Schema, store and commands, timeline, effects, text layout, `.cfz` bundles, templates | In progress |
-| `@canvasforge/renderer-pixi` | Draws a document with PixiJS v8; PNG/JPEG/WebP export | In progress |
+| `@canvasforge/renderer-pixi` | Draws a document with PixiJS v8 (blur, colour, drop shadow and chroma key filters, masks); PNG/JPEG/WebP export | In progress |
 | `@canvasforge/renderer-3d` | Three.js nodes | Planned |
-| `@canvasforge/interaction` | Selection, move/resize/rotate/skew handles, marquee, grouping, smart guides and snapping, non-destructive crop, inline rich text editing with IME, and keyboard commands over a DOM overlay | In progress |
+| `@canvasforge/interaction` | Selection, move/resize/rotate/skew handles, marquee, grouping, smart guides and snapping, non-destructive crop, use as mask / release mask, inline rich text editing with IME, and keyboard commands over a DOM overlay | In progress |
 | `@canvasforge/video` | Media playback, browser video export | Planned |
-| `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene commands, PNG/JSON export | In progress |
+| `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene, filter and mask commands, PNG/JSON export | In progress |
 | `@canvasforge/svelte` | Svelte 5 bindings: `Studio`, `Stage`, `SceneStrip`, `PlaybackBar` | In progress |
 | `@canvasforge/react` | React bindings | Planned |
 | `@canvasforge/exporter-svg`, `-pdf`, `-hyperframes` | Exporters | Planned |

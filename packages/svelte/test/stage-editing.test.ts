@@ -2,7 +2,7 @@ import { findNode, type CFDocument, type Editor, type Node } from '@canvasforge/
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { ja, type MessageOverrides } from '../src/index.js';
+import { ja, ptBR, type MessageOverrides } from '../src/index.js';
 import Harness from './Harness.svelte';
 import LocaleHarness from './LocaleHarness.svelte';
 import { editingScenes, manualScheduler, noAssets, noFonts } from './fixtures.js';
@@ -542,5 +542,72 @@ describe('<Studio> smart guides (CF-202)', () => {
 		editor.pause();
 		flushSync();
 		await expect.element(toggle).toBeEnabled();
+	});
+});
+
+describe('<Studio> masks (CF-205)', () => {
+	it('Use as mask and Release mask: disabled states, one entry each, Ctrl+Alt+M toggles, focus stays on the stage', async () => {
+		const editor = await renderStudio();
+		const use = page.getByRole('button', { name: 'Use as mask', exact: true });
+		const release = page.getByRole('button', { name: 'Release mask', exact: true });
+		await expect.element(use).toBeDisabled();
+		await expect.element(release).toBeDisabled();
+		expect(use.element().getAttribute('aria-keyshortcuts')).toBe('Control+Alt+M Meta+Alt+M');
+
+		const overlay = page.elementLocator(editor.overlay!);
+		await userEvent.click(overlay, { position: position(editor, 80, 60) });
+		// One element: nothing to mask with.
+		await expect.element(use).toBeDisabled();
+		await userEvent.click(overlay, { position: position(editor, 330, 140), modifiers: ['Shift'] });
+		expect(editor.getState().selection).toEqual(['a', 'e']);
+		await expect.element(use).toBeEnabled();
+		await expect.element(release).toBeDisabled();
+
+		await userEvent.click(use);
+		expect(findNode(editor.store.get(), 'a')!.node.mask).toEqual({ nodeId: 'e' });
+		await expect.element(use).toBeDisabled();
+		await expect.element(release).toBeEnabled();
+		// Use as mask disabled itself: focus went to the stage, where Cmd+Option+M releases (Option may
+		// change `key` on macOS, the physical KeyM counts with Cmd).
+		expect(document.activeElement).toBe(editor.overlay);
+		await userEvent.keyboard('{Meta>}{Alt>}m{/Alt}{/Meta}');
+		expect(findNode(editor.store.get(), 'a')!.node.mask).toBeUndefined();
+		await expect.element(use).toBeEnabled();
+		// Ctrl+Alt+M (Windows, Linux) with the key the layout reports.
+		editor.overlay!.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', code: 'KeyM', ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+		expect(findNode(editor.store.get(), 'a')!.node.mask).toEqual({ nodeId: 'e' });
+
+		// Selecting only the mask target still releases.
+		editor.interaction!.setSelection(['e']);
+		await expect.element(release).toBeEnabled();
+		await userEvent.click(release);
+		expect(findNode(editor.store.get(), 'a')!.node.mask).toBeUndefined();
+		expect(editor.store.history().map((entry) => entry.label)).toEqual(['use-as-mask', 'release-mask', 'use-as-mask', 'release-mask']);
+
+		// Paused only: playing disables both.
+		editor.interaction!.setSelection(['a', 'e']);
+		await expect.element(use).toBeEnabled();
+		editor.play();
+		flushSync();
+		await expect.element(use).toBeDisabled();
+		editor.pause();
+		flushSync();
+
+		// Picking follows what is drawn: the mask target e is never drawn and a lies outside it, so a
+		// click on e's place hits nothing (it clears the selection) instead of selecting the invisible e.
+		await expect.element(use).toBeEnabled();
+		await userEvent.click(use);
+		expect(findNode(editor.store.get(), 'a')!.node.mask).toEqual({ nodeId: 'e' });
+		await userEvent.click(overlay, { position: position(editor, 330, 140) });
+		expect(editor.getState().selection).toEqual([]);
+		expect(consoleErrors).toEqual([]);
+	});
+
+	it('labels the mask buttons in Japanese and Brazilian Portuguese', async () => {
+		await renderStudio({ messages: ja });
+		await expect.element(page.getByRole('button', { name: 'マスクとして使用', exact: true })).toBeDisabled();
+		await expect.element(page.getByRole('button', { name: 'マスクを解除', exact: true })).toBeDisabled();
+		expect(ptBR.useAsMask).toBe('Usar como máscara');
+		expect(ptBR.releaseMask).toBe('Liberar máscara');
 	});
 });
