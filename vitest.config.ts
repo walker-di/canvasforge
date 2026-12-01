@@ -33,6 +33,9 @@ const browserProvider = (webgpu = false) =>
 		}
 	});
 
+/** renderer-pixi tests that need WebGPU: they run in their own browser page (`renderer-pixi-gpu`). */
+const rendererGpuTests = ['packages/renderer-pixi/test/webgpu*.test.ts', 'packages/renderer-pixi/test/filters.test.ts'];
+
 export default defineConfig({
 	resolve: { alias },
 	test: {
@@ -60,6 +63,24 @@ export default defineConfig({
 				test: {
 					name: 'renderer-pixi',
 					include: ['packages/renderer-pixi/test/**/*.test.ts'],
+					exclude: [...configDefaults.exclude, ...rendererGpuTests],
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: browserProvider(),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 800, height: 600 }
+					}
+				}
+			},
+			{
+				// The WebGPU and filter tests (WGSL compiled on Dawn's SwiftShader adapter) on a page of their own:
+				// with every renderer test in one page, CI's Chromium page crashed under the GL contexts.
+				resolve: { alias },
+				define: { __CF_CI__: JSON.stringify(Boolean(process.env.CI)), __CF_PLATFORM__: JSON.stringify(process.platform) },
+				test: {
+					name: 'renderer-pixi-gpu',
+					include: rendererGpuTests,
 					browser: {
 						enabled: true,
 						headless: true,
