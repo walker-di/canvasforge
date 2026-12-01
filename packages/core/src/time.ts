@@ -1,4 +1,5 @@
 import { clamp01, ease, sampleNormRect } from './animate.js';
+import { transitionEasing } from './transition.js';
 import type { CFDocument, Fps, Ms, NormRect, Scene, Transition } from './types.js';
 
 export const FULL_NORM_RECT: Readonly<NormRect> = Object.freeze({ x: 0, y: 0, w: 1, h: 1 });
@@ -15,7 +16,7 @@ export interface ActiveTransition {
 	transition: Exclude<Transition, { kind: 'cut' }>;
 	/** Scene being revealed. It is drawn at its own local time 0 while the transition runs. */
 	toSceneIndex: number;
-	/** Eased progress `0..1`. */
+	/** Progress `0..1` eased by the transition's easing, or its kind's default (core `transitionEasing`). */
 	progress: number;
 }
 
@@ -76,8 +77,7 @@ export function resolveFrame(doc: CFDocument, elapsedMs: Ms): ResolvedFrame {
 		const windowStart = active.endMs - windowMs;
 		if (clamped >= windowStart) {
 			const linear = clamp01((clamped - windowStart) / windowMs);
-			const easing = 'easing' in incoming ? incoming.easing : undefined;
-			frame.transition = { transition: incoming, toSceneIndex: next.index, progress: ease(easing, linear) };
+			frame.transition = { transition: incoming, toSceneIndex: next.index, progress: ease(transitionEasing(incoming), linear) };
 		}
 	}
 	return frame;

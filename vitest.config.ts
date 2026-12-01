@@ -43,7 +43,8 @@ export default defineConfig({
 						'packages/core/test/**/*.test.ts',
 						'packages/exporter-svg/test/**/*.test.ts',
 						'packages/interaction/test/**/*.test.ts',
-						'packages/editor/test/**/*.test.ts'
+						'packages/editor/test/**/*.test.ts',
+						'apps/studio/src/**/*.test.ts'
 					],
 					exclude: [...configDefaults.exclude, '**/*.browser.test.ts'],
 					environment: 'node'

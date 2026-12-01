@@ -2,6 +2,20 @@
 
 The framework-free part of CanvasForge: the document schema (zod, with a published [JSON Schema](../../docs/schema/canvasforge-document-1.0.json)), the store and its undoable commands, the timeline, effects, text layout, SVG sanitising and recolour, `.cfz` bundles and templates. It has no DOM dependency, so the renderer, the editor, the exporters and a server share it. Each function's contract is in the JSDoc in `src/`.
 
+## Transitions (CF-301)
+
+A scene's `transitionIn` plays over the tail of the previous scene (plan D6); `resolveFrame(doc, ms)` returns its eased `progress`. The easing is the transition's own `easing`, else the kind's default (`transitionEasing`): `linear` for `crossfade`, `fade_color` and `glitch`, `ease_in_out` for `slide`, `wipe`, `zoom`, `iris` and the 3D kinds. Renderers and exporters share the reference maths in `src/transition.ts`: `transitionUniforms(transition, progress, widthPx, heightPx, out?)` gives the per-frame values (written into `out` without allocating; a fade colour is parsed only when it changes; `cube3d`, `flip3d` and `door3d` get a crossfade's values until CF-302) and `transitionPixel(uniforms, u, v)` says, for one output pixel, where the outgoing frame A and the incoming frame B are sampled and how they are weighted (`out = wa·A + wb·B + wc·colour`, premultiplied); `mixTransitionPixel` applies that to two frame readers. Lengths are in output px so every resolution looks the same. Progress 0 is A and progress 1 is B, exactly, for every kind.
+
+| Kind | Look |
+|---|---|
+| `crossfade` | Linear mix. |
+| `fade_color` | A to the colour over the first half, the colour to B over the second half (premultiplied colour, so a transparent colour works). |
+| `slide` | B pushes in from the named side (`left`, `right`, `up` = top, `down` = bottom) while A moves out the other side; `diagonal`: B slides in from the top-left corner over a still A. |
+| `wipe` | A straight edge from the named side (same naming) sweeps across and reveals B; `diagonal` is a 45° edge from the top-left corner. 3 px soft edge (`TRANSITION_SOFT_EDGE_PX`). |
+| `zoom` | A grows about the centre to 1.5× while fading out; B settles from 1.5× to 1× while fading in. |
+| `iris` | A centred circle, round in px at any aspect ratio, opens from 0 to the corners with a 3 px soft edge. |
+| `glitch` | 12 px horizontal slices, re-rolled at 12 quantised steps from a fixed seed (`glitchRandom`, core `mulberry32`): some slices shift sideways (wrapping), red and blue split apart, and each slice switches from A to B at its own point near the middle; the intensity is a triangle that is 0 at both ends. |
+
 ## Templates (CF-209)
 
 A document can be a template. It declares its variables in `CFDocument.variables` as `{ [name]: { type: 'text' | 'image' | 'color', default } }` and uses them in three ways:

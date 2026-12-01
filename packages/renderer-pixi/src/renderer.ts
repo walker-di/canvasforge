@@ -1,6 +1,7 @@
 import {
 	FULL_NORM_RECT,
 	cameraTransform,
+	transitionUniforms,
 	createTemplateResolver,
 	parseHexColor,
 	resolveFrame,
@@ -11,9 +12,11 @@ import {
 	type Node,
 	type NormRect,
 	type Scene,
-	type TextMeasurer
+	type TextMeasurer,
+	type Transition,
+	type TransitionUniforms
 } from '@canvasforge/core';
-import { Application, Container, Graphics, RenderTexture, Sprite, updateRenderGroupTransforms, type Matrix } from 'pixi.js';
+import { Application, Container, Graphics, RenderTexture, Sprite, Texture, updateRenderGroupTransforms, type Matrix } from 'pixi.js';
 import { AssetCache, type AssetError } from './assets.js';
 import { createBrowserFontLoader, fontRequestKey, type AssetLoader, type FontLoader, type FontRequest } from './fonts.js';
 import { createCanvasMeasurer } from './measure.js';
@@ -32,6 +35,7 @@ import {
 	type NodeEntry
 } from './nodes.js';
 import { planPatches } from './patches.js';
+import { TransitionQuad } from './transition-quad.js';
 
 /** Options of {@link createRenderer}. */
 export interface RendererOptions {
@@ -392,9 +396,21 @@ class PixiRenderer implements Renderer {
 	private readonly presentRoot = new Container();
 	private readonly presentSprite = new Sprite();
 	private readonly compositeRoot = new Container();
-	private readonly compositeA = new Sprite();
-	private readonly compositeColor = new Graphics();
-	private readonly compositeB = new Sprite();
+	/** Full-frame quad drawing the 2D transitions (CF-301); it samples both scene targets itself. */
+	private readonly transitionQuad = new TransitionQuad();
+	/**
+	 * WebGL 1 (Pixi's fallback when WebGL 2 is unavailable) cannot compile the
+	 * quad's GLSL ES 3.0, so there every timed transition is drawn with these
+	 * additive sprites: `wa·A + wb·B + wc·colour` with weights that do not
+	 * depend on the pixel (crossfade, fade_color; any other kind crossfades).
+	 */
+	private readonly webgl1: boolean;
+	private readonly fallbackRoot = new Container();
+	private readonly fallbackA = new Sprite();
+	private readonly fallbackB = new Sprite();
+	private readonly fallbackColor = new Sprite(Texture.WHITE);
+	/** Reused per frame, so compositing allocates nothing. */
+	private readonly transitionValues: TransitionUniforms = transitionUniforms({ kind: 'crossfade', durationMs: 0 }, 0, 1, 1);
 	private width: number;
 	private height: number;
 	private readonly resolution: number;
@@ -451,7 +467,10 @@ class PixiRenderer implements Renderer {
 		this.fontLoader = options.fonts;
 		this.targets = this.createTargets(this.resolution);
 		this.presentRoot.addChild(this.presentSprite);
-		this.compositeRoot.addChild(this.compositeA, this.compositeColor, this.compositeB);
+		this.compositeRoot.addChild(this.transitionQuad);
+		this.webgl1 = (app.renderer as { context?: { webGLVersion?: number } }).context?.webGLVersion === 1;
+		for (const sprite of [this.fallbackA, this.fallbackB, this.fallbackColor]) sprite.blendMode = 'add';
+		this.fallbackRoot.addChild(this.fallbackA, this.fallbackB, this.fallbackColor);
 		// Pixi's own GL context system listened first, so on restore it has already re-created its
 		// GPU state (contextChange runner) by the time our handler rebuilds the document.
 		app.canvas.addEventListener('webglcontextlost', this.onContextLost, false);
@@ -526,7 +545,11 @@ class PixiRenderer implements Renderer {
 		return { frame: make(), a: make(), b: make(), resolution };
 	}
 
+	/** Destroy `targets`, first unbinding them from the transition quad and the fallback sprites. */
 	private destroyTargets(targets: Targets): void {
+		this.transitionQuad.releaseFrames();
+		this.fallbackA.texture = Texture.EMPTY;
+		this.fallbackB.texture = Texture.EMPTY;
 		targets.frame.destroy(true);
 		targets.a.destroy(true);
 		targets.b.destroy(true);
@@ -937,40 +960,62 @@ class PixiRenderer implements Renderer {
 		this.app.renderer.render({ container: entry.root, target, clear: true, clearColor: [0, 0, 0, 0] });
 	}
 
-	/** Composite a transition from `targets.a` (outgoing) and `targets.b` (incoming) into `targets.frame`. */
-	private composite(targets: Targets, kind: string, progress: number, color: string | undefined): void {
-		const a = this.compositeA;
-		const b = this.compositeB;
-		const fill = this.compositeColor;
+	/**
+	 * Composite a transition from `targets.a` (outgoing) and `targets.b`
+	 * (incoming) into `targets.frame` with the {@link TransitionQuad}: one
+	 * full-frame pass computing core `transitionPixel` for the 2D kinds, drawn
+	 * straight into the frame target (no intermediate texture). Lengths go in
+	 * as the renderer's CSS size, so soft edges and glitch slices are the same
+	 * in output px at every resolution and export scale. Nothing is allocated:
+	 * the uniforms are written into reused objects.
+	 */
+	private composite(targets: Targets, transition: Exclude<Transition, { kind: 'cut' }>, progress: number): void {
+		// TODO(CF-302): cube3d, flip3d and door3d get a perspective-projected mesh; until then
+		// core `transitionUniforms` gives them the crossfade's values.
+		const values = transitionUniforms(transition, progress, this.width, this.height, this.transitionValues);
+		if (this.webgl1) {
+			this.compositeFallback(targets, values);
+			return;
+		}
+		const quad = this.transitionQuad;
+		quad.setUniforms(values);
+		quad.setFrames(targets.a.source, targets.b.source);
+		quad.fitOutput(this.width, this.height);
+		this.app.renderer.render({ container: this.compositeRoot, target: targets.frame, clear: true, clearColor: [0, 0, 0, 0] });
+	}
+
+	/** WebGL 1 composite (see {@link PixiRenderer.webgl1}): crossfade, or fade_color through its colour. */
+	private compositeFallback(targets: Targets, values: TransitionUniforms): void {
+		const p = values.progress;
+		let wa = 1 - p;
+		let wb = p;
+		let wc = 0;
+		if (values.kind === 'fade_color') {
+			wa = p < 0.5 ? 1 - 2 * p : 0;
+			wc = p < 0.5 ? 2 * p : 2 - 2 * p;
+			wb = p < 0.5 ? 0 : 2 * p - 1;
+		}
+		const { fallbackA: a, fallbackB: b, fallbackColor: fill } = this;
 		a.texture = targets.a;
 		b.texture = targets.b;
-		fill.clear();
-		if (kind === 'fade_color' && color !== undefined) {
-			const { rgb, alpha } = parseHexColor(color);
-			fill.rect(0, 0, this.width, this.height).fill({ color: rgb, alpha });
-			if (progress < 0.5) {
-				a.visible = true;
-				a.alpha = 1;
-				fill.visible = true;
-				fill.alpha = progress * 2;
-				b.visible = false;
-			} else {
-				a.visible = false;
-				fill.visible = true;
-				fill.alpha = 1;
-				b.visible = true;
-				b.alpha = (progress - 0.5) * 2;
-			}
-		} else {
-			// TODO(CF-301/CF-302): zoom, iris, glitch, slide, wipe and the 3D kinds get their own
-			// shaders; milestone 1 draws every timed transition as a crossfade.
-			a.visible = true;
-			a.alpha = 1;
-			fill.visible = false;
-			b.visible = true;
-			b.alpha = progress;
+		a.alpha = wa;
+		b.alpha = wb;
+		a.visible = wa > 0;
+		b.visible = wb > 0;
+		const color = values.color;
+		const alpha = color[3];
+		fill.visible = wc > 0 && alpha > 0;
+		if (fill.visible) {
+			// The colour is premultiplied: tint with its straight value, scale by its alpha.
+			const red = Math.round((color[0] / alpha) * 255);
+			const green = Math.round((color[1] / alpha) * 255);
+			const blue = Math.round((color[2] / alpha) * 255);
+			fill.tint = (red << 16) | (green << 8) | blue;
+			fill.alpha = wc * alpha;
+			fill.width = this.width;
+			fill.height = this.height;
 		}
-		this.app.renderer.render({ container: this.compositeRoot, target: targets.frame, clear: true, clearColor: [0, 0, 0, 0] });
+		this.app.renderer.render({ container: this.fallbackRoot, target: targets.frame, clear: true, clearColor: [0, 0, 0, 0] });
 	}
 
 	/**
@@ -1008,8 +1053,7 @@ class PixiRenderer implements Renderer {
 			const incomingRect = incoming.camera ? sampleNormRect(incoming.camera.rect, 0) : FULL_NORM_RECT;
 			this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, into.a);
 			this.drawScene(doc, incoming, 0, incomingRect, request.hideGuides, into.b);
-			const transition = frame.transition.transition;
-			this.composite(into, transition.kind, frame.transition.progress, transition.kind === 'fade_color' ? transition.color : undefined);
+			this.composite(into, frame.transition.transition, frame.transition.progress);
 			this.evict(doc, [frame.sceneIndex, frame.transition.toSceneIndex]);
 			return true;
 		}
@@ -1223,11 +1267,10 @@ class PixiRenderer implements Renderer {
 		this.app.renderer.runners.contextChange.remove(this.gpuRunner);
 		for (const id of [...this.scenes.keys()]) this.destroyScene(id);
 		this.presentSprite.texture = null as never;
-		this.compositeA.texture = null as never;
-		this.compositeB.texture = null as never;
+		this.destroyTargets(this.targets);
 		this.presentRoot.destroy({ children: true });
 		this.compositeRoot.destroy({ children: true });
-		this.destroyTargets(this.targets);
+		this.fallbackRoot.destroy({ children: true });
 		this.assets.destroy();
 		if (!this.options.fonts) {
 			for (const loader of this.retiredFontLoaders.splice(0)) loader.dispose?.();

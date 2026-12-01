@@ -22,12 +22,10 @@ export interface NormRect {
 	h: number;
 }
 
-export type Easing =
-	| 'linear'
-	| 'ease_in'
-	| 'ease_out'
-	| 'ease_in_out'
-	| { cubicBezier: [number, number, number, number] };
+/** The named easings (every `Easing` but a custom `cubicBezier`). */
+export const EASING_PRESETS = ['linear', 'ease_in', 'ease_out', 'ease_in_out'] as const;
+
+export type Easing = (typeof EASING_PRESETS)[number] | { cubicBezier: [number, number, number, number] };
 
 export interface Keyframe<T> {
 	/** Scene-local time. */

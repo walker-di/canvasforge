@@ -1,0 +1,8 @@
+---
+'@canvasforge/core': minor
+'@canvasforge/renderer-pixi': minor
+'@canvasforge/editor': minor
+'@canvasforge/svelte': minor
+---
+
+CF-301: scene transitions, 2D shader set. Core: the reference maths of `crossfade`, `fade_color`, `slide`, `wipe`, `zoom`, `iris` and `glitch` (`transitionUniforms`, which also gives the 3D kinds a crossfade's values and parses a fade colour only when it changes, `transitionPixel`, `mixTransitionPixel`, `glitchRandom` over `mulberry32`, the constants they use), per-kind default easings applied by `resolveFrame` (`transitionEasing`: `linear` for crossfade, fade_color and glitch, `ease_in_out` for slide, wipe, zoom, iris and the 3D kinds; previously every kind defaulted to `linear`), and `EASING_PRESETS`. Renderer: one full-frame `TransitionQuad` (a mesh with GLSL and WGSL, drawn straight into the frame target, no pooled filter texture) draws every 2D kind instead of the crossfade fallback, premultiplied, in output px at any resolution, deterministic; render targets are unbound from it before they are destroyed; a WebGL 1 context (no GLSL ES 3.0) composites with additive sprites (exact crossfade and fade_color, the other kinds crossfade); the 3D kinds stay crossfades until CF-302. Editor: re-exports `EASING_PRESETS`, `transitionEasing` and `Easing`. Svelte: the Inspector's scene section gains an Easing select, slide and wipe directions read as the side they come in from, the fade colour gets an opacity field and keeps its alpha when a colour is picked, and the scene strip shows a slide's or wipe's direction as an arrow with the full name as tooltip and accessible name (`transitionWithArrow`, `transitionWithDirection`, `fieldTransitionEasing`, `easing*` messages in en, ja and pt-BR).

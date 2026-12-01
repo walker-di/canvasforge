@@ -546,7 +546,7 @@ describe('renderer: camera and transitions', () => {
 		}
 	});
 
-	it('other timed kinds fall back to a crossfade', async () => {
+	it('zoom between two solid frames weighs them like a crossfade at the midpoint (CF-301 shader)', async () => {
 		const renderer = await transition('zoom');
 		await renderer.renderAt(900);
 		expectPixel(await renderer.readPixels(), 32, 32, [128, 0, 128, 255]);

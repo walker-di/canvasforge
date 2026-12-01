@@ -50,6 +50,32 @@ export {
 } from './time.js';
 export { mulberry32 } from './random.js';
 export {
+	GLITCH_MAX_SHIFT,
+	GLITCH_SEED,
+	GLITCH_SLICE_CHANCE,
+	GLITCH_SLICE_PX,
+	GLITCH_SPLIT_PX,
+	GLITCH_STEPS,
+	GLITCH_SWITCH_SPREAD,
+	TRANSITION_2D_KINDS,
+	TRANSITION_DIRECTION_CODES,
+	TRANSITION_SOFT_EDGE_PX,
+	ZOOM_TRANSITION_SCALE,
+	glitchRandom,
+	isTransition2d,
+	mixTransitionPixel,
+	transitionEasing,
+	transitionPixel,
+	transitionRamp,
+	transitionUniforms,
+	type PremultipliedRgba,
+	type Transition2d,
+	type Transition2dKind,
+	type TransitionFrameReader,
+	type TransitionSample,
+	type TransitionUniforms
+} from './transition.js';
+export {
 	MAX_MIGRATION_STEPS,
 	MIGRATIONS,
 	migrate,

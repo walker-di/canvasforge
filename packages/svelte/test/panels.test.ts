@@ -717,6 +717,79 @@ describe('Inspector: sections and fields', () => {
 		expect(node(editor, 'a').mask).toBeUndefined();
 	});
 
+	it('scene transition: every kind, its direction, colour and easing, and the strip label (CF-301)', async () => {
+		const document = editingScenes();
+		document.scenes[0]!.transitionIn = { kind: 'wipe', direction: 'left', durationMs: 400 };
+		const editor = await renderStudio(document);
+		const transition = () => editor.getState().document.scenes[0]!.transitionIn;
+		const easing = () => page.getByLabelText('Easing').element() as HTMLSelectElement;
+		const stripLabel = () => page.getByRole('button', { name: /^Scene 1:/ }).element().getAttribute('aria-label');
+		expect(easing().value).toBe('');
+		expect(easing().selectedOptions[0]?.textContent).toBe('Default (Ease in and out)');
+		expect([...easing().options].map((option) => option.value)).toEqual(['', 'linear', 'ease_in', 'ease_out', 'ease_in_out']);
+		expect(stripLabel()).toMatch(/, Wipe \(From the left\)$/);
+
+		await userEvent.selectOptions(easing(), 'ease_out');
+		expect(transition()).toEqual({ kind: 'wipe', direction: 'left', durationMs: 400, easing: 'ease_out' });
+		await userEvent.selectOptions(page.getByLabelText('Direction'), 'diagonal');
+		expect(transition()).toEqual({ kind: 'wipe', direction: 'diagonal', durationMs: 400, easing: 'ease_out' });
+		await expect.poll(stripLabel).toMatch(/, Wipe \(From the top-left corner\)$/);
+		// The card shows the side as an arrow (the words would be clipped) and the full name as a tooltip.
+		const meta = () => host.querySelector<HTMLElement>('.cf-strip__scene .cf-strip__meta')!;
+		expect(meta().textContent).toMatch(/ · Wipe ↘$/);
+		expect(meta().title).toMatch(/ · Wipe \(From the top-left corner\)$/);
+		expect(meta().scrollWidth).toBeLessThanOrEqual(meta().clientWidth);
+		await userEvent.selectOptions(page.getByLabelText('Direction'), 'right');
+		await expect.poll(() => meta().textContent).toMatch(/ · Wipe ←$/);
+		expect(meta().title).toMatch(/ · Wipe \(From the right\)$/);
+		await userEvent.selectOptions(page.getByLabelText('Direction'), 'diagonal');
+
+		// Another kind keeps the duration and an explicit easing; its default is named.
+		await userEvent.selectOptions(page.getByLabelText('Transition in'), 'glitch');
+		expect(transition()).toEqual({ kind: 'glitch', durationMs: 400, easing: 'ease_out' });
+		await userEvent.selectOptions(easing(), '');
+		expect(transition()).toEqual({ kind: 'glitch', durationMs: 400 });
+		expect(easing().selectedOptions[0]?.textContent).toBe('Default (Linear)');
+		await expect.poll(stripLabel).toMatch(/, Glitch$/);
+
+		// fade_color has a colour and no easing.
+		await userEvent.selectOptions(page.getByLabelText('Transition in'), 'fade_color');
+		expect(transition()).toEqual({ kind: 'fade_color', color: '#000000', durationMs: 400 });
+		await expect.poll(() => host.querySelector('[data-cf-section="scene"]')?.textContent).not.toContain('Easing');
+		expect(host.querySelector('[data-cf-section="scene"]')?.textContent).toContain('Transition colour');
+		// Its alpha has an opacity field, and picking a colour keeps it.
+		await commit(field('Transition colour: opacity (%)'), '50');
+		expect(transition()).toEqual({ kind: 'fade_color', color: '#00000080', durationMs: 400 });
+		const picker = field('Transition colour');
+		picker.value = '#00ff00';
+		picker.dispatchEvent(new Event('change', { bubbles: true }));
+		flushSync();
+		expect(transition()).toEqual({ kind: 'fade_color', color: '#00ff0080', durationMs: 400 });
+		// 0x80 / 255, as the byte stores it.
+		expect(field('Transition colour: opacity (%)').value).toBe('50.2');
+
+		// Every kind of the schema is reachable from the select.
+		for (const kind of ['cut', 'crossfade', 'zoom', 'iris', 'glitch', 'cube3d', 'flip3d', 'door3d', 'fade_color', 'slide', 'wipe']) {
+			await userEvent.selectOptions(page.getByLabelText('Transition in'), kind);
+			expect(transition()?.kind).toBe(kind);
+		}
+		// A cut has no duration, so the kinds after it start from the 500 ms default.
+		await userEvent.selectOptions(page.getByLabelText('Direction'), 'up');
+		expect(transition()).toEqual({ kind: 'wipe', direction: 'up', durationMs: 500 });
+	});
+
+	it('shows a cubic-bezier easing as a custom curve it does not overwrite', async () => {
+		const document = editingScenes();
+		document.scenes[0]!.transitionIn = { kind: 'iris', durationMs: 300, easing: { cubicBezier: [0.2, 0, 0.2, 1] } };
+		const editor = await renderStudio(document);
+		const easing = page.getByLabelText('Easing').element() as HTMLSelectElement;
+		expect(easing.value).toBe('custom');
+		expect(easing.selectedOptions[0]?.textContent).toBe('Custom curve');
+		expect(easing.selectedOptions[0]?.disabled).toBe(true);
+		await userEvent.selectOptions(easing, 'linear');
+		expect(editor.getState().document.scenes[0]!.transitionIn).toEqual({ kind: 'iris', durationMs: 300, easing: 'linear' });
+	});
+
 	it('scene transition direction, text font, weight and letter spacing', async () => {
 		const document = editingScenes();
 		document.scenes[0]!.transitionIn = { kind: 'slide', direction: 'left', durationMs: 400 };

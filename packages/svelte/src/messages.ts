@@ -315,16 +315,34 @@ export interface Messages {
 	fieldTransitionColor: string;
 	/** Field: direction of a slide or wipe transition. */
 	fieldTransitionDirection: string;
-	/** Transition direction. */
+	/** Transition direction (`left`): a slide or wipe comes in from the left edge. */
 	directionLeft: string;
-	/** Transition direction. */
+	/** Transition direction (`right`): from the right edge. */
 	directionRight: string;
-	/** Transition direction. */
+	/** Transition direction (`up`): from the top edge. */
 	directionUp: string;
-	/** Transition direction. */
+	/** Transition direction (`down`): from the bottom edge. */
 	directionDown: string;
-	/** Transition direction. */
+	/** Transition direction: B comes in from the top-left corner. */
 	directionDiagonal: string;
+	/** Field: easing of a transition's progress. */
+	fieldTransitionEasing: string;
+	/** Easing option: the kind's default. Placeholder: `{easing}` (the default's name). */
+	easingDefault: string;
+	/** Easing name. */
+	easingLinear: string;
+	/** Easing name. */
+	easingEaseIn: string;
+	/** Easing name. */
+	easingEaseOut: string;
+	/** Easing name. */
+	easingEaseInOut: string;
+	/** Easing name: a cubic bezier set through JSON or the API (shown, not selectable). */
+	easingCustom: string;
+	/** Full name of a slide or wipe (scene strip accessible name and tooltip). Placeholders: `{transition}`, `{direction}`. */
+	transitionWithDirection: string;
+	/** Short scene strip form of a slide or wipe: the kind and an arrow showing the way the incoming scene moves. Placeholders: `{transition}`, `{arrow}`. */
+	transitionWithArrow: string;
 	/** Field: x position (px). */
 	fieldX: string;
 	/** Field: y position (px). */
@@ -611,7 +629,7 @@ export interface Messages {
 	noVariableOption: string;
 	/** Inspector note when several elements are selected and one of them binds the slot (its colour fields are read-only). */
 	boundInSelection: string;
-	/** Templates panel: opacity field of a colour value. Placeholder: `{label}` (the colour field's label). */
+	/** Opacity field of a colour value (Templates panel, Inspector fade colour). Placeholder: `{label}` (the colour field's label). */
 	variableOpacity: string;
 	/** Studio text toolbar: the placeholder select next to the Insert placeholder button ({@link Messages.insertPlaceholderGroup}). */
 	placeholderField: string;
@@ -798,11 +816,20 @@ export const en: Messages = Object.freeze({
 	fieldTransitionDuration: 'Transition duration (ms)',
 	fieldTransitionColor: 'Transition colour',
 	fieldTransitionDirection: 'Direction',
-	directionLeft: 'Left',
-	directionRight: 'Right',
-	directionUp: 'Up',
-	directionDown: 'Down',
-	directionDiagonal: 'Diagonal',
+	directionLeft: 'From the left',
+	directionRight: 'From the right',
+	directionUp: 'From the top',
+	directionDown: 'From the bottom',
+	directionDiagonal: 'From the top-left corner',
+	fieldTransitionEasing: 'Easing',
+	easingDefault: 'Default ({easing})',
+	easingLinear: 'Linear',
+	easingEaseIn: 'Ease in',
+	easingEaseOut: 'Ease out',
+	easingEaseInOut: 'Ease in and out',
+	easingCustom: 'Custom curve',
+	transitionWithDirection: '{transition} ({direction})',
+	transitionWithArrow: '{transition} {arrow}',
 	fieldX: 'X',
 	fieldY: 'Y',
 	fieldScaleX: 'Scale X',
@@ -1124,11 +1151,20 @@ export const ja: Messages = Object.freeze({
 	fieldTransitionDuration: 'トランジションの長さ（ミリ秒）',
 	fieldTransitionColor: 'トランジションの色',
 	fieldTransitionDirection: '方向',
-	directionLeft: '左',
-	directionRight: '右',
-	directionUp: '上',
-	directionDown: '下',
-	directionDiagonal: '斜め',
+	directionLeft: '左から',
+	directionRight: '右から',
+	directionUp: '上から',
+	directionDown: '下から',
+	directionDiagonal: '左上の角から',
+	fieldTransitionEasing: 'イージング',
+	easingDefault: '既定（{easing}）',
+	easingLinear: 'リニア',
+	easingEaseIn: 'イーズイン',
+	easingEaseOut: 'イーズアウト',
+	easingEaseInOut: 'イーズインアウト',
+	easingCustom: 'カスタムカーブ',
+	transitionWithDirection: '{transition}（{direction}）',
+	transitionWithArrow: '{transition} {arrow}',
 	fieldX: 'X',
 	fieldY: 'Y',
 	fieldScaleX: '拡大率 X',
@@ -1450,11 +1486,20 @@ export const ptBR: Messages = Object.freeze({
 	fieldTransitionDuration: 'Duração da transição (ms)',
 	fieldTransitionColor: 'Cor da transição',
 	fieldTransitionDirection: 'Direção',
-	directionLeft: 'Esquerda',
-	directionRight: 'Direita',
-	directionUp: 'Para cima',
-	directionDown: 'Para baixo',
-	directionDiagonal: 'Diagonal',
+	directionLeft: 'Da esquerda',
+	directionRight: 'Da direita',
+	directionUp: 'De cima',
+	directionDown: 'De baixo',
+	directionDiagonal: 'Do canto superior esquerdo',
+	fieldTransitionEasing: 'Suavização',
+	easingDefault: 'Padrão ({easing})',
+	easingLinear: 'Linear',
+	easingEaseIn: 'Entrada suave',
+	easingEaseOut: 'Saída suave',
+	easingEaseInOut: 'Entrada e saída suaves',
+	easingCustom: 'Curva personalizada',
+	transitionWithDirection: '{transition} ({direction})',
+	transitionWithArrow: '{transition} {arrow}',
 	fieldX: 'X',
 	fieldY: 'Y',
 	fieldScaleX: 'Escala X',

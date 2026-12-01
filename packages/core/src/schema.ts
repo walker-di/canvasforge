@@ -5,6 +5,7 @@ import {
 	CAMERA_ANGLES,
 	CAMERA_MOVE_TYPES,
 	DIRECTIONAL_TRANSITION_KINDS,
+	EASING_PRESETS,
 	EFFECT_PRESETS,
 	SCHEMA_VERSION,
 	SHOT_SIZES,
@@ -32,7 +33,7 @@ const size = z.number().positive().max(MAX_CANVAS_SIDE * 4);
 const normRect = z.object({ x: finite, y: finite, w: z.number().positive(), h: z.number().positive() });
 
 const easing = z.union([
-	z.enum(['linear', 'ease_in', 'ease_out', 'ease_in_out']),
+	z.enum(EASING_PRESETS),
 	z.object({ cubicBezier: z.tuple([unit, finite, unit, finite]) })
 ]);
 

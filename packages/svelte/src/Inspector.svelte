@@ -38,6 +38,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		BLEND_MODES,
 		COLOR_FILTER_RANGES,
 		DIRECTIONAL_TRANSITION_KINDS,
+		EASING_PRESETS,
 		FILTER_TYPES,
 		FPS_VALUES,
 		MAX_CANVAS_SIDE,
@@ -53,6 +54,8 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		TIMED_TRANSITION_KINDS,
 		TRANSITION_DIRECTIONS,
 		DEFAULT_ELEMENT_FILL,
+		colorAlpha,
+		withAlpha,
 		findNode,
 		gradientFrom,
 		inspectedNodes,
@@ -65,6 +68,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		numberFieldEdits,
 		parseDash,
 		sampleNumber,
+		transitionEasing,
 		valueField,
 		valueFieldEdits,
 		anyColorSlotBound,
@@ -73,6 +77,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		variablesOfType,
 		type BindingValue,
 		type ColorVarSlot,
+		type Easing,
 		type Editor,
 		type Filter,
 		type GradientPaint,
@@ -251,10 +256,42 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		const durationMs = previous && 'durationMs' in previous ? previous.durationMs : 500;
 		if (kind === 'cut') return { kind };
 		if (kind === 'fade_color') return { kind, color: previous?.kind === 'fade_color' ? previous.color : '#000000', durationMs };
+		// An explicit easing carries over to another kind that has one.
+		const easing = previous && 'easing' in previous && previous.easing !== undefined ? { easing: previous.easing } : {};
 		if ((DIRECTIONAL_TRANSITION_KINDS as readonly string[]).includes(kind)) {
-			return { kind: kind as (typeof DIRECTIONAL_TRANSITION_KINDS)[number], direction: previous && 'direction' in previous ? previous.direction : 'left', durationMs };
+			return { kind: kind as (typeof DIRECTIONAL_TRANSITION_KINDS)[number], direction: previous && 'direction' in previous ? previous.direction : 'left', durationMs, ...easing };
 		}
-		return { kind: kind as (typeof TIMED_TRANSITION_KINDS)[number], durationMs };
+		return { kind: kind as (typeof TIMED_TRANSITION_KINDS)[number], durationMs, ...easing };
+	}
+
+	// Easing select: '' is the kind's default (no `easing` field); a cubic bezier is shown but only set through JSON or the API.
+	type EasingChoice = '' | (typeof EASING_PRESETS)[number] | 'custom';
+	const easingLabel = $derived({ linear: m.easingLinear, ease_in: m.easingEaseIn, ease_out: m.easingEaseOut, ease_in_out: m.easingEaseInOut } as const);
+
+	function easingName(easing: Easing): string {
+		return typeof easing === 'string' ? easingLabel[easing] : m.easingCustom;
+	}
+
+	function easingChoice(transition: Transition): EasingChoice {
+		const easing = 'easing' in transition ? transition.easing : undefined;
+		if (easing === undefined) return '';
+		return typeof easing === 'string' ? easing : 'custom';
+	}
+
+	type EasedTransition = Exclude<Transition, { kind: 'cut' | 'fade_color' }>;
+
+	/** The transition without its `easing` field (so it uses its kind's default). */
+	function withoutEasing(transition: EasedTransition): EasedTransition {
+		const copy = { ...transition };
+		delete copy.easing;
+		return copy;
+	}
+
+	function setTransitionEasing(choice: EasingChoice): void {
+		const current = scene?.transitionIn;
+		if (!current || current.kind === 'cut' || current.kind === 'fade_color' || choice === 'custom') return;
+		const rest = withoutEasing(current);
+		updateScene({ transitionIn: choice === '' ? rest : { ...rest, easing: choice } });
 	}
 
 	function updateTransition(patch: Record<string, unknown>): void {
@@ -675,7 +712,28 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 						/>
 					{/if}
 					{#if scene.transitionIn?.kind === 'fade_color'}
-						<ColorField label={m.fieldTransitionColor} value={scene.transitionIn.color} mixedLabel={m.fieldTransitionColor} disabled={playing} onchange={(color) => updateTransition({ color })} />
+						<!-- The picker gives #rrggbb only: it keeps the colour's alpha, which the opacity field sets (#rrggbbaa). -->
+						{@const fadeColor = scene.transitionIn.color}
+						{@const fadeOpacityLabel = formatMessage(m.variableOpacity, { label: m.fieldTransitionColor })}
+						<ColorField
+							label={m.fieldTransitionColor}
+							value={fadeColor}
+							mixedLabel={m.fieldTransitionColor}
+							disabled={playing}
+							onchange={(color) => updateTransition({ color: withAlpha(color, colorAlpha(fadeColor)) })}
+						/>
+						<NumberField
+							label={fadeOpacityLabel}
+							value={colorAlpha(fadeColor)}
+							min={0}
+							max={1}
+							step={0.01}
+							display={100}
+							disabled={playing}
+							mixedText={m.mixed}
+							invalidText={invalidText(fadeOpacityLabel)}
+							oncommit={(alpha) => updateTransition({ color: withAlpha(fadeColor, alpha) })}
+						/>
 					{/if}
 					{#if scene.transitionIn && 'direction' in scene.transitionIn}
 						{@render select(
@@ -685,6 +743,22 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 							playing,
 							(direction) => updateTransition({ direction })
 						)}
+					{/if}
+					{#if scene.transitionIn && scene.transitionIn.kind !== 'cut' && scene.transitionIn.kind !== 'fade_color'}
+						{@const transition = scene.transitionIn}
+						<label class="cf-inspector__field">
+							<span class="cf-inspector__label">{m.fieldTransitionEasing}</span>
+							<select
+								class="cf-inspector__select"
+								disabled={playing}
+								value={easingChoice(transition)}
+								onchange={(event) => setTransitionEasing((event.currentTarget as HTMLSelectElement).value as EasingChoice)}
+							>
+								<option value="">{formatMessage(m.easingDefault, { easing: easingName(transitionEasing(withoutEasing(transition))) })}</option>
+								{#each EASING_PRESETS as easing (easing)}<option value={easing}>{easingLabel[easing]}</option>{/each}
+								{#if easingChoice(transition) === 'custom'}<option value="custom" disabled>{m.easingCustom}</option>{/if}
+							</select>
+						</label>
 					{/if}
 				</div>
 			</section>

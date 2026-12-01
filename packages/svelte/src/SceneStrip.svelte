@@ -45,8 +45,29 @@ one scene), focus moves to the active scene in the list instead of being lost.
 		return scenes[index]?.name || formatMessage(m.untitledScene, { number: index + 1 });
 	}
 
+	/** The way the incoming scene moves: from the left it moves right, and so on. */
+	const DIRECTION_ARROWS = Object.freeze({ left: '→', right: '←', up: '↓', down: '↑', diagonal: '↘' } as const);
+	const directionLabel = $derived({ left: m.directionLeft, right: m.directionRight, up: m.directionUp, down: m.directionDown, diagonal: m.directionDiagonal } as const);
+
+	/** Localised kind; a slide or wipe also names the side it comes in from. */
 	function transitionName(index: number): string {
-		return m.transitions[scenes[index]?.transitionIn?.kind ?? 'cut'];
+		const transition = scenes[index]?.transitionIn;
+		const name = m.transitions[transition?.kind ?? 'cut'];
+		if (transition && 'direction' in transition) return formatMessage(m.transitionWithDirection, { transition: name, direction: directionLabel[transition.direction] });
+		return name;
+	}
+
+	/**
+	 * What the strip shows (its 168 px card has no room for the side's words):
+	 * the kind, and for a slide or wipe an arrow pointing the way the incoming
+	 * scene moves. The full name is the meta line's tooltip and part of the
+	 * button's accessible name.
+	 */
+	function transitionShort(index: number): string {
+		const transition = scenes[index]?.transitionIn;
+		const name = m.transitions[transition?.kind ?? 'cut'];
+		if (transition && 'direction' in transition) return formatMessage(m.transitionWithArrow, { transition: name, arrow: DIRECTION_ARROWS[transition.direction] });
+		return name;
 	}
 
 	function duration(index: number): string {
@@ -116,7 +137,7 @@ one scene), focus moves to the active scene in the list instead of being lost.
 				>
 					<span class="cf-strip__number" aria-hidden="true">{index + 1}</span>
 					<span class="cf-strip__name" aria-hidden="true">{sceneName(index)}</span>
-					<span class="cf-strip__meta" aria-hidden="true">{duration(index)} · {transitionName(index)}</span>
+					<span class="cf-strip__meta" aria-hidden="true" title={`${duration(index)} · ${transitionName(index)}`}>{duration(index)} · {transitionShort(index)}</span>
 				</button>
 			</li>
 		{/each}
