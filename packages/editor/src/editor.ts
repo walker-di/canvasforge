@@ -1,6 +1,12 @@
 import {
 	CommandError,
+	SVG_LIMITS,
 	addFilter as coreAddFilter,
+	addImportedSvg,
+	findNode,
+	importSvg as coreImportSvg,
+	listSvgColors,
+	sanitizeSvg,
 	addScene as coreAddScene,
 	clearMask as coreClearMask,
 	createStore,
@@ -12,6 +18,8 @@ import {
 	resolveFrame,
 	setFilters as coreSetFilters,
 	setMask as coreSetMask,
+	setSvgColor as coreSetSvgColor,
+	setSvgRecolor as coreSetSvgRecolor,
 	totalDurationMs,
 	updateFilter as coreUpdateFilter,
 	updateScene,
@@ -23,6 +31,9 @@ import {
 	type HistoryEntry,
 	type PatchSource,
 	type Scene,
+	type SvgColorUse,
+	type SvgImportOptions,
+	type SvgImportWarning,
 	type TextMeasurer,
 	type TextStylePatch,
 	type TextStyleState,
@@ -43,6 +54,7 @@ import {
 	type KeyLike
 } from '@canvasforge/interaction';
 import { createCanvasMeasurer, createRenderer, type AssetLoader, type FontLoader, type Renderer, type RendererOptions } from '@canvasforge/renderer-pixi';
+import { fileStem, readSvgSource, withDataUrlAssets } from './svg.js';
 
 /** Smallest zoom {@link Editor.setZoom} accepts; smaller numbers are clamped up to it. */
 export const MIN_ZOOM = 0.1;
@@ -274,6 +286,48 @@ export interface EditorCommands extends SceneCommands {
 	 * on `ids` (default: the stage selection). @returns The unmasked ids, or `null`.
 	 */
 	releaseMask(ids?: readonly string[]): string[] | null;
+	/**
+	 * Replace the recolour map of an svg node (core `setSvgRecolor`, label
+	 * `set-svg-recolor`, one undo entry per call; `undefined` or `{}` resets
+	 * it). Keys are the colours {@link Editor.svgPalette} lists.
+	 * @throws CommandError `not_found` / `invalid`.
+	 */
+	setSvgRecolor(nodeId: string, recolor: Readonly<Record<string, string>> | undefined): void;
+	/**
+	 * Recolour one colour of an svg node (core `setSvgColor`, label
+	 * `svg-recolor`): quick repeats on the same colour (a colour picker drag)
+	 * coalesce into one undo entry. `to` equal to `from`, or `null`, removes it.
+	 * @throws CommandError `not_found` / `invalid`.
+	 */
+	setSvgColor(nodeId: string, from: string, to: string | null): void;
+}
+
+/** Options of {@link Editor.importSvg}. */
+export interface EditorSvgImportOptions extends Pick<SvgImportOptions, 'mode' | 'limits'> {
+	/** Scene to add to. Default the active scene. */
+	sceneId?: string;
+	/** Layer of that scene. Default its top-most visible, unlocked, non-guide layer. */
+	layerId?: string;
+	/** Centre of the node, scene px. Default the centre of the visible part of the stage (the scene centre when not mounted or for another scene). */
+	center?: { x: number; y: number };
+	/** Largest node size, scene px (aspect kept, never scaled up). Default 80 % of the scene's width and height. */
+	maxWidth?: number;
+	/** See `maxWidth`. */
+	maxHeight?: number;
+	/** Node name. Default the file name without extension, else the SVG `<title>`, else `"SVG"`. */
+	name?: string;
+	/** Select the new node on the stage (when it is on the active scene). Default `true`. */
+	select?: boolean;
+}
+
+/** Result of {@link Editor.importSvg}. */
+export interface EditorSvgImport {
+	nodeId: string;
+	assetId: string;
+	/** `node.mode` as added (`texture` when the SVG needs it). */
+	mode: 'vector' | 'texture';
+	/** Non-fatal notes from core `importSvg` (content removed, default size, vector fallback, downscaled). */
+	warnings: SvgImportWarning[];
 }
 
 /** The editor controller. See {@link createEditor}. */
@@ -354,6 +408,27 @@ export interface Editor {
 	 * crop or one that cannot be cropped).
 	 */
 	resetCrop(id?: string): boolean;
+	/**
+	 * Import an SVG (CF-206) from markup or a `Blob`/`File`: core `importSvg`
+	 * (sanitised, measured, classified; a `Blob` larger than the limit is
+	 * refused before it is read) then core `addImportedSvg` (asset and node in
+	 * one undo entry, label `import-svg`), centred in the view and fitted into
+	 * 80 % of the scene by default, then selected. Ends a stage drag or text
+	 * session first. The asset's `src` is a `data:` URL, which the editor
+	 * decodes itself, so it draws with any host {@link AssetLoader}.
+	 * @throws (rejects) core `SvgSanitizeError` (`empty`, `too_large`, `malformed`,
+	 * `not_svg`, ...), `CommandError` (`not_found`; `invalid` when the scene has no
+	 * visible, unlocked content layer), or an Error when the editor is destroyed.
+	 */
+	importSvg(source: string | Blob, options?: EditorSvgImportOptions): Promise<EditorSvgImport>;
+	/**
+	 * The colours svg node `nodeId` paints with (core `listSvgColors` of its
+	 * sanitised markup, most used first), for a recolour palette. Keys of
+	 * `recolor` are these colours. Markup is read through the asset loader
+	 * once per asset and cached.
+	 * @throws (rejects) CommandError `not_found` / `invalid` (not an svg node, no asset), or the load / sanitise error.
+	 */
+	svgPalette(nodeId: string): Promise<SvgColorUse[]>;
 	/** Current state (the same object until something changes). */
 	getState(): EditorState;
 	/**
@@ -486,6 +561,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	if (!Number.isFinite(resolution) || resolution <= 0) throw new Error(`createEditor: resolution must be a finite number > 0, got ${resolution}`);
 
 	const store = createStore(options.document, { history: options.history ?? 'internal' });
+	/** The host's loader, plus `data:` URLs decoded locally (imported SVGs). */
+	const assets = withDataUrlAssets(options.assets);
+	/** Sanitised SVG markup by asset id + src (for {@link Editor.svgPalette}). */
+	const svgMarkup = new Map<string, Promise<string>>();
 	let doc = store.get();
 	const firstScene = doc.scenes[0] as Scene;
 	let rendererSize = sceneSize(doc, firstScene);
@@ -494,7 +573,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		width: rendererSize.width,
 		height: rendererSize.height,
 		resolution,
-		assets: options.assets,
+		assets,
 		...(options.fonts ? { fonts: options.fonts } : {}),
 		...(options.measurer ? { measurer: options.measurer } : {})
 	});
@@ -1002,6 +1081,75 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		return store.redo();
 	}
 
+	/** Centre of the visible part of the stage in scene px (the scene centre when unmounted or scrolled out). */
+	function viewCenter(scene: Scene): { x: number; y: number } {
+		const size = sceneSize(doc, scene);
+		const fallback = { x: size.width / 2, y: size.height / 2 };
+		if (!mountElement || scene.id !== activeSceneId || !(displayScale > 0)) return fallback;
+		const view = canvas.getBoundingClientRect();
+		const port = mountElement.getBoundingClientRect();
+		const left = Math.max(view.left, port.left);
+		const right = Math.min(view.right, port.right);
+		const top = Math.max(view.top, port.top);
+		const bottom = Math.min(view.bottom, port.bottom);
+		if (!(right > left && bottom > top) || !(view.width > 0 && view.height > 0)) return fallback;
+		const scale = view.width / size.width;
+		return { x: ((left + right) / 2 - view.left) / scale, y: ((top + bottom) / 2 - view.top) / scale };
+	}
+
+	async function importSvgInto(source: string | Blob, opts: EditorSvgImportOptions = {}): Promise<EditorSvgImport> {
+		assertAlive();
+		const maxBytes = opts.limits?.maxBytes ?? SVG_LIMITS.maxBytes;
+		const text = await readSvgSource(source, maxBytes);
+		assertAlive();
+		const latest = store.get();
+		const sceneId = opts.sceneId ?? pendingSelectId ?? activeSceneId;
+		const scene = latest.scenes[requireSceneIndex(latest, sceneId)] as Scene;
+		const layer =
+			opts.layerId !== undefined
+				? scene.layers.find((item) => item.id === opts.layerId)
+				: [...scene.layers].reverse().find((item) => item.visible && !item.locked && item.role !== 'guide');
+		if (!layer) {
+			throw new CommandError(opts.layerId !== undefined ? 'not_found' : 'invalid', opts.layerId !== undefined ? `layer "${opts.layerId}" not found in scene "${sceneId}"` : `scene "${sceneId}" has no visible, unlocked content layer`);
+		}
+		const size = sceneSize(latest, scene);
+		const name = opts.name ?? fileStem(source);
+		const imported = await coreImportSvg(text, {
+			center: opts.center ?? viewCenter(scene),
+			maxWidth: opts.maxWidth ?? size.width * 0.8,
+			maxHeight: opts.maxHeight ?? size.height * 0.8,
+			...(opts.mode !== undefined ? { mode: opts.mode } : {}),
+			...(opts.limits !== undefined ? { limits: opts.limits } : {}),
+			...(name !== undefined ? { name } : {})
+		});
+		assertAlive();
+		cancelDrag();
+		const nodeId = addImportedSvg(store, { sceneId, layerId: layer.id }, imported);
+		svgMarkup.set(`${imported.asset.id}|${imported.asset.src.length}|${imported.asset.sha256 ?? ''}`, Promise.resolve(imported.xml));
+		if (opts.select !== false && sceneId === activeSceneId) interaction?.setSelection([nodeId]);
+		return { nodeId, assetId: imported.asset.id, mode: imported.node.mode, warnings: imported.warnings };
+	}
+
+	async function svgPalette(nodeId: string): Promise<SvgColorUse[]> {
+		assertAlive();
+		const latest = store.get();
+		const node = findNode(latest, nodeId)?.node;
+		if (!node) throw new CommandError('not_found', `node "${nodeId}" not found`);
+		if (node.type !== 'svg') throw new CommandError('invalid', `node "${nodeId}" is not an svg node`);
+		const asset = latest.assets[node.assetId];
+		if (!asset) throw new CommandError('invalid', `svg node "${nodeId}" has no asset "${node.assetId}"`);
+		const key = `${asset.id}|${asset.src.length}|${asset.sha256 ?? ''}`;
+		let markup = svgMarkup.get(key);
+		if (!markup) {
+			markup = assets.loadBytes(asset).then((bytes) => sanitizeSvg(new TextDecoder().decode(bytes)));
+			svgMarkup.set(key, markup);
+			markup.catch(() => {
+				if (svgMarkup.get(key) === markup) svgMarkup.delete(key);
+			});
+		}
+		return listSvgColors(await markup);
+	}
+
 	const commands: EditorCommands = {
 		addScene() {
 			assertAlive();
@@ -1085,6 +1233,16 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			assertAlive();
 			cancelDrag();
 			return releaseSelectionMask(store, ids ?? interaction?.selection ?? []);
+		},
+		setSvgRecolor(nodeId, recolor) {
+			assertAlive();
+			cancelDrag();
+			coreSetSvgRecolor(store, nodeId, recolor);
+		},
+		setSvgColor(nodeId, from, to) {
+			assertAlive();
+			cancelDrag();
+			coreSetSvgColor(store, nodeId, from, to);
 		},
 		undo,
 		redo
@@ -1187,6 +1345,8 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			if (target === undefined) return false;
 			return resetNodeCrop(store, target);
 		},
+		importSvg: importSvgInto,
+		svgPalette,
 		getState: () => state,
 		subscribe(fn) {
 			const entry = { fn };

@@ -93,6 +93,34 @@ export interface Messages {
 	textEditEnd: string;
 	/** Accessible name of the inline text box of a text element without a name. */
 	textEditor: string;
+	/** Button: pick an SVG file to import (CF-206; also drop a file on the stage or paste SVG markup). */
+	importSvg: string;
+	/** Status after an import. Placeholder: `{name}`. */
+	importedSvg: string;
+	/** Status after an import from which unsafe or unsupported content was removed. Placeholder: `{name}`. */
+	importedSvgCleaned: string;
+	/** Status after a failed import, for an error without a message of its own. Placeholder: `{error}`. */
+	importSvgFailed: string;
+	/** Import error: the file or markup is empty. */
+	svgErrorEmpty: string;
+	/** Import error: the file is over the size limit. */
+	svgErrorTooLarge: string;
+	/** Import error: too many elements, nested too deep, or an attribute too long. */
+	svgErrorTooComplex: string;
+	/** Import error: the markup is not well-formed XML. */
+	svgErrorMalformed: string;
+	/** Import error: the file is not an SVG. */
+	svgErrorNotSvg: string;
+	/** Import error: the active scene has no visible, unlocked layer to import into. */
+	svgErrorNoLayer: string;
+	/** Status line when an SVG drop or paste arrives while another import is still running. */
+	svgImportBusy: string;
+	/** `aria-label` of the SVG recolour group (shown while one SVG element is selected). */
+	svgColors: string;
+	/** Accessible name of one recolour field. Placeholders: `{number}` (1-based), `{color}` (the original colour). */
+	svgColor: string;
+	/** Button: remove every recolour of the selected SVG element. */
+	resetSvgColors: string;
 	/** Status line when the selection becomes empty (announced, then shown until the next change). */
 	selectionNone: string;
 	/** Status line for one selected element. Placeholder: `{name}` (the element's name, or its type from {@link Messages.nodeTypes}). */
@@ -182,6 +210,20 @@ export const en: Messages = Object.freeze({
 	textEditStart: 'Editing text in {name}. Escape or a click outside finishes; Ctrl or Cmd with B, I or U formats the selection; Alt+F10 moves to the formatting toolbar.',
 	textEditEnd: 'Finished editing text in {name}.',
 	textEditor: 'Text',
+	importSvg: 'Import SVG',
+	importedSvg: 'Imported {name}.',
+	importedSvgCleaned: 'Imported {name}. Unsafe or unsupported content was removed.',
+	importSvgFailed: 'The SVG could not be imported: {error}',
+	svgErrorEmpty: 'The SVG could not be imported: the file is empty.',
+	svgErrorTooLarge: 'The SVG could not be imported: the file is too large.',
+	svgErrorTooComplex: 'The SVG could not be imported: it is too complex.',
+	svgErrorMalformed: 'The SVG could not be imported: the file is damaged or not valid XML.',
+	svgErrorNotSvg: 'The SVG could not be imported: the file is not an SVG.',
+	svgErrorNoLayer: 'The SVG could not be imported: this scene has no visible, unlocked layer.',
+	svgImportBusy: 'An SVG is still being imported. Try again when it is done.',
+	svgColors: 'SVG colours',
+	svgColor: 'Colour {number} ({color})',
+	resetSvgColors: 'Reset colours',
 	selectionNone: 'No elements selected',
 	selectionOne: '1 element selected: {name}',
 	selectionMany: '{count} elements selected',
@@ -269,6 +311,20 @@ export const ja: Messages = Object.freeze({
 	textEditStart: '{name} のテキストを編集中: Esc または枠の外をクリックで終了、Ctrl または Cmd と B・I・U で選択範囲を太字・斜体・下線にします。Alt+F10 で書式ツールバーに移動します。',
 	textEditEnd: '{name} のテキスト編集を終了しました。',
 	textEditor: 'テキスト',
+	importSvg: 'SVGを読み込む',
+	importedSvg: '{name}を読み込みました。',
+	importedSvgCleaned: '{name}を読み込みました。安全でない内容や未対応の内容は取り除きました。',
+	importSvgFailed: 'SVGを読み込めませんでした: {error}',
+	svgErrorEmpty: 'SVGを読み込めませんでした: ファイルが空です。',
+	svgErrorTooLarge: 'SVGを読み込めませんでした: ファイルが大きすぎます。',
+	svgErrorTooComplex: 'SVGを読み込めませんでした: 内容が複雑すぎます。',
+	svgErrorMalformed: 'SVGを読み込めませんでした: ファイルが壊れているか、正しいXMLではありません。',
+	svgErrorNotSvg: 'SVGを読み込めませんでした: SVGファイルではありません。',
+	svgErrorNoLayer: 'SVGを読み込めませんでした: このシーンには表示中でロックされていないレイヤーがありません。',
+	svgImportBusy: '別のSVGを読み込み中です。完了してからもう一度お試しください。',
+	svgColors: 'SVGの色',
+	svgColor: '色{number}（{color}）',
+	resetSvgColors: '色をリセット',
 	selectionNone: '要素が選択されていません',
 	selectionOne: '1 個の要素を選択中: {name}',
 	selectionMany: '{count} 個の要素を選択中',
@@ -356,6 +412,20 @@ export const ptBR: Messages = Object.freeze({
 	textEditStart: 'Editando o texto de {name}: Esc ou um clique fora conclui; Ctrl ou Cmd com B, I ou U formata a seleção; Alt+F10 leva à barra de formatação.',
 	textEditEnd: 'Edição do texto de {name} concluída.',
 	textEditor: 'Texto',
+	importSvg: 'Importar SVG',
+	importedSvg: '{name} importado.',
+	importedSvgCleaned: '{name} importado. Conteúdo inseguro ou não suportado foi removido.',
+	importSvgFailed: 'Não foi possível importar o SVG: {error}',
+	svgErrorEmpty: 'Não foi possível importar o SVG: o arquivo está vazio.',
+	svgErrorTooLarge: 'Não foi possível importar o SVG: o arquivo é grande demais.',
+	svgErrorTooComplex: 'Não foi possível importar o SVG: ele é complexo demais.',
+	svgErrorMalformed: 'Não foi possível importar o SVG: o arquivo está danificado ou não é um XML válido.',
+	svgErrorNotSvg: 'Não foi possível importar o SVG: o arquivo não é um SVG.',
+	svgErrorNoLayer: 'Não foi possível importar o SVG: esta cena não tem uma camada visível e desbloqueada.',
+	svgImportBusy: 'Um SVG ainda está sendo importado. Tente de novo quando terminar.',
+	svgColors: 'Cores do SVG',
+	svgColor: 'Cor {number} ({color})',
+	resetSvgColors: 'Redefinir cores',
 	selectionNone: 'Nenhum elemento selecionado',
 	selectionOne: '1 elemento selecionado: {name}',
 	selectionMany: '{count} elementos selecionados',

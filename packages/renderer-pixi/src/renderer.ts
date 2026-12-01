@@ -980,7 +980,8 @@ class PixiRenderer implements Renderer {
 	 * Asset lifecycle (plan 2.3). Keep the display trees of scenes whose index
 	 * is within 1 of a scene just drawn (`rendered`), destroy every other
 	 * scene's tree, then release cached asset textures that no image / svg node
-	 * of a retained tree uses (reference count zero). Neighbours that were never
+	 * of a retained tree uses (reference count zero), and SVG rasters no
+	 * retained svg node draws (an earlier recolour or size of a kept asset). Neighbours that were never
 	 * built stay unbuilt; nothing is preloaded.
 	 */
 	private evict(doc: CFDocument, rendered: readonly number[]): void {
@@ -990,12 +991,18 @@ class PixiRenderer implements Renderer {
 		});
 		for (const id of [...this.scenes.keys()]) if (!retained.has(id)) this.destroyScene(id);
 		const used = new Set<string>();
+		const usedRasters = new Set<string>();
 		for (const entry of this.scenes.values()) {
 			for (const layer of entry.layers.values()) {
-				for (const top of layer.nodes.values()) for (const item of walkEntries(top)) if (item.assetId !== undefined) used.add(item.assetId);
+				for (const top of layer.nodes.values()) {
+					for (const item of walkEntries(top)) {
+						if (item.assetId !== undefined) used.add(item.assetId);
+						if (item.rasterKey !== undefined) usedRasters.add(item.rasterKey);
+					}
+				}
 			}
 		}
-		this.assets.release(used);
+		this.assets.release(used, usedRasters);
 	}
 
 	/** Render task of `renderAt` / `renderScene`: draw, remember the request, present when drawn. */

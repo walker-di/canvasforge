@@ -1,10 +1,11 @@
-import type { CFPatch } from '@canvasforge/core';
+import type { CFPatch, SvgNode } from '@canvasforge/core';
 import { describe, expect, it, vi } from 'vitest';
 import {
 	CANVAS_MEASURER_CACHE_LIMIT,
 	DEFAULT_POLYGON_POINTS,
 	DEFAULT_STAR_INNER_RATIO,
 	DEFAULT_STAR_POINTS,
+	SVG_MAX_RASTER_SIDE,
 	SVG_VECTOR_MAX_PATH_COMMANDS,
 	SvgSanitizeError,
 	cameraTransform,
@@ -27,6 +28,8 @@ import {
 	svgViewportTransform,
 	withSvgPixelSize
 } from '../src/index.js';
+import { svgRasterSize } from '../src/nodes.js';
+import { vectorSvgMarkup } from '../src/svg.js';
 import { doc, layer, memoryAssets, rect, scene } from './helpers.js';
 
 const close = (actual: number[], expected: number[]) => {
@@ -81,7 +84,7 @@ describe('svg preflight', () => {
 		expect(classifySvg(svg(`<path d="${atLimit} Z"/>`))).toBe('texture');
 	});
 
-	it('sanitises scripts, foreignObject, event handlers and external hrefs', () => {
+	it('sanitises scripts, foreignObject, event handlers and external hrefs (core sanitiser)', () => {
 		const dirty = svg(
 			'<script>alert(1)</script><foreignObject><div/></foreignObject>' +
 				'<rect onclick="x()" onLoad="y()" width="1"/>' +
@@ -95,14 +98,31 @@ describe('svg preflight', () => {
 		expect(clean).not.toContain('onLoad');
 		expect(clean).not.toContain('evil.example');
 		expect(clean).not.toContain('javascript');
-		expect(clean).toContain('xlink:href="#ok"');
+		// CF-206: xlink:href is written as href; <a> is kept as a plain group.
+		expect(clean).toContain('<use href="#ok"/>');
 		expect(clean).toContain('href="data:image/png;base64,AA=="');
 		expect(clean).toContain('<rect width="1"/>');
 	});
 
 	it('rejects malformed or non-svg markup', () => {
 		expect(() => sanitizeSvg('<svg><rect></svg>')).toThrow(SvgSanitizeError);
-		expect(() => sanitizeSvg('<html xmlns="http://www.w3.org/1999/xhtml"/>')).toThrow('not a well-formed SVG document');
+		expect(() => sanitizeSvg('<html xmlns="http://www.w3.org/1999/xhtml"/>')).toThrow(expect.objectContaining({ code: 'not_svg' }));
+	});
+
+	it('caps texture rasters at 4096 px per side, keeping the aspect', () => {
+		const node = { width: 3000, height: 1000 } as SvgNode;
+		expect(svgRasterSize(node, 1)).toEqual({ width: 3000, height: 1000 });
+		expect(svgRasterSize(node, 2)).toEqual({ width: SVG_MAX_RASTER_SIDE, height: 1366 });
+		expect(svgRasterSize({ width: 10, height: 20000 } as SvgNode, 2)).toEqual({ width: 3, height: SVG_MAX_RASTER_SIDE });
+		expect(svgRasterSize({ width: 0.1, height: 33.2 } as SvgNode, 1)).toEqual({ width: 1, height: 34 });
+	});
+
+	it('vectorSvgMarkup recolours, writes paints as hex and drops <title>/<desc> for Pixi', () => {
+		const xml = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><title>T</title><g><desc>D</desc><rect fill="red" stroke="rgb(0 0 255)"/></g></svg>';
+		expect(vectorSvgMarkup(xml, undefined)).toBe('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><g><rect fill="#ff0000" stroke="#0000ff"/></g></svg>');
+		expect(vectorSvgMarkup(xml, { '#ff0000': '#00ff00' })).toContain('<rect fill="#00ff00" stroke="#0000ff"/>');
+		const plain = '<svg xmlns="http://www.w3.org/2000/svg"><rect fill="#123456"/></svg>';
+		expect(vectorSvgMarkup(plain, undefined)).toBe(plain);
 	});
 
 	it('recolours whole hex tokens in one pass, case-insensitively', () => {

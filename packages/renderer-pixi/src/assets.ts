@@ -1,7 +1,7 @@
-import type { AssetRef } from '@canvasforge/core';
+import { sanitizeSvg, withSvgPixelSize, type AssetRef } from '@canvasforge/core';
 import { ImageSource, Texture } from 'pixi.js';
 import type { AssetLoader } from './fonts.js';
-import { recolorSvg, sanitizeSvg, withSvgPixelSize } from './svg.js';
+import { recolorSvgCached } from './svg.js';
 
 /** A failed asset load, as reported by `Renderer.getErrors()`. */
 export interface AssetError {
@@ -190,7 +190,8 @@ export class AssetCache {
 		return slot.state === 'ready' ? slot.value : 'error';
 	}
 
-	private static rasterKey(assetId: string, width: number, height: number, recolor: Readonly<Record<string, string>> | undefined): string {
+	/** Cache key of an SVG raster: asset, device-px size and recolour map. */
+	static rasterKey(assetId: string, width: number, height: number, recolor: Readonly<Record<string, string>> | undefined): string {
 		return `${assetId}|${width}x${height}|${recolor ? JSON.stringify(Object.entries(recolor).sort()) : ''}`;
 	}
 
@@ -216,7 +217,7 @@ export class AssetCache {
 					await this.requestSvg(assetId);
 					const xml = this.getSvg(assetId);
 					if (xml === undefined || xml === 'error') throw new Error(this.errors.get(assetId) ?? `svg "${assetId}" unavailable`);
-					const bitmap = await rasterizeSvg(recolorSvg(xml, recolor), width, height);
+					const bitmap = await rasterizeSvg(recolorSvgCached(xml, recolor), width, height);
 					const texture = new Texture({ source: new ImageSource({ resource: bitmap, resolution }) });
 					if (generation !== this.generation) {
 						texture.destroy(true);
@@ -255,9 +256,14 @@ export class AssetCache {
 	 * pending and recorded failures are kept (a failed asset is not retried
 	 * until {@link AssetCache.sync}). Call only when no live display uses the
 	 * released textures. `release(new Set())` releases everything loaded.
+	 *
+	 * With `keepRasters` (raster keys, see {@link AssetCache.rasterKey}), a
+	 * ready SVG raster is also destroyed when its key is not in it, even if
+	 * its asset is kept: rasters of an earlier recolour map or size (one per
+	 * step of a colour-picker drag) do not pile up while the asset stays in use.
 	 * @returns The number of textures destroyed.
 	 */
-	release(keep: ReadonlySet<string>): number {
+	release(keep: ReadonlySet<string>, keepRasters?: ReadonlySet<string>): number {
 		let destroyed = 0;
 		for (const [id, slot] of [...this.images]) {
 			if (keep.has(id) || slot.state !== 'ready') continue;
@@ -266,7 +272,8 @@ export class AssetCache {
 			destroyed++;
 		}
 		for (const [key, entry] of [...this.rasters]) {
-			if (keep.has(entry.assetId) || entry.slot.state !== 'ready') continue;
+			if (entry.slot.state !== 'ready') continue;
+			if (keep.has(entry.assetId) && (keepRasters === undefined || keepRasters.has(key))) continue;
 			entry.slot.value.destroy(true);
 			this.rasters.delete(key);
 			destroyed++;

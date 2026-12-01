@@ -23,15 +23,15 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 
 | Package | Purpose | State |
 |---|---|---|
-| `@canvasforge/core` | Schema, store and commands, timeline, effects, text layout, `.cfz` bundles, templates | In progress |
-| `@canvasforge/renderer-pixi` | Draws a document with PixiJS v8 (blur, colour, drop shadow and chroma key filters, masks); PNG/JPEG/WebP export | In progress |
+| `@canvasforge/core` | Schema, store and commands, timeline, effects, text layout, SVG sanitising, classification and recolour, `.cfz` bundles, templates | In progress |
+| `@canvasforge/renderer-pixi` | Draws a document with PixiJS v8 (blur, colour, drop shadow and chroma key filters, masks, SVG as vectors or textures with recolour); PNG/JPEG/WebP export | In progress |
 | `@canvasforge/renderer-3d` | Three.js nodes | Planned |
 | `@canvasforge/interaction` | Selection, move/resize/rotate/skew handles, marquee, grouping, smart guides and snapping, non-destructive crop, use as mask / release mask, inline rich text editing with IME, and keyboard commands over a DOM overlay | In progress |
 | `@canvasforge/video` | Media playback, browser video export | Planned |
-| `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene, filter and mask commands, PNG/JSON export | In progress |
+| `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene, filter, mask and SVG recolour commands, SVG import, PNG/JSON export | In progress |
 | `@canvasforge/svelte` | Svelte 5 bindings: `Studio`, `Stage`, `SceneStrip`, `PlaybackBar` | In progress |
 | `@canvasforge/react` | React bindings | Planned |
-| `@canvasforge/exporter-svg`, `-pdf`, `-hyperframes` | Exporters | Planned |
+| `@canvasforge/exporter-svg`, `-pdf`, `-hyperframes` | Exporters (`exporter-svg` has `importSVG` so far; `toSVG` is CF-207) | Planned |
 | `@canvasforge/storyboard` | Board, ekonte and animatic helpers | Planned |
 | `@canvasforge/render-server` | Server rendering | Planned |
 

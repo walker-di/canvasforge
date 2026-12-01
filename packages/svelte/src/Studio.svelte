@@ -12,7 +12,14 @@ font size, text colour and highlight colour fields; while editing they
 style the selected text and never end the editing session: the buttons
 keep focus and the text selection in the text box, the fields keep the
 session open, Alt+F10 in the text box moves into the group),
-and a status
+an "Import SVG" button
+(CF-206: a file picker for `.svg` files; an SVG file dropped on the stage,
+or SVG markup or an SVG file pasted while focus is not in a text field,
+imports too: each import is sanitised, centred in the view, selected and
+one undo entry, and the status line reports it or says why it failed), an
+SVG colour group shown while one SVG element is selected (a colour field per
+colour of the SVG, each change one undo entry per field and drag, and "Reset
+colours"), and a status
 line with two live regions: export and document status, and the
 selection), the stage in the centre (with the
 editor's selection overlay: click, Shift-click, marquee, handles), and the
@@ -41,6 +48,7 @@ to undo/redo (always with `history: 'external'`).
 </script>
 <script lang="ts">
 	import {
+		CommandError,
 		MAX_FONT_SIZE,
 		MIN_FONT_SIZE,
 		MIXED,
@@ -49,12 +57,14 @@ to undo/redo (always with `history: 'external'`).
 		findNode,
 		planUseAsMask,
 		releasableMasks,
+		SvgSanitizeError,
 		type AssetLoader,
 		type CFDocument,
 		type Editor,
 		type EditorState,
 		type FontLoader,
 		type KeyCommand,
+		type SvgNode,
 		type TextStylePatch,
 		type TextToggle
 	} from '@canvasforge/editor';
@@ -190,6 +200,23 @@ to undo/redo (always with `history: 'external'`).
 	function colorValue(value: string | null | undefined): string {
 		return typeof value === 'string' && /^#[0-9a-f]{6}/i.test(value) ? value.slice(0, 7).toLowerCase() : '#000000';
 	}
+	/** Most colour fields the SVG colour group shows (the most used colours first). */
+	const MAX_SVG_SWATCHES = 16;
+	/** The hidden file input of the Import SVG button. */
+	let svgInput: HTMLInputElement | undefined = $state();
+	let importing = $state(false);
+	/** The one selected SVG element (the colour group's target), or `undefined`. */
+	const svgTarget = $derived.by((): SvgNode | undefined => {
+		if (snapshot === undefined || selection.length !== 1) return undefined;
+		const node = findNode(snapshot.document, selection[0]!)?.node;
+		return node?.type === 'svg' ? node : undefined;
+	});
+	/** Node and asset of {@link svgTarget}: the palette is read again only when one of them changes. */
+	const svgKey = $derived(svgTarget ? `${svgTarget.id}\n${svgTarget.assetId}` : '');
+	/** Original colours of the SVG the palette was read for. */
+	let svgPalette: { key: string; colors: readonly string[] } | undefined = $state.raw();
+	const svgColors = $derived(svgPalette !== undefined && svgPalette.key === svgKey ? svgPalette.colors : []);
+	const canRecolor = $derived(canEditSelection && svgTarget !== undefined && !svgTarget.locked);
 	/** Id of the hidden description of a Crop button disabled for want of an asset size. */
 	const uid = $props.id();
 	const cropHintId = `${uid}-crop-hint`;
@@ -292,6 +319,26 @@ to undo/redo (always with `history: 'external'`).
 	$effect(() => {
 		const strings = interactionStrings(m);
 		if (hasInteraction) untrack(() => editor?.interaction?.setMessages(strings));
+	});
+
+	// Read the palette of the selected SVG (its original colours) when the selection or its asset changes.
+	$effect(() => {
+		const key = svgKey;
+		const current = editor;
+		if (key === '' || !current) return;
+		const nodeId = key.slice(0, key.indexOf('\n'));
+		let live = true;
+		current.svgPalette(nodeId).then(
+			(uses) => {
+				if (live) svgPalette = { key, colors: uses.slice(0, MAX_SVG_SWATCHES).map((use) => use.color) };
+			},
+			() => {
+				if (live) svgPalette = { key, colors: [] };
+			}
+		);
+		return () => {
+			live = false;
+		};
 	});
 
 	// Describe the selection, and crop mode starting and ending, in its live region whenever they change.
@@ -422,6 +469,131 @@ to undo/redo (always with `history: 'external'`).
 		if (active === button || active === null || active === window.document.body) current.overlay.focus({ preventScroll: true });
 	}
 
+	/** Recolour one original colour of the selected SVG (a field's `input`: a drag is one undo entry). */
+	function recolorSvg(from: string, to: string): void {
+		const node = svgTarget;
+		if (!node || !editor) return;
+		try {
+			// Back to the original colour (its alpha is kept anyway) removes the entry.
+			editor.commands.setSvgColor(node.id, from, to.toLowerCase() === from.slice(0, 7) ? null : to);
+		} catch (error) {
+			status = errorText(error);
+		}
+	}
+
+	async function resetSvgColors(event: MouseEvent): Promise<void> {
+		const node = svgTarget;
+		const current = editor;
+		if (!node || !current) return;
+		current.commands.setSvgRecolor(node.id, undefined);
+		await keepFocusNear(event.currentTarget, current);
+	}
+
+	/** Whether a file is an SVG by its type or name. */
+	function isSvgFile(file: File): boolean {
+		return file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
+	}
+
+	/** Whether pasted or dropped text is SVG markup (an `<svg>` root, after an optional XML declaration, comments or a doctype). */
+	function isSvgMarkup(text: string): boolean {
+		return /^\s*(?:<\?xml[\s\S]*?\?>\s*)?(?:(?:<!--[\s\S]*?-->|<!DOCTYPE[^>]*>)\s*)*<svg[\s>/]/i.test(text);
+	}
+
+	/** The status line for a failed import. */
+	function importErrorText(error: unknown): string {
+		if (error instanceof SvgSanitizeError) {
+			switch (error.code) {
+				case 'empty':
+					return m.svgErrorEmpty;
+				case 'too_large':
+					return m.svgErrorTooLarge;
+				case 'too_many_elements':
+				case 'too_deep':
+				case 'attribute_too_long':
+					return m.svgErrorTooComplex;
+				case 'malformed':
+					return m.svgErrorMalformed;
+				case 'not_svg':
+					return m.svgErrorNotSvg;
+			}
+		}
+		if (error instanceof CommandError && error.code === 'invalid') return m.svgErrorNoLayer;
+		return formatMessage(m.importSvgFailed, { error: errorText(error) });
+	}
+
+	/** Import an SVG (markup or a file) into the active scene: centred in the view, selected, one undo entry. */
+	async function importSvgFrom(source: string | Blob): Promise<void> {
+		const current = editor;
+		if (!current) return;
+		if (importing) {
+			// A drop or paste while a file is still being read: say so rather than drop it silently.
+			status = m.svgImportBusy;
+			return;
+		}
+		importing = true;
+		try {
+			const result = await current.importSvg(source);
+			const node = findNode(current.getState().document, result.nodeId)?.node;
+			const cleaned = result.warnings.some((warning) => warning.code === 'sanitized');
+			status = formatMessage(cleaned ? m.importedSvgCleaned : m.importedSvg, { name: node?.name || m.nodeTypes.svg });
+		} catch (error) {
+			status = importErrorText(error);
+		} finally {
+			importing = false;
+		}
+	}
+
+	async function onSvgFile(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		// Picking the same file again must fire `change` again.
+		input.value = '';
+		if (file) await importSvgFrom(file);
+	}
+
+	/** SVG content of a drop or paste: the first SVG file, else SVG markup as text; `null` for none, `undefined` for files that are not SVG. */
+	function svgFromTransfer(data: DataTransfer | null): string | File | null | undefined {
+		if (!data) return null;
+		const files = [...data.files];
+		const file = files.find(isSvgFile);
+		if (file) return file;
+		const text = data.getData('text/plain');
+		if (isSvgMarkup(text)) return text;
+		return files.length > 0 ? undefined : null;
+	}
+
+	function onStageDragOver(event: DragEvent): void {
+		const types = event.dataTransfer?.types ?? [];
+		if (!editor || !(types.includes('Files') || types.includes('text/plain'))) return;
+		event.preventDefault();
+		event.dataTransfer!.dropEffect = 'copy';
+	}
+
+	async function onStageDrop(event: DragEvent): Promise<void> {
+		// A drop the inline text editor (or another text field) took is text input, not an import.
+		if (!editor || event.defaultPrevented || isTextEntry(event.target)) return;
+		const source = svgFromTransfer(event.dataTransfer);
+		if (source === null) return;
+		event.preventDefault();
+		if (source === undefined) status = m.svgErrorNotSvg;
+		else await importSvgFrom(source);
+	}
+
+	/** Paste of an SVG file or SVG markup while focus is in this Studio (not in a text field), or on the page body once it is engaged. */
+	async function onPaste(event: ClipboardEvent): Promise<void> {
+		if (!editor || event.defaultPrevented) return;
+		const target = event.target;
+		const onPage = target === window.document.body || target === window.document.documentElement;
+		const inside = target instanceof Node && (root?.contains(target) || (onPage && engagedStudio === token));
+		if (!inside || isTextEntry(target)) return;
+		const source = svgFromTransfer(event.clipboardData);
+		if (source === null) return;
+		event.preventDefault();
+		// Pasted files that are not SVG: say so, as a drop does.
+		if (source === undefined) status = m.svgErrorNotSvg;
+		else await importSvgFrom(source);
+	}
+
 	function errorText(error: unknown): string {
 		return error instanceof Error ? error.message : String(error);
 	}
@@ -527,7 +699,7 @@ to undo/redo (always with `history: 'external'`).
 	}
 </script>
 
-<svelte:window onkeydown={onKeydown} onpointerdowncapture={onEngage} onfocusincapture={onEngage} />
+<svelte:window onkeydown={onKeydown} onpaste={onPaste} onpointerdowncapture={onEngage} onfocusincapture={onEngage} />
 
 <div class="cf-studio" data-cf-theme={theme} bind:this={root}>
 	<div class="cf-studio__header">
@@ -538,6 +710,17 @@ to undo/redo (always with `history: 'external'`).
 			<button type="button" class="cf-studio__button" disabled={!snapshot?.canRedo && !snapshot?.textEditing} onclick={() => editor?.redo()}>{m.redo}</button>
 			<button type="button" class="cf-studio__button" disabled={!editor || exporting} onclick={exportPng}>{m.exportPng}</button>
 			<button type="button" class="cf-studio__button" disabled={!editor} onclick={exportJson}>{m.exportJson}</button>
+			<button type="button" class="cf-studio__button" disabled={!editor || importing} onclick={() => svgInput?.click()}>{m.importSvg}</button>
+			<input
+				bind:this={svgInput}
+				type="file"
+				accept=".svg,image/svg+xml"
+				class="cf-studio__visually-hidden"
+				tabindex="-1"
+				aria-hidden="true"
+				data-cf-svg-input=""
+				onchange={onSvgFile}
+			/>
 		</div>
 		<div class="cf-studio__tools" role="group" aria-label={m.selectionActions}>
 			<button type="button" class="cf-studio__button" disabled={!canEditSelection || selection.length === 0} aria-keyshortcuts="Control+G Meta+G" onclick={(event) => runSelection({ type: 'group' }, event)}>{m.group}</button>
@@ -616,6 +799,22 @@ to undo/redo (always with `history: 'external'`).
 				>
 			</div>
 		{/if}
+		{#if svgTarget}
+			<div class="cf-studio__tools cf-studio__svg-tools" role="group" aria-label={m.svgColors} data-cf-svg-colors="">
+				{#each svgColors as color, index (color)}
+					<input
+						type="color"
+						class="cf-studio__color"
+						aria-label={formatMessage(m.svgColor, { number: index + 1, color })}
+						title={color}
+						disabled={!canRecolor}
+						value={colorValue(svgTarget.recolor?.[color] ?? color)}
+						oninput={(event) => recolorSvg(color, (event.currentTarget as HTMLInputElement).value)}
+					/>
+				{/each}
+				<button type="button" class="cf-studio__button" disabled={!canRecolor || svgTarget.recolor === undefined} onclick={resetSvgColors}>{m.resetSvgColors}</button>
+			</div>
+		{/if}
 		</div>
 		<div class="cf-studio__tools">
 			<button
@@ -639,7 +838,8 @@ to undo/redo (always with `history: 'external'`).
 	</div>
 	{#if editor}
 		<EditorProvider {editor}>
-			<div class="cf-studio__main">
+			<!-- An SVG file (or SVG text) dropped on the stage imports it (CF-206). -->
+			<div class="cf-studio__main" role="presentation" ondragover={onStageDragOver} ondrop={onStageDrop}>
 				<Stage {editor} {messages} />
 			</div>
 			<div class="cf-studio__footer">

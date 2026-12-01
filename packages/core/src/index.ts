@@ -61,3 +61,4 @@ export * from './scene/index.js';
 export * from './text/index.js';
 export * from './bundle/index.js';
 export * from './templates/index.js';
+export * from './svg/index.js';

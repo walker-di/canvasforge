@@ -12,6 +12,7 @@ export {
 export { createBrowserFontLoader, fontRequestKey, type AssetLoader, type FontLoader, type FontRequest } from './fonts.js';
 export { CANVAS_MEASURER_CACHE_LIMIT, createCanvasMeasurer, cssFontString, sanitizeFontFamily } from './measure.js';
 export {
+	SVG_MAX_RASTER_SIDE,
 	SVG_VECTOR_MAX_PATH_COMMANDS,
 	SvgSanitizeError,
 	classifySvg,

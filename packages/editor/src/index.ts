@@ -11,12 +11,15 @@ export {
 	type EditorMode,
 	type EditorOptions,
 	type EditorState,
+	type EditorSvgImport,
+	type EditorSvgImportOptions,
 	type EditorZoom,
 	type PngExportOptions,
 	type RendererFactory,
 	type SceneCommands
 } from './editor.js';
 export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
+export { withDataUrlAssets } from './svg.js';
 
 // Re-exports for UI bindings: @canvasforge/svelte and @canvasforge/react may import only
 // @canvasforge/editor and @canvasforge/storyboard (plan §2.1), so what they need from core and
@@ -24,6 +27,12 @@ export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
 export {
 	CommandError,
 	COLOR_FILTER_RANGES,
+	MAX_SVG_RECOLOR_ENTRIES,
+	SVG_LIMITS,
+	SvgSanitizeError,
+	listSvgColors,
+	normalizeSvgColor,
+	recolorTarget,
 	FILTER_TYPES,
 	MAX_FILTERS,
 	MAX_FILTER_BLUR,
@@ -67,6 +76,10 @@ export {
 	type ParseResult,
 	type PatchSource,
 	type ResolvedFrame,
+	type SvgColorUse,
+	type SvgErrorCode,
+	type SvgImportWarning,
+	type SvgNode,
 	type Scene,
 	type TextMeasurer,
 	type TextNode,

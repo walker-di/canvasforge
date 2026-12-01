@@ -1,6 +1,6 @@
 # @canvasforge/svelte
 
-Svelte 5 (runes) bindings for CanvasForge (plan §2.11, CF-107, CF-201, CF-202, CF-203, CF-204): a stage with direct manipulation (selection, handles, smart guides, crop, inline text editing, marquee, grouping), a scene strip, a playback bar and a minimal `<Studio>` shell over the framework-free [`@canvasforge/editor`](../editor/README.md) controller.
+Svelte 5 (runes) bindings for CanvasForge (plan §2.11, CF-107, CF-201, CF-202, CF-203, CF-204, CF-205, CF-206): a stage with direct manipulation (selection, handles, smart guides, crop, inline text editing, marquee, grouping), SVG import and recolour, a scene strip, a playback bar and a minimal `<Studio>` shell over the framework-free [`@canvasforge/editor`](../editor/README.md) controller.
 
 Peer dependencies: `svelte` `^5.0.0` and `pixi.js` `^8.23.0`. Components ship as `.svelte` files with `<script lang="ts">` (Svelte 5 compiles TypeScript natively), resolved through the `svelte` export condition like other Svelte libraries.
 
@@ -35,6 +35,8 @@ Stage editing in `<Studio>` (CF-201, from `editor.interaction`): click selects (
 
 Keyboard in `<Studio>` (never while focus is in an input, textarea, select or editable element): keys go to `editor.handleKeydown` first (Delete/Backspace, arrows and Shift+arrows nudge, Ctrl/Cmd+A, Ctrl/Cmd+G and Shift+Ctrl/Cmd+G, Ctrl/Cmd+D, Ctrl/Cmd+] and [ with Shift for front/back, Escape), then to the Studio's own shortcuts: Space plays/pauses (not on buttons and links, which Space activates), Ctrl/Cmd+Z undoes, Shift+Ctrl/Cmd+Z and Ctrl+Y redo, Page Up/Page Down select the previous/next scene. Keys count when focus is inside the Studio, or when nothing is focused (focus on the page body) and this Studio is the one the user last clicked or focused; clicking elsewhere on the page gives the keys back to the page, and with several Studios only the last-used one reacts. `pageShortcuts` lets a page that is only the Studio take body keys before the first interaction. Undo/redo shortcuts are not taken when there is nothing to undo or redo, so with `options={{ history: 'external' }}` they reach the host's own handler.
 
+SVG in `<Studio>` (CF-206): "Import SVG" in the header opens a file picker (`accept=".svg,image/svg+xml"`; the button is the keyboard route, the file input itself is out of the tab order). An SVG file or SVG markup dropped on the stage, or pasted while focus is in the Studio but not in a text field, imports too (plain text and other pastes stay with the page). Each import goes through `editor.importSvg`: sanitised, into the top visible, unlocked layer of the active scene, fitted into 80 % of the scene, centred in the view, selected, one undo entry. The document status line says what was imported (and when unsafe or unsupported content was removed) or why the import failed (empty, too large, too complex, not valid XML, not an SVG, no layer to take it). While exactly one SVG element is selected, a colour group (`role="group"`, "SVG colours") shows one colour field per colour of the SVG (most used first, up to 16; named "Colour N (#rrggbb)"), each change recolouring through `commands.setSvgColor` (a drag on one field is one undo entry; back to the original colour removes the entry; the original's alpha is kept), and "Reset colours" removing every recolour. Messages: `importSvg`, `importedSvg`, `importedSvgCleaned`, `importSvgFailed`, `svgError*`, `svgColors`, `svgColor`, `resetSvgColors`.
+
 ## Helpers
 
 - `setEditorContext(editor)` / `useEditor()`: Svelte context; `useEditor()` throws when no ancestor provided an editor.
@@ -54,4 +56,4 @@ Pure CSS custom properties, no Tailwind: `--cf-bg`, `--cf-panel`, `--cf-ink`, `-
 
 ## Not yet
 
-Scene thumbnails in the strip (follow-up); font family and letter-spacing controls in the text group, panels and inspector (CF-208), timeline tracks, board, ekonte and animatic views (later milestones).
+Scene thumbnails in the strip (follow-up); importing an SVG at the drop point (it is centred in the view), several files per import, recolouring gradients as a whole and `currentColor`; font family and letter-spacing controls in the text group, panels and inspector (CF-208), timeline tracks, board, ekonte and animatic views (later milestones).

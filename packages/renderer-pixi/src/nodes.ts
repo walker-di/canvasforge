@@ -45,12 +45,13 @@ import {
 	type Filter,
 	type TextStyleFontWeight
 } from 'pixi.js';
-import type { AssetCache } from './assets.js';
+import { AssetCache } from './assets.js';
 import { ChromaKeyFilter } from './chroma-key.js';
 import { parseHexColor } from './color.js';
 import { clampCornerRadius, linearGradientLine, placeImage, shapeVertices } from './geometry.js';
 import { sanitizeFontFamily } from './measure.js';
-import { classifySvg, readSvgViewport, recolorSvg, svgViewportTransform } from './svg.js';
+import { explainSvgClassification, readSvgViewport, svgViewportTransform } from '@canvasforge/core';
+import { SVG_MAX_RASTER_SIDE, recolorSvgCached, vectorSvgMarkup } from './svg.js';
 
 let overlayRegistered = false;
 
@@ -129,6 +130,12 @@ export interface NodeEntry {
 	 * decide which cached textures may be released.
 	 */
 	assetId?: string;
+	/**
+	 * Raster this node's texture-mode SVG draws (see `AssetCache.rasterKey`),
+	 * set even when it drew a placeholder. Rasters of the same asset that no
+	 * retained entry names (an earlier recolour or size) are released.
+	 */
+	rasterKey?: string;
 }
 
 /** What node builders need from the renderer. */
@@ -161,17 +168,49 @@ export function resolveImageAssetId(doc: CFDocument, node: ImageNode): string | 
 	return doc.variables[node.assetId.var]?.default;
 }
 
-/** Device-pixel raster size of an SVG node in texture mode: `ceil(size * resolution)`, at least 1. */
+/**
+ * Device-pixel raster size of an SVG node in texture mode: `ceil(size *
+ * resolution)` per axis, at least 1; when a side would exceed
+ * {@link SVG_MAX_RASTER_SIDE} (4096) both sides are scaled down by the same
+ * factor first, so the raster keeps the node's aspect (the sprite is still
+ * drawn at the node size, only less sharp).
+ */
 export function svgRasterSize(node: SvgNode, resolution: number): { width: number; height: number } {
+	const width = Math.abs(node.width) * resolution;
+	const height = Math.abs(node.height) * resolution;
+	const fit = Math.min(1, SVG_MAX_RASTER_SIDE / width, SVG_MAX_RASTER_SIDE / height);
 	return {
-		width: Math.max(1, Math.ceil(node.width * resolution)),
-		height: Math.max(1, Math.ceil(node.height * resolution))
+		width: Math.min(SVG_MAX_RASTER_SIDE, Math.max(1, Math.ceil(width * fit))),
+		height: Math.min(SVG_MAX_RASTER_SIDE, Math.max(1, Math.ceil(height * fit)))
 	};
 }
 
-/** Whether an SVG node draws as a raster texture (mode `texture`, or markup Pixi cannot draw as vectors). */
+/** Classification cache by markup (rebuilding a node must not re-parse it). */
+const classified = new Map<string, ReturnType<typeof explainSvgClassification>>();
+
+function classification(xml: string): ReturnType<typeof explainSvgClassification> {
+	let result = classified.get(xml);
+	if (result === undefined) {
+		result = explainSvgClassification(xml);
+		classified.set(xml, result);
+		if (classified.size > 64) classified.delete(classified.keys().next().value as string);
+	}
+	return result;
+}
+
+/**
+ * Whether an SVG node draws as a raster texture. The node's `mode` wins when
+ * it is `texture`; a `vector` node whose markup, after its `recolor`,
+ * classifies as texture (`classifySvg`: Pixi's parser cannot draw it, e.g.
+ * a `<text>`, or a recolour to a translucent colour) falls back to texture,
+ * with one console warning per asset naming the reasons.
+ */
 export function svgUsesTexture(node: SvgNode, xml: string): boolean {
-	return node.mode === 'texture' || classifySvg(xml) === 'texture';
+	if (node.mode === 'texture') return true;
+	const result = classification(recolorSvgCached(xml, node.recolor));
+	if (result.mode === 'vector') return false;
+	warnOnce(`svg-vector-fallback:${node.assetId}`, `svg asset "${node.assetId}" is drawn as a texture although its node asks for vector mode: ${result.reasons.join(', ')}`);
+	return true;
 }
 
 function placeholder(width: number, height: number): Graphics {
@@ -466,6 +505,7 @@ function buildSvg(node: SvgNode, entry: NodeEntry, context: BuildContext): void 
 	}
 	if (svgUsesTexture(node, xml)) {
 		const size = svgRasterSize(node, context.resolution);
+		entry.rasterKey = AssetCache.rasterKey(node.assetId, size.width, size.height, node.recolor);
 		const texture = context.assets.getSvgRaster(node.assetId, size.width, size.height, node.recolor);
 		if (texture === undefined || texture === 'error') {
 			entry.container.addChild(placeholder(node.width, node.height));
@@ -476,7 +516,7 @@ function buildSvg(node: SvgNode, entry: NodeEntry, context: BuildContext): void 
 		entry.container.addChild(sprite);
 		return;
 	}
-	const markup = recolorSvg(xml, node.recolor);
+	const markup = vectorSvgMarkup(xml, node.recolor);
 	const graphics = new Graphics();
 	try {
 		graphics.svg(markup);
@@ -490,6 +530,23 @@ function buildSvg(node: SvgNode, entry: NodeEntry, context: BuildContext): void 
 	graphics.position.set(transform.offsetX, transform.offsetY);
 	graphics.scale.set(transform.scaleX, transform.scaleY);
 	entry.container.addChild(graphics);
+	// The browser clips an SVG to its viewport (the node box, as in texture mode): content past
+	// the viewBox, or cut by preserveAspectRatio "slice", must not paint outside the node.
+	const bounds = graphics.getLocalBounds();
+	const left = Math.min(0, node.width);
+	const top = Math.min(0, node.height);
+	const right = Math.max(0, node.width);
+	const bottom = Math.max(0, node.height);
+	const x0 = transform.offsetX + Math.min(bounds.minX * transform.scaleX, bounds.maxX * transform.scaleX);
+	const x1 = transform.offsetX + Math.max(bounds.minX * transform.scaleX, bounds.maxX * transform.scaleX);
+	const y0 = transform.offsetY + Math.min(bounds.minY * transform.scaleY, bounds.maxY * transform.scaleY);
+	const y1 = transform.offsetY + Math.max(bounds.minY * transform.scaleY, bounds.maxY * transform.scaleY);
+	const epsilon = 1e-3;
+	if (x0 < left - epsilon || y0 < top - epsilon || x1 > right + epsilon || y1 > bottom + epsilon) {
+		const clip = new Graphics().rect(left, top, right - left, bottom - top).fill(0xffffff);
+		entry.container.addChild(clip);
+		graphics.mask = clip;
+	}
 }
 
 function buildContent(node: Node, entry: NodeEntry, context: BuildContext): void {

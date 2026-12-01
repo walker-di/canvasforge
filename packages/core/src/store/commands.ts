@@ -1,5 +1,6 @@
 import { MAX_FILTERS, MAX_NODE_DEPTH, MAX_SCENE_DURATION_MS, MIN_SCENE_DURATION_MS, filterSchema } from '../schema.js';
-import type { Animatable, CFDocument, Easing, Filter, GroupNode, Keyframe, Layer, Node, NodeTransform, Scene } from '../types.js';
+import { normalizeRecolorMap, normalizeSvgColor } from '../svg/colors.js';
+import type { Animatable, AssetRef, CFDocument, Easing, Filter, GroupNode, Keyframe, Layer, Node, NodeTransform, Scene, SvgNode } from '../types.js';
 import { findLayer, findNode, findScene, iterateNodes, type NodeLocation } from './find.js';
 import { cloneJson, createId, remapNodeIds } from './ids.js';
 import type { CFDraft, DocumentStore } from './store.js';
@@ -1183,4 +1184,127 @@ export function clearMask(store: DocumentStore, nodeIds: string | readonly strin
 			if ('mask' in node) delete node['mask'];
 		}
 	});
+}
+
+// ---------------------------------------------------------------------------
+// SVG import and recolour (CF-206)
+
+/** Most entries a node's `recolor` map may have. */
+export const MAX_SVG_RECOLOR_ENTRIES = 256;
+
+/**
+ * Add an imported SVG (`importSvg`) to the document: its asset (when the
+ * document does not hold it yet) and its node, inserted like
+ * {@link addNode}, in one transaction labelled `import-svg`, so one undo
+ * removes both. An asset already present under the same id is reused when
+ * it is the same content (equal `sha256`, or equal `src` when either has no
+ * hash); otherwise the import is refused.
+ *
+ * @param index Position in the parent's children (default on top).
+ * @returns The node id.
+ * @throws CommandError `not_found` (scene, layer, group) or `invalid` (not an
+ * svg asset and node, `node.assetId` differs from `asset.id`, asset id used
+ * by other content, node id in use, bad index).
+ */
+export function addImportedSvg(
+	store: DocumentStore,
+	parent: NodeParent,
+	imported: { readonly asset: AssetRef; readonly node: SvgNode },
+	index?: number
+): string {
+	const { asset, node } = imported;
+	if (asset.kind !== 'svg' || node.type !== 'svg') fail('invalid', 'addImportedSvg needs an svg asset and an svg node');
+	if (node.assetId !== asset.id) fail('invalid', `node asset "${node.assetId}" is not the imported asset "${asset.id}"`);
+	if (typeof asset.src !== 'string' || asset.src.length === 0) fail('invalid', 'the imported asset has no src');
+	const doc = store.get();
+	const existing = doc.assets[asset.id];
+	if (existing !== undefined) {
+		const same =
+			existing.kind === 'svg' &&
+			(existing.sha256 !== undefined && asset.sha256 !== undefined ? existing.sha256 === asset.sha256 : existing.src === asset.src);
+		if (!same) fail('invalid', `asset id "${asset.id}" is already used by other content`);
+	}
+	const target = resolveParent(doc, parent);
+	const at = index ?? target.children.length;
+	checkIndex(at, target.children.length, 'node index');
+	claimNodes(collectIds(doc), [node], target.childDepth);
+	const value = cloneJson(node) as SvgNode;
+	if (value.recolor !== undefined) {
+		const recolor = checkRecolor(value.recolor);
+		if (Object.keys(recolor).length === 0) delete value.recolor;
+		else value.recolor = recolor;
+	}
+	const assetValue = cloneJson(asset);
+	store.transact('import-svg', (draft) => {
+		const root = draftDoc(draft);
+		if (existing === undefined) root.assets[asset.id] = assetValue;
+		draftChildren(root, target).splice(at, 0, value);
+	});
+	return value.id;
+}
+
+function requireSvgNode(doc: CFDocument, nodeId: string): NodeLocation & { node: SvgNode } {
+	const location = requireNode(doc, nodeId);
+	if (location.node.type !== 'svg') fail('invalid', `node "${nodeId}" is not an svg node`);
+	return location as NodeLocation & { node: SvgNode };
+}
+
+/** Normalised recolour map, or `invalid` for a colour that does not parse or too many entries. */
+function checkRecolor(map: unknown): Record<string, string> {
+	if (!isPlainObject(map)) fail('invalid', 'recolor must be an object of colour to colour');
+	for (const [from, to] of Object.entries(map)) {
+		if (normalizeSvgColor(from) === null) fail('invalid', `recolor key "${from}" is not a colour`);
+		if (typeof to !== 'string' || normalizeSvgColor(to) === null) fail('invalid', `recolor value for "${from}" is not a colour`);
+	}
+	const normalized = normalizeRecolorMap(map as Record<string, string>);
+	if (Object.keys(normalized).length > MAX_SVG_RECOLOR_ENTRIES) fail('invalid', `recolor has more than ${MAX_SVG_RECOLOR_ENTRIES} entries`);
+	return normalized;
+}
+
+function writeRecolor(store: DocumentStore, location: NodeLocation, recolor: Record<string, string>, label: string, target: string | undefined): void {
+	store.transact(
+		label,
+		(draft) => {
+			const node = getAt(draft, location.path) as AnyRecord;
+			if (Object.keys(recolor).length === 0) delete node['recolor'];
+			else node['recolor'] = recolor;
+		},
+		{ target }
+	);
+}
+
+/**
+ * Replace the recolour map of an svg node (`undefined` or `{}` removes it:
+ * "reset"). Keys and values may be any CSS colour `normalizeSvgColor`
+ * reads; they are stored normalised (`#rrggbb` / `#rrggbbaa`, keys sorted,
+ * identity entries dropped). Keys are the colours `listSvgColors` reports;
+ * see `recolorSvg` for how alpha is kept. Label `set-svg-recolor`, no
+ * target: every call is its own undo entry.
+ * @throws CommandError `not_found`, or `invalid` (not an svg node, a value
+ * that is not a colour, more than {@link MAX_SVG_RECOLOR_ENTRIES} entries).
+ */
+export function setSvgRecolor(store: DocumentStore, nodeId: string, recolor: Readonly<Record<string, string>> | undefined): void {
+	const location = requireSvgNode(store.get(), nodeId);
+	writeRecolor(store, location, checkRecolor(recolor ?? {}), 'set-svg-recolor', undefined);
+}
+
+/**
+ * Recolour one colour of an svg node: `from` (a colour as `listSvgColors`
+ * reports it) becomes `to`; `to` equal to `from` or `null` removes the
+ * entry. Both are normalised like {@link setSvgRecolor}. Label
+ * `svg-recolor`, target `"<nodeId>:recolor:<from>"`, so dragging a colour
+ * picker over one swatch coalesces into one undo step, while another swatch
+ * (or another node) starts a new one.
+ * @throws CommandError `not_found`, or `invalid` (not an svg node, not a colour, too many entries).
+ */
+export function setSvgColor(store: DocumentStore, nodeId: string, from: string, to: string | null): void {
+	const location = requireSvgNode(store.get(), nodeId);
+	const key = normalizeSvgColor(from);
+	if (key === null) fail('invalid', `"${from}" is not a colour`);
+	const value = to === null ? key : normalizeSvgColor(to);
+	if (value === null) fail('invalid', `"${String(to)}" is not a colour`);
+	const next: Record<string, string> = { ...(location.node.recolor ?? {}) };
+	delete next[key];
+	if (value !== key) next[key] = value;
+	writeRecolor(store, location, checkRecolor(next), 'svg-recolor', `${nodeId}:recolor:${key}`);
 }
