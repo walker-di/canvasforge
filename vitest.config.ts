@@ -154,6 +154,7 @@ export default defineConfig({
 				// Svelte components, compiled by vite-plugin-svelte and driven in headless Chromium.
 				plugins: [svelte({ configFile: false })],
 				resolve: { alias },
+				define: { __CF_CI__: JSON.stringify(Boolean(process.env.CI)) },
 				test: {
 					name: 'svelte',
 					include: ['packages/svelte/test/**/*.test.ts'],

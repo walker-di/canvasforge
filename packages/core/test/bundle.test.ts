@@ -561,7 +561,9 @@ describe('review regressions', () => {
 		expect(error.code).toBe('bad_zip');
 		expect(error.message).toBe('entry "assets/x.bin" expands past its declared size of 16 bytes');
 		expect(ms).toBeLessThan(150);
-	});
+		// Building the 64 MiB fixture (deflate in the test) takes most of the time, about 5 s on a loaded
+		// CI runner; the decode itself is bounded by the 150 ms check above.
+	}, 30_000);
 
 	it('lying-header bomb: a stream whose first declared bytes match the CRC is still rejected as bad_zip', async () => {
 		const zip = lyingDeflateZip(false, 16 << 20, 16);
