@@ -2,8 +2,24 @@ import {
 	CommandError,
 	SVG_LIMITS,
 	addFilter as coreAddFilter,
+	addImage as coreAddImage,
+	addNode as coreAddNode,
+	createId,
+	encodeBase64,
+	moveLayer as coreMoveLayer,
+	moveNode as coreMoveNode,
+	addLayer as coreAddLayer,
+	removeLayer as coreRemoveLayer,
+	setNodesProps as coreSetNodesProps,
+	sha256Hex,
+	updateDocument as coreUpdateDocument,
+	updateLayer as coreUpdateLayer,
+	type DocumentFields,
+	type Layer,
+	type NodePropsEdit,
 	addImportedSvg,
 	findNode,
+	iterateNodes,
 	importSvg as coreImportSvg,
 	listSvgColors,
 	sanitizeSvg,
@@ -43,6 +59,7 @@ import {
 } from '@canvasforge/core';
 import {
 	createInteraction,
+	removeSelection,
 	releaseSelectionMask,
 	resetCrop as resetNodeCrop,
 	useSelectionAsMask,
@@ -55,6 +72,8 @@ import {
 	type KeyLike
 } from '@canvasforge/interaction';
 import { createCanvasMeasurer, createNodeRasterizer, createRenderer, type AssetLoader, type FontLoader, type NodeRasterizer, type RasterBox, type Renderer, type RendererOptions } from '@canvasforge/renderer-pixi';
+import { IMAGE_MIME_TYPES, MAX_IMAGE_BYTES, createElement, createImageElement, type ElementDefaults, type ElementKind } from './elements.js';
+import { insertionLayer, layerHasLocks, type TreeMove } from './panels.js';
 import { fileStem, readSvgSource, withDataUrlAssets } from './svg.js';
 
 /** Smallest zoom {@link Editor.setZoom} accepts; smaller numbers are clamped up to it. */
@@ -358,6 +377,60 @@ export interface EditorCommands extends SceneCommands {
 	 * @throws CommandError `not_found` / `invalid`.
 	 */
 	setSvgColor(nodeId: string, from: string, to: string | null): void;
+	/**
+	 * Edit several nodes in one transaction (core `setNodesProps`: each
+	 * resulting node is validated against the schema, one failure refuses all).
+	 * Label `opts.label ?? "set-props"`; pass `opts.target` to make a
+	 * continuous edit (a colour drag) coalesce into one undo step. The inspector
+	 * builds the edits with `numberFieldEdits` / `valueFieldEdits` (CF-208).
+	 * @throws CommandError `not_found` / `invalid`.
+	 */
+	setNodesProps(edits: readonly NodePropsEdit[], opts?: { label?: string; target?: string }): void;
+	/** Change the document's title, size, fps or background (core `updateDocument`, label `update-document`, coalescing). @throws CommandError `invalid`. */
+	updateDocument(patch: Partial<DocumentFields>): void;
+	/**
+	 * Change a scene's own fields (core `updateScene`, label `update-scene`,
+	 * target the scene id; validated against the schema: background colour,
+	 * size, transition). `undefined` removes an optional field.
+	 * @throws CommandError `not_found` / `invalid`.
+	 */
+	updateScene(sceneId: string, patch: Partial<Omit<Scene, 'id' | 'layers'>>): void;
+	/**
+	 * Change a layer (core `updateLayer`). Name edits coalesce per layer
+	 * (label `update-layer`); visibility and lock toggles are each their own
+	 * undo step (`label` `layer-visibility` / `layer-lock`, no target).
+	 * @throws CommandError `not_found` / `invalid`.
+	 */
+	updateLayer(layerId: string, patch: Partial<Omit<Layer, 'id' | 'children'>>): void;
+	/**
+	 * Add an empty layer on top of a scene (core `addLayer`, label `add-layer`;
+	 * default name `"Layer N"`). @returns The new layer id.
+	 * @throws CommandError `not_found` / `invalid`.
+	 */
+	addLayer(sceneId: string, layer?: Partial<Omit<Layer, 'id' | 'children'>>): string;
+	/**
+	 * Remove a layer with its nodes (core `removeLayer`, label `remove-layer`).
+	 * A locked layer, or one holding locked nodes (`layerHasLocks`), is refused,
+	 * as the stage never deletes locked nodes.
+	 * @throws CommandError `not_found` / `invalid` (locked).
+	 */
+	removeLayer(layerId: string): void;
+	/** Remove nodes; locked ones stay (interaction `removeSelection`, label `remove-nodes`). @returns The removed ids. */
+	removeNodes(ids: readonly string[]): string[];
+	/** Run a layers-panel reorder planned by `planTreeDrop` / `planTreeNudge` (core `moveNode`, label `move-node`, or `moveLayer`, label `move-layer`). @throws CommandError `not_found` / `invalid`. */
+	moveInTree(move: TreeMove): void;
+}
+
+/** Options of {@link Editor.insertElement} and {@link Editor.insertImage}. */
+export interface EditorInsertOptions {
+	/** Scene to insert into. Default the active scene. */
+	sceneId?: string;
+	/** Layer of that scene. Default the layer of the selection when it is a visible, unlocked content layer, else the top-most such layer (`insertionLayer`). */
+	layerId?: string;
+	/** Centre of the new element, scene px. Default the centre of the visible part of the stage (the scene centre when not mounted). */
+	center?: { x: number; y: number };
+	/** Select the new element (when it is on the active scene). Default `true`. */
+	select?: boolean;
 }
 
 /** Options of {@link Editor.importSvg}. */
@@ -487,6 +560,29 @@ export interface Editor {
 	 * @throws (rejects) CommandError `not_found` / `invalid` (not an svg node, no asset), or the load / sanitise error.
 	 */
 	svgPalette(nodeId: string): Promise<SvgColorUse[]>;
+	/**
+	 * Insert a new element (CF-208 Elements panel): a rectangle, ellipse,
+	 * polygon, star, line or arrow (path nodes) or text, sized and coloured for
+	 * the scene (`createElement`), centred in the view, on top of the insertion
+	 * layer, as ONE undo step (core `addNode`, label `add-node`), then selected.
+	 * Ends a stage drag or text session first.
+	 * @returns The new node id.
+	 * @throws CommandError `not_found` (scene or layer), `invalid` when the scene has no visible, unlocked content layer.
+	 */
+	insertElement(kind: ElementKind, options?: EditorInsertOptions & { defaults?: ElementDefaults }): string;
+	/**
+	 * Insert a raster image file (PNG, JPEG, GIF or WebP, at most
+	 * `MAX_IMAGE_BYTES`): its bytes become a content-addressed image asset
+	 * (`img-<sha256>`, a `data:` URL the editor decodes itself, reused when the
+	 * same picture is inserted again) with its intrinsic size, and an image
+	 * node fitted into 80 % of the scene, centred in the view, in ONE undo step
+	 * (core `addImage`, label `add-image`), then selected. An SVG file is
+	 * routed to {@link Editor.importSvg}.
+	 * @throws (rejects) Error with `code` `'too_large'`, `'unsupported'` (not a raster image) or `'decode'` (the browser cannot decode it); CommandError as {@link Editor.insertElement}.
+	 */
+	insertImage(file: Blob, options?: EditorInsertOptions & { name?: string }): Promise<{ nodeId: string; assetId: string }>;
+	/** Select nodes on the stage (interaction `setSelection`); `false` without an interaction. Ends a text session first. */
+	select(ids: readonly string[]): boolean;
 	/** Current state (the same object until something changes). */
 	getState(): EditorState;
 	/**
@@ -1215,6 +1311,87 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		return listSvgColors(await markup);
 	}
 
+	/** Scene, layer and centre an insert goes to (see {@link EditorInsertOptions}). */
+	function insertTarget(opts: EditorInsertOptions): { sceneId: string; scene: Scene; layer: Layer; center: { x: number; y: number }; size: { width: number; height: number } } {
+		const latest = store.get();
+		const sceneId = opts.sceneId ?? pendingSelectId ?? activeSceneId;
+		const scene = latest.scenes[requireSceneIndex(latest, sceneId)] as Scene;
+		const layer =
+			opts.layerId !== undefined ? scene.layers.find((item) => item.id === opts.layerId) : insertionLayer(latest, sceneId, interactionState?.selection ?? NO_SELECTION);
+		if (!layer) {
+			throw new CommandError(opts.layerId !== undefined ? 'not_found' : 'invalid', opts.layerId !== undefined ? `layer "${opts.layerId}" not found in scene "${sceneId}"` : `scene "${sceneId}" has no visible, unlocked content layer`);
+		}
+		return { sceneId, scene, layer, center: opts.center ?? viewCenter(scene), size: sceneSize(latest, scene) };
+	}
+
+	/** Fresh node id that no scene, layer, node or track of the document uses. */
+	function freshNodeId(): string {
+		const used = new Set<string>();
+		for (const track of store.get().audioTracks) used.add(track.id);
+		for (const scene of store.get().scenes) {
+			used.add(scene.id);
+			for (const layer of scene.layers) used.add(layer.id);
+		}
+		for (const { node } of iterateNodes(store.get())) used.add(node.id);
+		let id = createId('n');
+		while (used.has(id)) id = createId('n');
+		return id;
+	}
+
+	function insertElement(kind: ElementKind, opts: EditorInsertOptions & { defaults?: ElementDefaults } = {}): string {
+		assertAlive();
+		cancelDrag();
+		const target = insertTarget(opts);
+		const latest = store.get();
+		const node = createElement(
+			kind,
+			freshNodeId(),
+			{ ...target.size, background: target.scene.background ?? latest.background, fonts: latest.fonts },
+			target.center,
+			opts.defaults
+		);
+		const id = coreAddNode(store, { sceneId: target.sceneId, layerId: target.layer.id }, node);
+		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([id]);
+		return id;
+	}
+
+	async function insertImage(file: Blob, opts: EditorInsertOptions & { name?: string } = {}): Promise<{ nodeId: string; assetId: string }> {
+		assertAlive();
+		const fail = (code: string, message: string): never => {
+			throw Object.assign(new Error(message), { code });
+		};
+		const name = opts.name ?? fileStem(file);
+		if (file.type === 'image/svg+xml' || /\.svg$/iu.test((file as { name?: string }).name ?? '')) {
+			const imported = await importSvgInto(file, { ...opts, ...(name !== undefined ? { name } : {}) });
+			return { nodeId: imported.nodeId, assetId: imported.assetId };
+		}
+		if (!(IMAGE_MIME_TYPES as readonly string[]).includes(file.type)) fail('unsupported', `insertImage: "${file.type || 'unknown'}" is not a PNG, JPEG, GIF or WebP image`);
+		if (file.size > MAX_IMAGE_BYTES) fail('too_large', `insertImage: the image is larger than ${MAX_IMAGE_BYTES} bytes`);
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		let width = 0;
+		let height = 0;
+		try {
+			const bitmap = await createImageBitmap(new Blob([bytes], { type: file.type }));
+			width = bitmap.width;
+			height = bitmap.height;
+			bitmap.close();
+		} catch {
+			fail('decode', 'insertImage: the image could not be decoded');
+		}
+		if (!(width > 0 && height > 0)) fail('decode', 'insertImage: the image has no size');
+		assertAlive();
+		const sha256 = await sha256Hex(bytes);
+		assertAlive();
+		cancelDrag();
+		const target = insertTarget(opts);
+		const assetId = `img-${sha256.slice(0, 16)}`;
+		const asset: AssetRef = { id: assetId, kind: 'image', src: `data:${file.type};base64,${encodeBase64(bytes)}`, mime: file.type, bytes: bytes.length, sha256, width, height };
+		const node = createImageElement(freshNodeId(), assetId, { width, height }, { maxWidth: target.size.width * 0.8, maxHeight: target.size.height * 0.8 }, target.center, name);
+		const nodeId = coreAddImage(store, { sceneId: target.sceneId, layerId: target.layer.id }, { asset, node });
+		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
+		return { nodeId, assetId };
+	}
+
 	const commands: EditorCommands = {
 		addScene() {
 			assertAlive();
@@ -1308,6 +1485,54 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			assertAlive();
 			cancelDrag();
 			coreSetSvgColor(store, nodeId, from, to);
+		},
+		setNodesProps(edits, opts = {}) {
+			assertAlive();
+			cancelDrag();
+			coreSetNodesProps(store, edits, opts);
+		},
+		updateDocument(patch) {
+			assertAlive();
+			cancelDrag();
+			coreUpdateDocument(store, patch);
+		},
+		updateScene(sceneId, patch) {
+			assertAlive();
+			cancelDrag();
+			updateScene(store, sceneId, patch);
+		},
+		updateLayer(layerId, patch) {
+			assertAlive();
+			cancelDrag();
+			const keys = Object.keys(patch);
+			const toggle = keys.length === 1 && (keys[0] === 'visible' || keys[0] === 'locked') ? keys[0] : undefined;
+			if (toggle === undefined) coreUpdateLayer(store, layerId, patch);
+			else coreUpdateLayer(store, layerId, patch, { label: toggle === 'visible' ? 'layer-visibility' : 'layer-lock', target: undefined });
+		},
+		addLayer(sceneId, layer = {}) {
+			assertAlive();
+			cancelDrag();
+			return coreAddLayer(store, sceneId, layer);
+		},
+		removeLayer(layerId) {
+			assertAlive();
+			cancelDrag();
+			for (const scene of store.get().scenes) {
+				const layer = scene.layers.find((item) => item.id === layerId);
+				if (layer && layerHasLocks(layer)) throw new CommandError('invalid', `layer "${layerId}" is locked or holds locked nodes`);
+			}
+			coreRemoveLayer(store, layerId);
+		},
+		removeNodes(ids) {
+			assertAlive();
+			cancelDrag();
+			return removeSelection(store, ids);
+		},
+		moveInTree(move) {
+			assertAlive();
+			cancelDrag();
+			if (move.kind === 'layer') coreMoveLayer(store, move.id, move.index);
+			else coreMoveNode(store, move.id, move.parent, move.index);
 		},
 		undo,
 		redo
@@ -1438,6 +1663,14 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		},
 		importSvg: importSvgInto,
 		svgPalette,
+		insertElement,
+		insertImage,
+		select(ids) {
+			assertAlive();
+			if (!interaction) return false;
+			interaction.setSelection(ids);
+			return true;
+		},
 		getState: () => state,
 		subscribe(fn) {
 			const entry = { fn };

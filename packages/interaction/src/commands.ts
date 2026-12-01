@@ -5,8 +5,7 @@ import {
 	findNode,
 	groupNodes,
 	iterateNodes,
-	maskBlocker,
-	nodesMaskedBy,
+	maskBlockers,
 	removeNodes,
 	setMask,
 	sampleNumber,
@@ -51,6 +50,23 @@ export function isLockedInDocument(doc: CFDocument, id: string): boolean {
 	const layer = doc.scenes[location.sceneIndex]!.layers[location.layerIndex]!;
 	if (layer.locked || location.node.locked) return true;
 	return location.groupPath.some((groupId) => findNode(doc, groupId)?.node.locked === true);
+}
+
+/**
+ * Ids of every node of `doc` that is locked by itself, an ancestor group or
+ * its layer ({@link isLockedInDocument} for all nodes in one walk).
+ */
+export function lockedNodeIds(doc: CFDocument): Set<string> {
+	const out = new Set<string>();
+	const visit = (nodes: readonly Node[], locked: boolean): void => {
+		for (const node of nodes) {
+			const own = locked || node.locked;
+			if (own) out.add(node.id);
+			if (node.type === 'group') visit(node.children, own);
+		}
+	};
+	for (const scene of doc.scenes) for (const layer of scene.layers) visit(layer.children, layer.locked);
+	return out;
 }
 
 /** Options of {@link nudgeSelection}. */
@@ -332,10 +348,12 @@ export function planUseAsMask(doc: CFDocument, ids: readonly string[]): MaskPlan
 	}
 	let target: Node | undefined;
 	for (const node of ordered) if (node.type === 'shape' || node.type === 'path') target = node;
-	if (!target || isLockedInDocument(doc, target.id) || target.mask !== undefined) return null;
-	const maskedIds = ordered.filter((node) => node !== target && !isLockedInDocument(doc, node.id)).map((node) => node.id);
+	// Lock state and mask rules for the whole selection in single walks (large selections stay linear).
+	const locked = lockedNodeIds(doc);
+	if (!target || locked.has(target.id) || target.mask !== undefined) return null;
+	const maskedIds = ordered.filter((node) => node !== target && !locked.has(node.id)).map((node) => node.id);
 	if (maskedIds.length === 0) return null;
-	if (maskedIds.some((id) => maskBlocker(doc, id, target.id) !== null)) return null;
+	for (const blocker of maskBlockers(doc, maskedIds, target.id).values()) if (blocker !== null) return null;
 	// Already masked exactly so: nothing to do.
 	const same = (node: Node) => node.mask?.nodeId === target.id && node.mask.inverse !== true;
 	if (ordered.every((node) => node === target || !maskedIds.includes(node.id) || same(node))) return null;
@@ -362,15 +380,21 @@ export function useSelectionAsMask(store: DocumentStore, ids: readonly string[])
  * order, no duplicates; empty when there is nothing to release.
  */
 export function releasableMasks(doc: CFDocument, ids: readonly string[]): string[] {
-	const out = new Set<string>();
-	for (const id of new Set(ids)) {
-		const location = findNode(doc, id);
-		if (!location) continue;
-		if (location.node.mask !== undefined && !isLockedInDocument(doc, id) && topLevelSelection(doc, ids).includes(id)) out.add(id);
-		for (const masked of nodesMaskedBy(doc, id)) if (!isLockedInDocument(doc, masked)) out.add(masked);
-	}
+	const selected = new Set(ids);
+	if (selected.size === 0) return [];
+	const top = new Set(topLevelSelection(doc, ids));
+	const locked = lockedNodeIds(doc);
+	const existing = new Set<string>();
+	for (const { node } of iterateNodes(doc)) existing.add(node.id);
+	// One walk: a node is released when it is a selected top-level masked node, or masked by a selected node.
 	const order: string[] = [];
-	for (const { node } of iterateNodes(doc)) if (out.has(node.id)) order.push(node.id);
+	const seen = new Set<string>();
+	for (const { node } of iterateNodes(doc)) {
+		if (seen.has(node.id)) continue;
+		seen.add(node.id);
+		if (node.mask === undefined || locked.has(node.id)) continue;
+		if (top.has(node.id) || (selected.has(node.mask.nodeId) && existing.has(node.mask.nodeId))) order.push(node.id);
+	}
 	return order;
 }
 

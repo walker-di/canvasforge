@@ -35,6 +35,8 @@ declare const __CF_PLATFORM__: string;
  * Chromium rounds every advance to a whole pixel (docs/spikes/s5-text-parity.md, "Cross-platform
  * finding"): the canvas run drifts from the exact outlines by up to about a pixel per glyph. On
  * macOS, which keeps fractional advances, the text bar applies; on Linux the bar is looser.
+ * Measured on Linux CI: Japanese 0.987-0.995 (full-width glyphs are whole pixels already), Latin
+ * 0.761 (justify, long runs) to 0.957, at most 11.6 % of pixels differing.
  */
 const LINUX = __CF_PLATFORM__ === 'linux';
 const MIN_PATHS_SSIM = LINUX ? 0.75 : MIN_TEXT_SSIM;

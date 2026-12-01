@@ -21,6 +21,7 @@ export {
 	addLayer,
 	addNode,
 	addImportedSvg,
+	addImage,
 	addScene,
 	bringForward,
 	bringToFront,
@@ -28,6 +29,7 @@ export {
 	duplicateScene,
 	groupNodes,
 	maskBlocker,
+	maskBlockers,
 	moveLayer,
 	moveNode,
 	moveScene,
@@ -47,6 +49,8 @@ export {
 	setSvgRecolor,
 	MAX_SVG_RECOLOR_ENTRIES,
 	setNodeProps,
+	setNodesProps,
+	updateDocument,
 	ungroup,
 	updateFilter,
 	updateLayer,
@@ -54,5 +58,6 @@ export {
 	type AnimatableProperty,
 	type CommandErrorCode,
 	type MaskBlocker,
+	type NodePropsEdit,
 	type NodeParent
 } from './commands.js';

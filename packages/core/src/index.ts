@@ -1,7 +1,12 @@
 export * from './types.js';
 export {
 	COLOR_FILTER_RANGES,
+	documentFieldIssues,
 	documentJsonSchema,
+	layerFieldIssues,
+	nodeIssues,
+	sceneFieldIssues,
+	type DocumentFields,
 	documentSchema,
 	filterSchema,
 	parseDocument,

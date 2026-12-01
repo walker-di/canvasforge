@@ -1,6 +1,18 @@
-import { MAX_FILTERS, MAX_NODE_DEPTH, MAX_SCENE_DURATION_MS, MIN_SCENE_DURATION_MS, filterSchema } from '../schema.js';
+import {
+	MAX_FILTERS,
+	MAX_NODE_DEPTH,
+	MAX_SCENE_DURATION_MS,
+	MIN_SCENE_DURATION_MS,
+	documentFieldIssues,
+	filterSchema,
+	layerFieldIssues,
+	nodeIssues,
+	sceneFieldIssues,
+	type DocumentFields,
+	type ValidationIssue
+} from '../schema.js';
 import { normalizeRecolorMap, normalizeSvgColor } from '../svg/colors.js';
-import type { Animatable, AssetRef, CFDocument, Easing, Filter, GroupNode, Keyframe, Layer, Node, NodeTransform, Scene, SvgNode } from '../types.js';
+import type { Animatable, AssetRef, CFDocument, Easing, Filter, GroupNode, ImageNode, Keyframe, Layer, Node, NodeTransform, Scene, SvgNode } from '../types.js';
 import { findLayer, findNode, findScene, iterateNodes, type NodeLocation } from './find.js';
 import { cloneJson, createId, remapNodeIds } from './ids.js';
 import type { CFDraft, DocumentStore } from './store.js';
@@ -315,6 +327,22 @@ function assignShallow(target: AnyRecord, patch: AnyRecord): void {
 	}
 }
 
+/** Shallow merge of `patch` into a copy of `value` (`undefined` deletes), for validating a result before writing it. */
+function merged(value: object, patch: object): AnyRecord {
+	const out: AnyRecord = { ...value };
+	for (const [key, item] of Object.entries(patch)) {
+		if (item === undefined) delete out[key];
+		else out[key] = item;
+	}
+	return out;
+}
+
+/** `invalid` naming the first schema issue, when there is one. */
+function checkIssues(issues: readonly ValidationIssue[], what: string): void {
+	const issue = issues[0];
+	if (issue !== undefined) fail('invalid', `${what}${issue.path ? ` "${issue.path}"` : ''}: ${issue.message}`);
+}
+
 function defaultLayer(id: string, name: string): Layer {
 	return { id, name, visible: true, locked: false, opacity: 1, children: [] };
 }
@@ -426,7 +454,8 @@ export function moveScene(store: DocumentStore, sceneId: string, toIndex: number
 
 /**
  * Shallow-merge `patch` into a scene. A key set to `undefined` is removed
- * (e.g. `{ background: undefined }`). Label `update-scene`, target the scene id,
+ * (e.g. `{ background: undefined }`); the resulting scene fields are validated
+ * against the schema (name length, size, colours, transition). Label `update-scene`, target the scene id,
  * so rapid edits of one scene (typing a name) coalesce.
  * @throws CommandError `not_found`, or `invalid` when the patch touches `id` / `layers`
  * or removes `name` / `durationMs`, or sets `durationMs` outside the schema range
@@ -437,6 +466,7 @@ export function updateScene(store: DocumentStore, sceneId: string, patch: Partia
 	const { index } = requireScene(doc, sceneId);
 	checkPatch(patch, ['id', 'layers'], REQUIRED_SCENE_KEYS, 'scene field');
 	if ('durationMs' in patch) checkDuration(patch.durationMs);
+	checkIssues(sceneFieldIssues(merged(doc.scenes[index]!, patch)), 'scene');
 	store.transact(
 		'update-scene',
 		(draft) => {
@@ -509,19 +539,29 @@ export function moveLayer(store: DocumentStore, layerId: string, toIndex: number
 
 /**
  * Shallow-merge `patch` into a layer; `undefined` removes an optional key
- * (e.g. `role`). Label `update-layer`, target the layer id.
- * @throws CommandError `not_found`, or `invalid` when the patch touches `id` / `children`
- * or removes a required field.
+ * (e.g. `role`). The resulting layer fields are validated against the schema.
+ * Label `opts.label ?? "update-layer"`, target the layer id unless `opts`
+ * names another `target` (`target: undefined` never coalesces, e.g. for
+ * visibility and lock toggles that must each be one undo step).
+ * @throws CommandError `not_found`, or `invalid` when the patch touches `id` / `children`,
+ * removes a required field, or makes a field invalid (name over 200 characters, opacity outside 0..1).
  */
-export function updateLayer(store: DocumentStore, layerId: string, patch: Partial<Omit<Layer, 'id' | 'children'>>): void {
-	const { sceneIndex, index } = requireLayer(store.get(), layerId);
+export function updateLayer(
+	store: DocumentStore,
+	layerId: string,
+	patch: Partial<Omit<Layer, 'id' | 'children'>>,
+	opts: { label?: string; target?: string | undefined } = {}
+): void {
+	const { layer, sceneIndex, index } = requireLayer(store.get(), layerId);
 	checkPatch(patch, ['id', 'children'], REQUIRED_LAYER_KEYS, 'layer field');
+	checkIssues(layerFieldIssues(merged(layer, patch)), 'layer');
+	const target = 'target' in opts ? opts.target : layerId;
 	store.transact(
-		'update-layer',
+		opts.label ?? 'update-layer',
 		(draft) => {
 			assignShallow(draft.scenes[sceneIndex]!.layers[index] as unknown as AnyRecord, patch);
 		},
-		{ target: layerId }
+		target === undefined ? {} : { target }
 	);
 }
 
@@ -1106,6 +1146,40 @@ export function maskBlocker(doc: CFDocument, nodeId: string, targetId: string): 
 	return null;
 }
 
+/**
+ * {@link maskBlocker} for many nodes and one target in a single walk of the
+ * document (`maskBlocker` walks it up to three times per node): the result
+ * maps each of `nodeIds` to what `maskBlocker(doc, id, targetId)` returns.
+ */
+export function maskBlockers(doc: CFDocument, nodeIds: readonly string[], targetId: string): Map<string, MaskBlocker | null> {
+	const wanted = new Set(nodeIds);
+	const found = new Map<string, NodeLocation>();
+	const maskTargets = new Set<string>();
+	let target: NodeLocation | undefined;
+	for (const location of iterateNodes(doc)) {
+		const { node } = location;
+		if (node.mask !== undefined) maskTargets.add(node.mask.nodeId);
+		if (node.id === targetId && target === undefined) target = location;
+		if (wanted.has(node.id) && !found.has(node.id)) found.set(node.id, location);
+	}
+	const out = new Map<string, MaskBlocker | null>();
+	for (const nodeId of wanted) {
+		const node = found.get(nodeId);
+		let blocker: MaskBlocker | null = null;
+		if (!node) blocker = 'node-not-found';
+		else if (!target) blocker = 'target-not-found';
+		else if (node.sceneIndex !== target.sceneIndex) blocker = 'other-scene';
+		else if (nodeId === targetId) blocker = 'self';
+		else if (node.groupPath.includes(targetId)) blocker = 'ancestor';
+		else if (target.groupPath.includes(nodeId)) blocker = 'descendant';
+		else if (target.node.type !== 'shape' && target.node.type !== 'path') blocker = 'target-type';
+		else if (target.node.mask !== undefined) blocker = 'target-masked';
+		else if (maskTargets.has(nodeId)) blocker = 'node-is-mask';
+		out.set(nodeId, blocker);
+	}
+	return out;
+}
+
 const MASK_BLOCKER_TEXT: Readonly<Record<MaskBlocker, string>> = {
 	'node-not-found': 'not found',
 	'target-not-found': 'the mask target does not exist',
@@ -1307,4 +1381,141 @@ export function setSvgColor(store: DocumentStore, nodeId: string, from: string, 
 	delete next[key];
 	if (value !== key) next[key] = value;
 	writeRecolor(store, location, checkRecolor(next), 'svg-recolor', `${nodeId}:recolor:${key}`);
+}
+
+// ---------------------------------------------------------------------------
+// Panels and inspector (CF-208)
+
+/** One node edit of {@link setNodesProps}. */
+export interface NodePropsEdit {
+	/** Node id. */
+	readonly id: string;
+	/** Merged into the node like {@link setNodeProps} (top-level keys assigned, plain objects merged one level, `undefined` removes). */
+	readonly patch: Readonly<Record<string, unknown>>;
+}
+
+/** The node after a {@link setNodeProps}-style merge of `patch` (a plain copy; the input is untouched). */
+function mergeNodePatch(node: AnyRecord, patch: Readonly<Record<string, unknown>>): AnyRecord {
+	const out: AnyRecord = { ...node };
+	for (const [key, value] of Object.entries(patch)) {
+		if (key === 'id' || key === 'type') continue;
+		const existing = out[key];
+		if (value === undefined) delete out[key];
+		else if (isPlainObject(value) && isPlainObject(existing)) out[key] = merged(existing, value);
+		else out[key] = value;
+	}
+	return out;
+}
+
+/**
+ * Edit several nodes in ONE transaction (the inspector's multi-selection
+ * edits, CF-208). Each patch is checked like {@link setNodeProps} (`id`/`type`
+ * unchanged, no `children`, required fields kept, `filters` and `mask`
+ * validated), and then every resulting node is validated against the
+ * document schema ({@link nodeIssues}: ranges, colours, paints, strokes, text
+ * runs), so the command never writes a document `parseDocument` would reject
+ * at the node level. One failing edit refuses the whole command. Several
+ * edits of the same id apply in order.
+ *
+ * Label `opts.label ?? "set-props"`; `opts.target` makes consecutive calls
+ * with the same label and target coalesce (a colour-picker or slider drag is
+ * one undo step); without a target every call is its own entry. An empty
+ * list, or edits that change nothing, record nothing.
+ * @throws CommandError `not_found` (a node, or a mask target) or `invalid`.
+ */
+export function setNodesProps(store: DocumentStore, edits: readonly NodePropsEdit[], opts: { label?: string; target?: string } = {}): void {
+	if (edits.length === 0) return;
+	const doc = store.get();
+	const results = new Map<string, { location: NodeLocation; value: AnyRecord }>();
+	for (const { id, patch } of edits) {
+		const location = requireNode(doc, id);
+		const previous = results.get(id)?.value ?? (location.node as unknown as AnyRecord);
+		for (const key of ['id', 'type'] as const) {
+			if (key in patch && patch[key] !== previous[key]) fail('invalid', `node "${key}" cannot be changed`);
+		}
+		checkPatch(patch as AnyRecord, ['children'], REQUIRED_NODE_KEYS, 'node field');
+		checkNodeFields(patch as AnyRecord);
+		if (patch['filters'] !== undefined) checkFilters(patch['filters']);
+		if (patch['mask'] !== undefined) checkMaskPatch(doc, id, previous['mask'], patch['mask']);
+		results.set(id, { location, value: mergeNodePatch(previous, patch) });
+	}
+	for (const [id, { value }] of results) checkIssues(nodeIssues(value), `node "${id}"`);
+	// Only changed keys are written (copied, so the caller's objects are never frozen); untouched
+	// subtrees keep their identity and produce no patch.
+	const writes = [...results.values()].map(({ location, value }) => {
+		const original = location.node as unknown as AnyRecord;
+		const set: [string, unknown][] = [];
+		for (const [key, item] of Object.entries(value)) if (item !== original[key]) set.push([key, cloneJson(item)]);
+		return { location, set, removed: Object.keys(original).filter((key) => !(key in value)) };
+	});
+	store.transact(
+		opts.label ?? 'set-props',
+		(draft) => {
+			for (const { location, set, removed } of writes) {
+				const node = getAt(draft, location.path) as AnyRecord;
+				for (const key of removed) delete node[key];
+				for (const [key, item] of set) node[key] = item;
+			}
+		},
+		opts.target === undefined ? {} : { target: opts.target }
+	);
+}
+
+/**
+ * Change the document's own fields: `title`, `width`, `height`, `fps`,
+ * `background` (validated against the schema; other keys are refused).
+ * Label `update-document`, target `document`, so typing a title coalesces.
+ * @throws CommandError `invalid`.
+ */
+export function updateDocument(store: DocumentStore, patch: Partial<DocumentFields>): void {
+	const clean = stripUndefined({ ...patch });
+	checkIssues(documentFieldIssues(clean), 'document');
+	store.transact(
+		'update-document',
+		(draft) => {
+			assignShallow(draft as unknown as AnyRecord, clean);
+		},
+		{ target: 'document' }
+	);
+}
+
+/**
+ * Add an image asset and an image node showing it in ONE transaction
+ * labelled `add-image`, so one undo removes both (the Elements panel's image
+ * insert, CF-208). An asset already present under the same id is reused when
+ * it is the same content (equal `sha256`, or equal `src` when either has no
+ * hash); otherwise the insert is refused. The node is validated against the
+ * schema.
+ * @param index Position in the parent's children (default on top).
+ * @returns The node id.
+ * @throws CommandError `not_found` (scene, layer, group) or `invalid` (not an
+ * image asset and node, `node.assetId` differs from `asset.id`, asset id used
+ * by other content, node id in use, schema issues, bad index).
+ */
+export function addImage(store: DocumentStore, parent: NodeParent, image: { readonly asset: AssetRef; readonly node: ImageNode }, index?: number): string {
+	const { asset, node } = image;
+	if (asset.kind !== 'image' || node.type !== 'image') fail('invalid', 'addImage needs an image asset and an image node');
+	if (node.assetId !== asset.id) fail('invalid', `node asset "${String(node.assetId)}" is not the added asset "${asset.id}"`);
+	if (typeof asset.src !== 'string' || asset.src.length === 0) fail('invalid', 'the image asset has no src');
+	const doc = store.get();
+	const existing = doc.assets[asset.id];
+	if (existing !== undefined) {
+		const same =
+			existing.kind === 'image' &&
+			(existing.sha256 !== undefined && asset.sha256 !== undefined ? existing.sha256 === asset.sha256 : existing.src === asset.src);
+		if (!same) fail('invalid', `asset id "${asset.id}" is already used by other content`);
+	}
+	const target = resolveParent(doc, parent);
+	const at = index ?? target.children.length;
+	checkIndex(at, target.children.length, 'node index');
+	claimNodes(collectIds(doc), [node], target.childDepth);
+	checkIssues(nodeIssues(node), 'image node');
+	const value = cloneJson(node);
+	const assetValue = cloneJson(asset);
+	store.transact('add-image', (draft) => {
+		const root = draftDoc(draft);
+		if (existing === undefined) root.assets[asset.id] = assetValue;
+		draftChildren(root, target).splice(at, 0, value);
+	});
+	return value.id;
 }

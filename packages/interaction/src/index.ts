@@ -101,6 +101,7 @@ export {
 	editableSelection,
 	groupSelection,
 	isLockedInDocument,
+	lockedNodeIds,
 	nudgeSelection,
 	planUseAsMask,
 	releasableMasks,

@@ -514,7 +514,18 @@ describe('messages', () => {
 			expect(keys(dictionary)).toEqual(keys(en));
 			expect(keys(dictionary.transitions)).toEqual(keys(en.transitions));
 			expect(keys(dictionary.nodeTypes)).toEqual(keys(en.nodeTypes));
-			for (const value of [...Object.values(dictionary).filter((v) => typeof v === 'string'), ...Object.values(dictionary.transitions), ...Object.values(dictionary.nodeTypes)]) {
+			// Panels (CF-208).
+			expect(keys(dictionary.elementKinds)).toEqual(keys(en.elementKinds));
+			expect(keys(dictionary.blendModes)).toEqual(keys(en.blendModes));
+			expect(keys(dictionary.filterNames)).toEqual(keys(en.filterNames));
+			for (const value of [
+				...Object.values(dictionary).filter((v) => typeof v === 'string'),
+				...Object.values(dictionary.transitions),
+				...Object.values(dictionary.nodeTypes),
+				...Object.values(dictionary.elementKinds),
+				...Object.values(dictionary.blendModes),
+				...Object.values(dictionary.filterNames)
+			]) {
 				expect(value).not.toBe('');
 			}
 		}
@@ -530,6 +541,15 @@ describe('messages', () => {
 		const types = resolveMessages({ nodeTypes: { shape: 'Form' } });
 		expect(types.nodeTypes.shape).toBe('Form');
 		expect(types.nodeTypes.group).toBe('group');
+		const panels = resolveMessages({ elementKinds: { star: 'Burst' }, blendModes: { add: 'Plus' }, filterNames: { blur: 'Soften' } });
+		expect([panels.elementKinds.star, panels.elementKinds.rect, panels.blendModes.add, panels.blendModes.screen, panels.filterNames.blur, panels.filterNames.color]).toEqual([
+			'Burst',
+			'Rectangle',
+			'Plus',
+			'Screen',
+			'Soften',
+			'Colour adjustment'
+		]);
 		// The canvas label names both platform modifiers.
 		for (const dictionary of [en, ja, ptBR]) expect(dictionary.canvasArea).toContain('Cmd+A');
 		expect(resolveMessages(undefined)).toBe(en);

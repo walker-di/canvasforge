@@ -50,16 +50,13 @@ to undo/redo (always with `history: 'external'`).
 </script>
 <script lang="ts">
 	import {
-		CommandError,
 		MAX_FONT_SIZE,
 		MIN_FONT_SIZE,
 		MIXED,
 		createEditor,
 		cropBlocker,
 		findNode,
-		planUseAsMask,
-		releasableMasks,
-		SvgSanitizeError,
+		maskActionState,
 		type AssetLoader,
 		type CFDocument,
 		type Editor,
@@ -76,6 +73,11 @@ to undo/redo (always with `history: 'external'`).
 	import SceneStrip from './SceneStrip.svelte';
 	import Stage from './Stage.svelte';
 	import { formatMessage, resolveMessages, type MessageOverrides, type Messages } from './messages.js';
+	import { errorText, svgImportErrorText } from './import-errors.js';
+	import ElementsPanel from './ElementsPanel.svelte';
+	import Inspector from './Inspector.svelte';
+	import SvgColors from './SvgColors.svelte';
+	import LayersPanel from './LayersPanel.svelte';
 	import { sameDocument } from './same-document.js';
 	import type { StudioEditorOptions, StudioTheme } from './types.js';
 
@@ -116,6 +118,12 @@ to undo/redo (always with `history: 'external'`).
 		 * `false`: such keys count only after a click or focus inside the Studio.
 		 */
 		pageShortcuts?: boolean;
+		/**
+		 * Show the Elements and Layers panels (left) and the Inspector (right)
+		 * around the stage (CF-208). Default `true`; `false` keeps the stage
+		 * alone (the SVG colour group then sits in the header).
+		 */
+		panels?: boolean;
 	}
 
 	let {
@@ -129,7 +137,8 @@ to undo/redo (always with `history: 'external'`).
 		editor = $bindable(),
 		actions,
 		headingLevel = 2,
-		pageShortcuts = false
+		pageShortcuts = false,
+		panels = true
 	}: Props = $props();
 
 	/** This instance's identity for {@link engagedStudio}. */
@@ -156,14 +165,16 @@ to undo/redo (always with `history: 'external'`).
 
 	const title = $derived(snapshot?.document.title || m.untitled);
 	const headingTag = $derived(`h${Math.min(6, Math.max(1, Math.round(headingLevel) || 2))}`);
+	/** Heading level of the panel titles: one below the Studio title. */
+	const sectionLevel = $derived(Math.min(6, Math.max(1, Math.round(headingLevel) || 2) + 1) as 1 | 2 | 3 | 4 | 5 | 6);
 	const selection = $derived(snapshot?.selection ?? []);
 	/** The selection buttons work only with a stage interaction and while paused (playing disables it). */
 	const canEditSelection = $derived(snapshot !== undefined && !snapshot.playing && editor?.interaction != null);
 	const canUngroup = $derived(snapshot !== undefined && selection.some((id) => findNode(snapshot!.document, id)?.node.type === 'group'));
 	/** "Use as mask" applies when the top-most selected shape or path can mask the other selected nodes (interaction `planUseAsMask`). */
-	const canUseAsMask = $derived(snapshot !== undefined && planUseAsMask(snapshot.document, selection) !== null);
+	const canUseAsMask = $derived(snapshot !== undefined && maskActionState(snapshot.document, selection).canUseAsMask);
 	/** "Release mask" applies when a selected node has a mask or masks other nodes (interaction `releasableMasks`). */
-	const canReleaseMask = $derived(snapshot !== undefined && releasableMasks(snapshot.document, selection).length > 0);
+	const canReleaseMask = $derived(snapshot !== undefined && maskActionState(snapshot.document, selection).canReleaseMask);
 	/** Snapping as the editor will start it (read once, like the other options), shown until its first state arrives. */
 	const initialSnapping = untrack(() => options?.snapping ?? options?.interaction?.smartGuides ?? true);
 	const snapping = $derived(snapshot?.snapping ?? initialSnapping);
@@ -204,8 +215,6 @@ to undo/redo (always with `history: 'external'`).
 	function colorValue(value: string | null | undefined): string {
 		return typeof value === 'string' && /^#[0-9a-f]{6}/i.test(value) ? value.slice(0, 7).toLowerCase() : '#000000';
 	}
-	/** Most colour fields the SVG colour group shows (the most used colours first). */
-	const MAX_SVG_SWATCHES = 16;
 	/** The hidden file input of the Import SVG button. */
 	let svgInput: HTMLInputElement | undefined = $state();
 	let importing = $state(false);
@@ -215,11 +224,6 @@ to undo/redo (always with `history: 'external'`).
 		const node = findNode(snapshot.document, selection[0]!)?.node;
 		return node?.type === 'svg' ? node : undefined;
 	});
-	/** Node and asset of {@link svgTarget}: the palette is read again only when one of them changes. */
-	const svgKey = $derived(svgTarget ? `${svgTarget.id}\n${svgTarget.assetId}` : '');
-	/** Original colours of the SVG the palette was read for. */
-	let svgPalette: { key: string; colors: readonly string[] } | undefined = $state.raw();
-	const svgColors = $derived(svgPalette !== undefined && svgPalette.key === svgKey ? svgPalette.colors : []);
 	const canRecolor = $derived(canEditSelection && svgTarget !== undefined && !svgTarget.locked);
 	/** Id of the hidden description of a Crop button disabled for want of an asset size. */
 	const uid = $props.id();
@@ -323,26 +327,6 @@ to undo/redo (always with `history: 'external'`).
 	$effect(() => {
 		const strings = interactionStrings(m);
 		if (hasInteraction) untrack(() => editor?.interaction?.setMessages(strings));
-	});
-
-	// Read the palette of the selected SVG (its original colours) when the selection or its asset changes.
-	$effect(() => {
-		const key = svgKey;
-		const current = editor;
-		if (key === '' || !current) return;
-		const nodeId = key.slice(0, key.indexOf('\n'));
-		let live = true;
-		current.svgPalette(nodeId).then(
-			(uses) => {
-				if (live) svgPalette = { key, colors: uses.slice(0, MAX_SVG_SWATCHES).map((use) => use.color) };
-			},
-			() => {
-				if (live) svgPalette = { key, colors: [] };
-			}
-		);
-		return () => {
-			live = false;
-		};
 	});
 
 	// Describe the selection, and crop mode starting and ending, in its live region whenever they change.
@@ -473,26 +457,6 @@ to undo/redo (always with `history: 'external'`).
 		if (active === button || active === null || active === window.document.body) current.overlay.focus({ preventScroll: true });
 	}
 
-	/** Recolour one original colour of the selected SVG (a field's `input`: a drag is one undo entry). */
-	function recolorSvg(from: string, to: string): void {
-		const node = svgTarget;
-		if (!node || !editor) return;
-		try {
-			// Back to the original colour (its alpha is kept anyway) removes the entry.
-			editor.commands.setSvgColor(node.id, from, to.toLowerCase() === from.slice(0, 7) ? null : to);
-		} catch (error) {
-			status = errorText(error);
-		}
-	}
-
-	async function resetSvgColors(event: MouseEvent): Promise<void> {
-		const node = svgTarget;
-		const current = editor;
-		if (!node || !current) return;
-		current.commands.setSvgRecolor(node.id, undefined);
-		await keepFocusNear(event.currentTarget, current);
-	}
-
 	/** Whether a file is an SVG by its type or name. */
 	function isSvgFile(file: File): boolean {
 		return file.type === 'image/svg+xml' || /\.svg$/i.test(file.name);
@@ -505,24 +469,7 @@ to undo/redo (always with `history: 'external'`).
 
 	/** The status line for a failed import. */
 	function importErrorText(error: unknown): string {
-		if (error instanceof SvgSanitizeError) {
-			switch (error.code) {
-				case 'empty':
-					return m.svgErrorEmpty;
-				case 'too_large':
-					return m.svgErrorTooLarge;
-				case 'too_many_elements':
-				case 'too_deep':
-				case 'attribute_too_long':
-					return m.svgErrorTooComplex;
-				case 'malformed':
-					return m.svgErrorMalformed;
-				case 'not_svg':
-					return m.svgErrorNotSvg;
-			}
-		}
-		if (error instanceof CommandError && error.code === 'invalid') return m.svgErrorNoLayer;
-		return formatMessage(m.importSvgFailed, { error: errorText(error) });
+		return svgImportErrorText(error, m);
 	}
 
 	/** Import an SVG (markup or a file) into the active scene: centred in the view, selected, one undo entry. */
@@ -598,9 +545,6 @@ to undo/redo (always with `history: 'external'`).
 		else await importSvgFrom(source);
 	}
 
-	function errorText(error: unknown): string {
-		return error instanceof Error ? error.message : String(error);
-	}
 
 	function fileStem(): string {
 		const stem = title
@@ -834,21 +778,18 @@ to undo/redo (always with `history: 'external'`).
 				>
 			</div>
 		{/if}
-		{#if svgTarget}
-			<div class="cf-studio__tools cf-studio__svg-tools" role="group" aria-label={m.svgColors} data-cf-svg-colors="">
-				{#each svgColors as color, index (color)}
-					<input
-						type="color"
-						class="cf-studio__color"
-						aria-label={formatMessage(m.svgColor, { number: index + 1, color })}
-						title={color}
-						disabled={!canRecolor}
-						value={colorValue(svgTarget.recolor?.[color] ?? color)}
-						oninput={(event) => recolorSvg(color, (event.currentTarget as HTMLInputElement).value)}
-					/>
-				{/each}
-				<button type="button" class="cf-studio__button" disabled={!canRecolor || svgTarget.recolor === undefined} onclick={resetSvgColors}>{m.resetSvgColors}</button>
-			</div>
+		{#if svgTarget && !panels && editor}
+			<!-- The CF-206 recolour group (the same component as the Inspector's). -->
+			<SvgColors
+				{editor}
+				node={svgTarget}
+				{m}
+				disabled={!canRecolor}
+				onerror={(message) => (status = message)}
+				class="cf-studio__tools cf-studio__svg-tools"
+				fieldClass="cf-studio__svg-color"
+				buttonClass="cf-studio__svg-button"
+			/>
 		{/if}
 		</div>
 		<div class="cf-studio__tools">
@@ -873,9 +814,22 @@ to undo/redo (always with `history: 'external'`).
 	</div>
 	{#if editor}
 		<EditorProvider {editor}>
-			<!-- An SVG file (or SVG text) dropped on the stage imports it (CF-206). -->
-			<div class="cf-studio__main" role="presentation" ondragover={onStageDragOver} ondrop={onStageDrop}>
-				<Stage {editor} {messages} />
+			<div class="cf-studio__body" class:cf-studio__body--panels={panels}>
+				{#if panels}
+					<div class="cf-studio__panel cf-studio__panel--left" data-cf-panel="left">
+						<ElementsPanel {editor} {messages} headingLevel={sectionLevel} />
+						<LayersPanel {editor} {messages} headingLevel={sectionLevel} />
+					</div>
+				{/if}
+				<!-- An SVG file (or SVG text) dropped on the stage imports it (CF-206). -->
+				<div class="cf-studio__main" role="presentation" ondragover={onStageDragOver} ondrop={onStageDrop}>
+					<Stage {editor} {messages} />
+				</div>
+				{#if panels}
+					<div class="cf-studio__panel cf-studio__panel--right" data-cf-panel="right">
+						<Inspector {editor} {messages} headingLevel={sectionLevel} />
+					</div>
+				{/if}
 			</div>
 			<div class="cf-studio__footer">
 				<PlaybackBar {editor} {messages} />
@@ -903,6 +857,7 @@ to undo/redo (always with `history: 'external'`).
 		--cf-focus: #1a5fd1;
 		--cf-stage: #e9ebef;
 		--cf-checker: #dde0e6;
+		--cf-danger: #b3261e;
 		color-scheme: light;
 	}
 
@@ -917,6 +872,7 @@ to undo/redo (always with `history: 'external'`).
 		--cf-focus: #8cc0ff;
 		--cf-stage: #0d0f13;
 		--cf-checker: #171a20;
+		--cf-danger: #ff8a80;
 		color-scheme: dark;
 	}
 
@@ -932,6 +888,7 @@ to undo/redo (always with `history: 'external'`).
 			--cf-focus: #8cc0ff;
 			--cf-stage: #0d0f13;
 			--cf-checker: #171a20;
+			--cf-danger: #ff8a80;
 			color-scheme: dark;
 		}
 	}
@@ -1068,6 +1025,134 @@ to undo/redo (always with `history: 'external'`).
 	.cf-studio__button:focus-visible {
 		outline: 3px solid var(--cf-focus);
 		outline-offset: 2px;
+	}
+
+	/* The header's SVG colour group is rendered by SvgColors (the classes are passed to it). */
+	.cf-studio :global(.cf-studio__svg-tools) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+	}
+
+	.cf-studio :global(.cf-studio__svg-color),
+	.cf-studio :global(.cf-studio__svg-button) {
+		min-height: 32px;
+		border: 1px solid var(--cf-border);
+		border-radius: 6px;
+		background: var(--cf-panel);
+		color: var(--cf-ink);
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.cf-studio :global(.cf-studio__svg-color) {
+		width: 40px;
+		padding: 2px;
+	}
+
+	.cf-studio :global(.cf-studio__svg-button) {
+		padding: 4px 12px;
+	}
+
+	.cf-studio :global(.cf-studio__svg-button:hover:not(:disabled)) {
+		border-color: var(--cf-accent);
+	}
+
+	.cf-studio :global(.cf-studio__svg-color:focus-visible),
+	.cf-studio :global(.cf-studio__svg-button:focus-visible) {
+		outline: 3px solid var(--cf-focus);
+		outline-offset: 2px;
+	}
+
+	.cf-studio :global(.cf-studio__svg-color:disabled),
+	.cf-studio :global(.cf-studio__svg-button:disabled) {
+		color: var(--cf-muted);
+		cursor: not-allowed;
+		opacity: 0.6;
+	}
+
+	.cf-studio {
+		container-type: inline-size;
+	}
+
+	.cf-studio__body {
+		display: flex;
+		flex: 1 1 auto;
+		min-height: 0;
+	}
+
+	/* Panels (CF-208): Elements + Layers on the left, the Inspector on the right, the stage between. */
+	.cf-studio__body--panels {
+		display: grid;
+		grid-template-columns: minmax(200px, 240px) minmax(0, 1fr) minmax(240px, 300px);
+		grid-template-areas: 'left stage right';
+	}
+
+	.cf-studio__panel {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+		min-width: 0;
+		min-height: 0;
+		padding: 12px;
+		overflow: auto;
+		background: var(--cf-panel);
+	}
+
+	.cf-studio__panel--left {
+		grid-area: left;
+		border-inline-end: 1px solid var(--cf-border);
+	}
+
+	.cf-studio__panel--right {
+		grid-area: right;
+		border-inline-start: 1px solid var(--cf-border);
+	}
+
+	.cf-studio__body--panels > .cf-studio__main {
+		grid-area: stage;
+		min-width: 0;
+	}
+
+	/* Narrow: the stage on top, the panels side by side below it. The panels keep a usable height
+	   (they scroll inside); when stage and panels do not fit, the body scrolls. */
+	@container (max-width: 900px) {
+		.cf-studio__body--panels {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			grid-template-rows: minmax(240px, 1fr) minmax(280px, 40%);
+			overflow-y: auto;
+			grid-template-areas:
+				'stage stage'
+				'left right';
+		}
+
+		.cf-studio__panel--left,
+		.cf-studio__panel--right {
+			border-inline: 0;
+			border-top: 1px solid var(--cf-border);
+		}
+
+		.cf-studio__panel--right {
+			border-inline-start: 1px solid var(--cf-border);
+		}
+	}
+
+	/* Phone width: one column. */
+	@container (max-width: 560px) {
+		.cf-studio__body--panels {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: minmax(240px, 1fr) 320px 420px;
+			grid-template-areas:
+				'stage'
+				'left'
+				'right';
+			overflow: auto;
+		}
+
+		.cf-studio__panel--right {
+			border-inline-start: 0;
+		}
 	}
 
 	.cf-studio__main {

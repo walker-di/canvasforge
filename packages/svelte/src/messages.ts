@@ -1,10 +1,23 @@
-import type { Node, Transition } from '@canvasforge/editor';
+import type { BLEND_MODES, FILTER_TYPES, Node, Transition } from '@canvasforge/editor';
 
 /** Every transition kind of the document schema (`Scene.transitionIn.kind`). */
 export type TransitionKind = Transition['kind'];
 
 /** Every node type of the document schema (`Node.type`). */
 export type NodeKind = Node['type'];
+
+/** Kinds of the Elements panel's buttons (the editor's `ElementKind` plus `svg`). */
+export type ElementKind = 'rect' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'svg';
+
+/** Every blend mode of the schema. */
+export type BlendMode = (typeof BLEND_MODES)[number];
+
+/** Every filter type of the schema. */
+export type FilterType = (typeof FILTER_TYPES)[number];
+
+/** Keys of {@link Messages} whose values are records (merged key by key by {@link resolveMessages}). */
+const NESTED = ['transitions', 'nodeTypes', 'elementKinds', 'blendModes', 'filterNames'] as const;
+type NestedKey = (typeof NESTED)[number];
 
 /**
  * Every user-visible string and `aria-label` of the components. Strings may
@@ -163,13 +176,365 @@ export interface Messages {
 	moveSceneRight: string;
 	/** Name of each transition kind, shown in the scene strip. A first scene without `transitionIn` shows `cut`. */
 	transitions: Record<TransitionKind, string>;
+	// Panels (CF-208)
+	/** Heading and `aria-label` of the Elements panel (CF-208). */
+	elementsPanel: string;
+	/** `aria-label` of an Elements button. Placeholder: `{element}` (from `elementKinds`). */
+	insertElement: string;
+	/** Elements button: pick a PNG, JPEG, GIF or WebP file to insert as an image. */
+	insertImage: string;
+	/** `aria-label` of the image button. */
+	insertImageLabel: string;
+	/** `aria-label` of the Elements panel's SVG button (it reuses the SVG import). */
+	insertSvgLabel: string;
+	/** Description of the image button: accepted formats and size. */
+	imageLimits: string;
+	/** Content of a new text element. */
+	newText: string;
+	/** Status after an insert. Placeholder: `{name}`. */
+	insertedElement: string;
+	/** Status when the scene has no visible, unlocked layer to insert into. */
+	insertNoLayer: string;
+	/** Image insert error: the file is over the size limit. */
+	imageErrorTooLarge: string;
+	/** Image insert error: not a PNG, JPEG, GIF or WebP file. */
+	imageErrorUnsupported: string;
+	/** Image insert error: the browser cannot decode the file. */
+	imageErrorDecode: string;
+	/** Status after a failed insert without a message of its own. Placeholder: `{error}`. */
+	insertFailed: string;
+	/** Heading of the Layers panel and `aria-label` of its tree. */
+	layersPanel: string;
+	/** Description of the layers tree (its keyboard). */
+	layersHelp: string;
+	/** `aria-label` of the Layers panel toolbar (acts on the current row). */
+	layersActions: string;
+	/** Name shown for a layer without a name. Placeholder: `{number}` (1-based, bottom layer first). */
+	untitledLayer: string;
+	/** Type name of a layer row. */
+	layerType: string;
+	/** Type name of a guide-role layer row (guides never export). */
+	guideLayerType: string;
+	/** Accessible name of a tree row. Placeholders: `{name}`, `{type}`, `{states}` (comma separated, may be empty). */
+	treeItem: string;
+	/** Row state: hidden. */
+	stateHidden: string;
+	/** Row state: locked. */
+	stateLocked: string;
+	/** Row state: the node is a mask. Placeholder: `{count}`. */
+	stateMask: string;
+	/** Row state: the node is masked. Placeholder: `{name}`. */
+	stateMasked: string;
+	/** Row state: the node has an inverse mask. Placeholder: `{name}`. */
+	stateMaskedInverse: string;
+	/** Toggle button (`aria-pressed` = visible) of a row. Placeholder: `{name}`. */
+	toggleVisible: string;
+	/** Toggle button (`aria-pressed` = locked) of a row. Placeholder: `{name}`. */
+	toggleLocked: string;
+	/** Button that opens a group or layer. Placeholder: `{name}`. */
+	expandItem: string;
+	/** Button that closes a group or layer. Placeholder: `{name}`. */
+	collapseItem: string;
+	/** Accessible name of the inline rename field. Placeholder: `{name}`. */
+	renameItem: string;
+	/** Toolbar button: rename the current row (F2). */
+	rename: string;
+	/** Toolbar toggle (`aria-pressed` = visible) for the current row. */
+	showHide: string;
+	/** Toolbar toggle (`aria-pressed` = locked) for the current row. */
+	lockUnlock: string;
+	/** Toolbar button: move the current row one place forward (Alt+Up). */
+	bringForward: string;
+	/** Toolbar button: move the current row one place back (Alt+Down). */
+	sendBackward: string;
+	/** Toolbar button: remove the current row (a layer with its contents) (Delete). */
+	removeItem: string;
+	/** Toolbar button: group the selected elements (same as Group). */
+	groupSelection: string;
+	/** Toolbar button: ungroup the selected groups (same as Ungroup). */
+	ungroupSelection: string;
+	/** Shown when the scene has no layers. */
+	emptyScene: string;
+	/** Toolbar button: add an empty layer on top of the active scene. */
+	addLayer: string;
+	/** Status when Remove is refused for a locked layer, or one holding locked elements. Placeholder: `{name}`. */
+	removeLockedLayer: string;
+	/** Description of the toolbar buttons that act on the current row. Placeholder: `{name}`. */
+	layersTarget: string;
+	/** Heading and `aria-label` of the Inspector. */
+	inspector: string;
+	/** Inspector section: the active scene (shown when nothing is selected). */
+	sceneSection: string;
+	/** Inspector section: the document. */
+	documentSection: string;
+	/** Inspector section: name, visibility and lock of the selection. */
+	selectionSection: string;
+	/** Inspector heading for several selected elements. Placeholder: `{count}`. */
+	selectionCount: string;
+	/** Inspector section: position, size, scale, rotation, skew, anchor. */
+	transformSection: string;
+	/** Inspector section: opacity and blend mode. */
+	appearanceSection: string;
+	/** Inspector section: shape-specific fields. */
+	shapeSection: string;
+	/** Inspector section: fill paint. */
+	fillSection: string;
+	/** Inspector section: stroke. */
+	strokeSection: string;
+	/** Inspector section: text style and paragraph. */
+	textSection: string;
+	/** Inspector section: image fit, tint and crop. */
+	imageSection: string;
+	/** Inspector section: SVG render mode and colours. */
+	svgSection: string;
+	/** Inspector section: filters. */
+	filtersSection: string;
+	/** Inspector section: mask. */
+	maskSection: string;
+	/** Field: element or scene name. */
+	fieldName: string;
+	/** Field: document title. */
+	fieldTitle: string;
+	/** Field: scene duration in ms. */
+	fieldDuration: string;
+	/** Field: background colour. */
+	fieldBackground: string;
+	/** Checkbox: the scene has its own size instead of the document's. */
+	fieldCustomSize: string;
+	/** Field: width (px). */
+	fieldWidth: string;
+	/** Field: height (px). */
+	fieldHeight: string;
+	/** Field: document frame rate. */
+	fieldFps: string;
+	/** Field: transition into the scene. */
+	fieldTransition: string;
+	/** Field: transition duration in ms. */
+	fieldTransitionDuration: string;
+	/** Field: colour of a fade-through-colour transition. */
+	fieldTransitionColor: string;
+	/** Field: direction of a slide or wipe transition. */
+	fieldTransitionDirection: string;
+	/** Transition direction. */
+	directionLeft: string;
+	/** Transition direction. */
+	directionRight: string;
+	/** Transition direction. */
+	directionUp: string;
+	/** Transition direction. */
+	directionDown: string;
+	/** Transition direction. */
+	directionDiagonal: string;
+	/** Field: x position (px). */
+	fieldX: string;
+	/** Field: y position (px). */
+	fieldY: string;
+	/** Field: horizontal scale. */
+	fieldScaleX: string;
+	/** Field: vertical scale. */
+	fieldScaleY: string;
+	/** Field: rotation (degrees). */
+	fieldRotation: string;
+	/** Field: horizontal skew (degrees). */
+	fieldSkewX: string;
+	/** Field: vertical skew (degrees). */
+	fieldSkewY: string;
+	/** Field: anchor x (0..1 of the box). */
+	fieldAnchorX: string;
+	/** Field: anchor y (0..1 of the box). */
+	fieldAnchorY: string;
+	/** Field: opacity (%). */
+	fieldOpacity: string;
+	/** Field: blend mode. */
+	fieldBlendMode: string;
+	/** Checkbox: the element is drawn. */
+	fieldVisible: string;
+	/** Checkbox: the element cannot be edited on the stage. */
+	fieldLocked: string;
+	/** Field: rectangle corner radius (px). */
+	fieldCornerRadius: string;
+	/** Field: number of points of a polygon or star. */
+	fieldPoints: string;
+	/** Field: star inner radius as a fraction of the outer one. */
+	fieldInnerRatio: string;
+	/** Field: fill kind. */
+	fieldFillType: string;
+	/** Fill type: no fill. */
+	fillNone: string;
+	/** Fill type: solid colour. */
+	fillSolid: string;
+	/** Fill type: linear gradient. */
+	fillLinear: string;
+	/** Fill type: radial gradient. */
+	fillRadial: string;
+	/** Field: solid fill colour. */
+	fieldFillColor: string;
+	/** Field: solid fill opacity (%). */
+	fieldFillAlpha: string;
+	/** Field: linear gradient angle (degrees). */
+	fieldAngle: string;
+	/** Field: gradient stop colour. Placeholder: `{number}`. */
+	fieldStopColor: string;
+	/** Field: gradient stop position (%). Placeholder: `{number}`. */
+	fieldStopOffset: string;
+	/** Note when the selected elements have different gradients. */
+	gradientMixed: string;
+	/** Checkbox: the element has a stroke. */
+	fieldStroke: string;
+	/** Field: stroke colour. */
+	fieldStrokeColor: string;
+	/** Field: stroke width (px). */
+	fieldStrokeWidth: string;
+	/** Field: dash pattern, lengths separated by spaces (empty = solid). */
+	fieldStrokeDash: string;
+	/** Description of the dash field. */
+	dashHint: string;
+	/** Field: line cap. */
+	fieldStrokeCap: string;
+	/** Line cap: flat. */
+	capButt: string;
+	/** Line cap or join: round. */
+	capRound: string;
+	/** Field: line join. */
+	fieldStrokeJoin: string;
+	/** Line join: sharp. */
+	joinMiter: string;
+	/** Field: font family. */
+	fieldFontFamily: string;
+	/** Field: font size (px). */
+	fieldFontSize: string;
+	/** Field: font weight (100-900). */
+	fieldFontWeight: string;
+	/** Checkbox: italic text. */
+	fieldItalic: string;
+	/** Field: text fill colour. */
+	fieldTextFill: string;
+	/** Field: letter spacing (px). */
+	fieldLetterSpacing: string;
+	/** Field: line height (multiple of the font size). */
+	fieldLineHeight: string;
+	/** Field: paragraph alignment. */
+	fieldAlign: string;
+	/** Alignment. */
+	alignLeft: string;
+	/** Alignment. */
+	alignCenter: string;
+	/** Alignment. */
+	alignRight: string;
+	/** Alignment. */
+	alignJustify: string;
+	/** Checkbox: the text box grows with its text. */
+	fieldAutoHeight: string;
+	/** Note in the text section while text is edited inline. */
+	textTarget: string;
+	/** Field: how the picture fills the image box. */
+	fieldFit: string;
+	/** Image fit: stretch. */
+	fitFill: string;
+	/** Image fit: contain. */
+	fitContain: string;
+	/** Image fit: cover. */
+	fitCover: string;
+	/** Field: tint colour. */
+	fieldTint: string;
+	/** Checkbox: the image is tinted. */
+	fieldTintOn: string;
+	/** Button: enter crop mode on the selected image (same as Crop). */
+	editCrop: string;
+	/** Button: remove the crop (same as Reset crop). */
+	removeCrop: string;
+	/** Field: how an SVG is drawn. */
+	fieldRenderMode: string;
+	/** SVG mode: vector. */
+	modeVector: string;
+	/** SVG mode: texture (picture). */
+	modeTexture: string;
+	/** Button: add a filter of the type picked in the next field. */
+	addFilter: string;
+	/** Field: type of the filter to add. */
+	fieldFilterType: string;
+	/** `aria-label` of one filter group. Placeholders: `{number}`, `{filter}`. */
+	filterItem: string;
+	/** Button: remove a filter. Placeholder: `{filter}`. */
+	removeFilter: string;
+	/** Button: apply a filter earlier. Placeholder: `{filter}`. */
+	moveFilterUp: string;
+	/** Button: apply a filter later. Placeholder: `{filter}`. */
+	moveFilterDown: string;
+	/** Note when a node has the most filters it may have. Placeholder: `{count}`. */
+	filtersFull: string;
+	/** Note in the filters section for several selected elements. */
+	filtersOneOnly: string;
+	/** Shown when the element has no filters. */
+	noFilters: string;
+	/** Filter field: blur radius (px). */
+	fieldBlurStrength: string;
+	/** Filter field. */
+	fieldBrightness: string;
+	/** Filter field. */
+	fieldContrast: string;
+	/** Filter field. */
+	fieldSaturation: string;
+	/** Filter field (degrees). */
+	fieldHue: string;
+	/** Filter field: the 20 numbers of a colour matrix, row by row. */
+	fieldMatrix: string;
+	/** Filter field: shadow colour. */
+	fieldShadowColor: string;
+	/** Filter field: shadow blur (px). */
+	fieldShadowBlur: string;
+	/** Filter field: shadow offset x (px). */
+	fieldOffsetX: string;
+	/** Filter field: shadow offset y (px). */
+	fieldOffsetY: string;
+	/** Filter field: shadow opacity (%). */
+	fieldShadowAlpha: string;
+	/** Filter field: chroma key colour. */
+	fieldKeyColor: string;
+	/** Filter field (0..1). */
+	fieldSimilarity: string;
+	/** Filter field (0..1). */
+	fieldSmoothness: string;
+	/** Filter field (0..1). */
+	fieldSpill: string;
+	/** Mask section: the element has no mask and masks nothing. */
+	maskNone: string;
+	/** Mask section: the element is masked. Placeholder: `{name}`. */
+	maskedBy: string;
+	/** Mask section: the element is a mask. Placeholder: `{count}`. */
+	masksOthers: string;
+	/** Checkbox: show the element only outside its mask. */
+	fieldInverseMask: string;
+	/** Button: the top-most selected shape masks the others (same as Use as mask). */
+	maskWithTop: string;
+	/** Button: remove masks (same as Release mask). */
+	maskRemove: string;
+	/** Description of a keyframed field: editing it sets a keyframe at the playhead. */
+	keyframed: string;
+	/** Accessible name of a keyframed field. Placeholder: `{label}`. */
+	keyframedField: string;
+	/** Error of a number field that does not hold a number. Placeholder: `{label}`. */
+	invalidNumber: string;
+	/** Error of the dash pattern field. Placeholder: `{label}`. */
+	invalidDash: string;
+	/** Error of the colour matrix field (not 20 numbers). Placeholder: `{label}`. */
+	invalidMatrix: string;
+	/** Note when every selected element is locked. */
+	lockedNote: string;
+	/** Status after an inspector edit was refused. Placeholder: `{error}`. */
+	editFailed: string;
+	/** Option: none. */
+	noneOption: string;
+	/** Names of the Elements panel's element kinds (button text; `{element}` of {@link Messages.insertElement}). */
+	elementKinds: Record<ElementKind, string>;
+	/** Names of the blend modes (Inspector). */
+	blendModes: Record<BlendMode, string>;
+	/** Names of the filter types (Inspector). */
+	filterNames: Record<FilterType, string>;
 }
 
-/** Partial overrides accepted by every component; `transitions` and `nodeTypes` are merged key by key. */
-export type MessageOverrides = Partial<Omit<Messages, 'transitions' | 'nodeTypes'>> & {
-	transitions?: Partial<Record<TransitionKind, string>>;
-	nodeTypes?: Partial<Record<NodeKind, string>>;
-};
+/** Partial overrides accepted by every component; the records (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`) are merged key by key. */
+export type MessageOverrides = Partial<Omit<Messages, NestedKey>> & { [K in NestedKey]?: Partial<Messages[K]> };
 
 /** English messages (the default). */
 export const en: Messages = Object.freeze({
@@ -271,7 +636,184 @@ export const en: Messages = Object.freeze({
 		fade_color: 'Fade through colour',
 		slide: 'Slide',
 		wipe: 'Wipe'
-	})
+	}),
+	elementsPanel: 'Elements',
+	insertElement: 'Insert {element}',
+	insertImage: 'Image',
+	insertImageLabel: 'Insert image from a file',
+	insertSvgLabel: 'Insert SVG file',
+	imageLimits: 'PNG, JPEG, GIF or WebP, up to 25 MB. The picture is stored in the document.',
+	newText: 'Text',
+	insertedElement: 'Inserted {name}.',
+	insertNoLayer: 'Nothing was inserted: this scene has no visible, unlocked layer.',
+	imageErrorTooLarge: 'The image could not be inserted: the file is larger than 25 MB.',
+	imageErrorUnsupported: 'The image could not be inserted: use a PNG, JPEG, GIF or WebP file.',
+	imageErrorDecode: 'The image could not be inserted: the file is damaged or cannot be read.',
+	insertFailed: 'Nothing was inserted: {error}',
+	layersPanel: 'Layers',
+	layersHelp: 'Up and Down move between items, Right and Left open or close a group, Enter or Space selects, Shift or Ctrl adds to the selection, F2 renames, Alt with Up or Down moves an item forward or back, Alt with Right or Left moves it into the group above or out of its group, Delete removes it.',
+	layersActions: 'Layer actions',
+	untitledLayer: 'Layer {number}',
+	layerType: 'layer',
+	guideLayerType: 'guide layer',
+	treeItem: '{name}, {type}{states}',
+	stateHidden: 'hidden',
+	stateLocked: 'locked',
+	stateMask: 'mask of {count}',
+	stateMasked: 'masked by {name}',
+	stateMaskedInverse: 'masked outside {name}',
+	toggleVisible: 'Visible: {name}',
+	toggleLocked: 'Locked: {name}',
+	expandItem: 'Expand {name}',
+	collapseItem: 'Collapse {name}',
+	renameItem: 'Name of {name}',
+	rename: 'Rename',
+	showHide: 'Visible',
+	lockUnlock: 'Locked',
+	bringForward: 'Bring forward',
+	sendBackward: 'Send backward',
+	removeItem: 'Remove',
+	groupSelection: 'Group selection',
+	ungroupSelection: 'Ungroup selection',
+	emptyScene: 'This scene has no layers.',
+	addLayer: 'Add layer',
+	removeLockedLayer: '{name} is locked or holds locked elements. Unlock them to remove it.',
+	layersTarget: 'Acts on {name}',
+	inspector: 'Inspector',
+	sceneSection: 'Scene',
+	documentSection: 'Document',
+	selectionSection: 'Element',
+	selectionCount: '{count} elements',
+	transformSection: 'Transform',
+	appearanceSection: 'Appearance',
+	shapeSection: 'Shape',
+	fillSection: 'Fill',
+	strokeSection: 'Stroke',
+	textSection: 'Text style',
+	imageSection: 'Image',
+	svgSection: 'SVG',
+	filtersSection: 'Filters',
+	maskSection: 'Mask',
+	fieldName: 'Name',
+	fieldTitle: 'Title',
+	fieldDuration: 'Duration (ms)',
+	fieldBackground: 'Background',
+	fieldCustomSize: 'Own canvas dimensions',
+	fieldWidth: 'Width',
+	fieldHeight: 'Height',
+	fieldFps: 'Frame rate (fps)',
+	fieldTransition: 'Transition in',
+	fieldTransitionDuration: 'Transition duration (ms)',
+	fieldTransitionColor: 'Transition colour',
+	fieldTransitionDirection: 'Direction',
+	directionLeft: 'Left',
+	directionRight: 'Right',
+	directionUp: 'Up',
+	directionDown: 'Down',
+	directionDiagonal: 'Diagonal',
+	fieldX: 'X',
+	fieldY: 'Y',
+	fieldScaleX: 'Scale X',
+	fieldScaleY: 'Scale Y',
+	fieldRotation: 'Rotation (°)',
+	fieldSkewX: 'Skew X (°)',
+	fieldSkewY: 'Skew Y (°)',
+	fieldAnchorX: 'Anchor X',
+	fieldAnchorY: 'Anchor Y',
+	fieldOpacity: 'Opacity (%)',
+	fieldBlendMode: 'Blend mode',
+	fieldVisible: 'Shown',
+	fieldLocked: 'Lock editing',
+	fieldCornerRadius: 'Corner radius',
+	fieldPoints: 'Points',
+	fieldInnerRatio: 'Inner radius ratio',
+	fieldFillType: 'Fill type',
+	fillNone: 'None',
+	fillSolid: 'Solid colour',
+	fillLinear: 'Linear gradient',
+	fillRadial: 'Radial gradient',
+	fieldFillColor: 'Fill colour',
+	fieldFillAlpha: 'Fill opacity (%)',
+	fieldAngle: 'Gradient angle (°)',
+	fieldStopColor: 'Stop {number} colour',
+	fieldStopOffset: 'Stop {number} position (%)',
+	gradientMixed: 'The selected elements have different gradients: select one to edit its stops.',
+	fieldStroke: 'Stroke enabled',
+	fieldStrokeColor: 'Stroke colour',
+	fieldStrokeWidth: 'Stroke width',
+	fieldStrokeDash: 'Dash pattern',
+	dashHint: 'Lengths in px separated by spaces, for example 8 4. Empty for a solid line.',
+	fieldStrokeCap: 'Line ends',
+	capButt: 'Flat',
+	capRound: 'Round',
+	fieldStrokeJoin: 'Corners',
+	joinMiter: 'Sharp',
+	fieldFontFamily: 'Font',
+	fieldFontSize: 'Font size',
+	fieldFontWeight: 'Weight',
+	fieldItalic: 'Slanted (italic)',
+	fieldTextFill: 'Text fill',
+	fieldLetterSpacing: 'Letter spacing',
+	fieldLineHeight: 'Line height',
+	fieldAlign: 'Alignment',
+	alignLeft: 'Left',
+	alignCenter: 'Centre',
+	alignRight: 'Right',
+	alignJustify: 'Justify',
+	fieldAutoHeight: 'Grow with text',
+	textTarget: 'Applies to the selected text.',
+	fieldFit: 'Fit',
+	fitFill: 'Stretch',
+	fitContain: 'Fit inside',
+	fitCover: 'Fill the frame',
+	fieldTint: 'Tint colour',
+	fieldTintOn: 'Tinted',
+	editCrop: 'Edit crop',
+	removeCrop: 'Remove crop',
+	fieldRenderMode: 'Render as',
+	modeVector: 'Vector',
+	modeTexture: 'Texture',
+	addFilter: 'Add filter',
+	fieldFilterType: 'New filter type',
+	filterItem: 'Filter {number}: {filter}',
+	removeFilter: 'Remove {filter}',
+	moveFilterUp: 'Move {filter} earlier',
+	moveFilterDown: 'Move {filter} later',
+	filtersFull: 'An element can have at most {count} filters.',
+	filtersOneOnly: 'Select one element to edit its filters.',
+	noFilters: 'No filters.',
+	fieldBlurStrength: 'Blur radius',
+	fieldBrightness: 'Brightness',
+	fieldContrast: 'Contrast',
+	fieldSaturation: 'Saturation',
+	fieldHue: 'Hue shift (°)',
+	fieldMatrix: 'Matrix (20 numbers)',
+	fieldShadowColor: 'Shadow colour',
+	fieldShadowBlur: 'Shadow blur',
+	fieldOffsetX: 'Offset X',
+	fieldOffsetY: 'Offset Y',
+	fieldShadowAlpha: 'Shadow opacity (%)',
+	fieldKeyColor: 'Key colour',
+	fieldSimilarity: 'Similarity',
+	fieldSmoothness: 'Smoothness',
+	fieldSpill: 'Spill reduction',
+	maskNone: 'No mask.',
+	maskedBy: 'Masked by {name}.',
+	masksOthers: 'Mask of {count} element(s).',
+	fieldInverseMask: 'Show outside the mask',
+	maskWithTop: 'Mask with top shape',
+	maskRemove: 'Remove mask',
+	keyframed: 'Animated: a change sets a keyframe at the playhead.',
+	keyframedField: '{label} (animated)',
+	invalidNumber: '{label}: enter a number.',
+	invalidDash: '{label}: enter lengths in px separated by spaces, or leave it empty.',
+	invalidMatrix: '{label}: enter exactly 20 numbers separated by spaces.',
+	lockedNote: 'Locked elements cannot be edited here. Unlock them first.',
+	editFailed: 'The change could not be applied: {error}',
+	noneOption: 'None',
+	elementKinds: Object.freeze({ rect: 'Rectangle', ellipse: 'Ellipse', polygon: 'Polygon', star: 'Star', line: 'Line', arrow: 'Arrow', text: 'Text', svg: 'SVG' }),
+	blendModes: Object.freeze({ normal: 'Normal', multiply: 'Multiply', screen: 'Screen', add: 'Add', overlay: 'Overlay' }),
+	filterNames: Object.freeze({ blur: 'Blur', color: 'Colour adjustment', color_matrix: 'Colour matrix', drop_shadow: 'Drop shadow', chroma_key: 'Chroma key' })
 });
 
 /** Japanese messages. */
@@ -374,7 +916,184 @@ export const ja: Messages = Object.freeze({
 		fade_color: '色を経由してフェード',
 		slide: 'スライド',
 		wipe: 'ワイプ'
-	})
+	}),
+	elementsPanel: '要素',
+	insertElement: '{element}を挿入',
+	insertImage: '画像',
+	insertImageLabel: 'ファイルから画像を挿入',
+	insertSvgLabel: 'SVGファイルを挿入',
+	imageLimits: 'PNG・JPEG・GIF・WebP、25 MB まで。画像はドキュメント内に保存されます。',
+	newText: 'テキスト',
+	insertedElement: '{name}を挿入しました。',
+	insertNoLayer: '挿入できませんでした: このシーンには表示中でロックされていないレイヤーがありません。',
+	imageErrorTooLarge: '画像を挿入できませんでした: ファイルが 25 MB を超えています。',
+	imageErrorUnsupported: '画像を挿入できませんでした: PNG・JPEG・GIF・WebP ファイルを使ってください。',
+	imageErrorDecode: '画像を挿入できませんでした: ファイルが壊れているか読み込めません。',
+	insertFailed: '挿入できませんでした: {error}',
+	layersPanel: 'レイヤー',
+	layersHelp: '上下キーで項目を移動、左右キーでグループを開閉、Enter または Space で選択、Shift または Ctrl で選択に追加、F2 で名前を変更、Alt と上下キーで前面・背面へ移動、Alt と左右キーで上のグループに入れる・グループから出す、Delete で削除します。',
+	layersActions: 'レイヤーの操作',
+	untitledLayer: 'レイヤー {number}',
+	layerType: 'レイヤー',
+	guideLayerType: 'ガイドレイヤー',
+	treeItem: '{name}、{type}{states}',
+	stateHidden: '非表示',
+	stateLocked: 'ロック中',
+	stateMask: '{count} 個の要素のマスク',
+	stateMasked: '{name} でマスク',
+	stateMaskedInverse: '{name} の外側でマスク',
+	toggleVisible: '表示: {name}',
+	toggleLocked: 'ロック: {name}',
+	expandItem: '{name} を展開',
+	collapseItem: '{name} を折りたたむ',
+	renameItem: '{name} の名前',
+	rename: '名前を変更',
+	showHide: '表示',
+	lockUnlock: 'ロック',
+	bringForward: '前面へ',
+	sendBackward: '背面へ',
+	removeItem: '削除する',
+	groupSelection: '選択をグループ化',
+	ungroupSelection: '選択のグループを解除',
+	emptyScene: 'このシーンにはレイヤーがありません。',
+	addLayer: 'レイヤーを追加',
+	removeLockedLayer: '{name} はロックされているか、ロックされた要素を含んでいます。削除するにはロックを解除してください。',
+	layersTarget: '対象: {name}',
+	inspector: 'インスペクター',
+	sceneSection: 'シーン',
+	documentSection: 'ドキュメント',
+	selectionSection: '要素',
+	selectionCount: '{count} 個の要素',
+	transformSection: '変形',
+	appearanceSection: '外観',
+	shapeSection: '図形',
+	fillSection: '塗り',
+	strokeSection: '線',
+	textSection: 'テキストのスタイル',
+	imageSection: '画像',
+	svgSection: 'SVG',
+	filtersSection: 'フィルター',
+	maskSection: 'マスク',
+	fieldName: '名前',
+	fieldTitle: 'タイトル',
+	fieldDuration: '長さ（ミリ秒）',
+	fieldBackground: '背景',
+	fieldCustomSize: '独自のキャンバス寸法',
+	fieldWidth: '幅',
+	fieldHeight: '高さ',
+	fieldFps: 'フレームレート（fps）',
+	fieldTransition: '開始トランジション',
+	fieldTransitionDuration: 'トランジションの長さ（ミリ秒）',
+	fieldTransitionColor: 'トランジションの色',
+	fieldTransitionDirection: '方向',
+	directionLeft: '左',
+	directionRight: '右',
+	directionUp: '上',
+	directionDown: '下',
+	directionDiagonal: '斜め',
+	fieldX: 'X',
+	fieldY: 'Y',
+	fieldScaleX: '拡大率 X',
+	fieldScaleY: '拡大率 Y',
+	fieldRotation: '回転（°）',
+	fieldSkewX: '傾斜 X（°）',
+	fieldSkewY: '傾斜 Y（°）',
+	fieldAnchorX: '基準点 X',
+	fieldAnchorY: '基準点 Y',
+	fieldOpacity: '不透明度（%）',
+	fieldBlendMode: '描画モード',
+	fieldVisible: '表示する',
+	fieldLocked: '編集をロック',
+	fieldCornerRadius: '角の半径',
+	fieldPoints: '頂点の数',
+	fieldInnerRatio: '内側の半径の比率',
+	fieldFillType: '塗りの種類',
+	fillNone: 'なし',
+	fillSolid: '単色',
+	fillLinear: '線形グラデーション',
+	fillRadial: '円形グラデーション',
+	fieldFillColor: '塗りの色',
+	fieldFillAlpha: '塗りの不透明度（%）',
+	fieldAngle: 'グラデーションの角度（°）',
+	fieldStopColor: '分岐点 {number} の色',
+	fieldStopOffset: '分岐点 {number} の位置（%）',
+	gradientMixed: '選択した要素のグラデーションが異なります。分岐点を編集するには 1 つを選択してください。',
+	fieldStroke: '線を引く',
+	fieldStrokeColor: '線の色',
+	fieldStrokeWidth: '線の幅',
+	fieldStrokeDash: '破線のパターン',
+	dashHint: 'px 単位の長さをスペース区切りで入力（例: 8 4）。空欄で実線。',
+	fieldStrokeCap: '線端',
+	capButt: '平ら',
+	capRound: '丸',
+	fieldStrokeJoin: '角',
+	joinMiter: 'とがった角',
+	fieldFontFamily: 'フォント',
+	fieldFontSize: '文字サイズ',
+	fieldFontWeight: '太さ',
+	fieldItalic: '斜体にする',
+	fieldTextFill: '文字の塗り',
+	fieldLetterSpacing: '文字間隔',
+	fieldLineHeight: '行の高さ',
+	fieldAlign: '配置',
+	alignLeft: '左揃え',
+	alignCenter: '中央揃え',
+	alignRight: '右揃え',
+	alignJustify: '両端揃え',
+	fieldAutoHeight: 'テキストに合わせて高さを調整',
+	textTarget: '選択中の文字に適用されます。',
+	fieldFit: 'サイズ調整',
+	fitFill: '引き伸ばす',
+	fitContain: '枠内に収める',
+	fitCover: '枠を埋める',
+	fieldTint: '色合い',
+	fieldTintOn: '色合いを付ける',
+	editCrop: 'トリミングを編集',
+	removeCrop: 'トリミングを解除',
+	fieldRenderMode: '描画方法',
+	modeVector: 'ベクター',
+	modeTexture: 'テクスチャ',
+	addFilter: 'フィルターを追加',
+	fieldFilterType: '追加するフィルターの種類',
+	filterItem: 'フィルター {number}: {filter}',
+	removeFilter: '{filter} を削除',
+	moveFilterUp: '{filter} を前へ',
+	moveFilterDown: '{filter} を後へ',
+	filtersFull: '1 つの要素に付けられるフィルターは最大 {count} 個です。',
+	filtersOneOnly: 'フィルターを編集するには要素を 1 つ選択してください。',
+	noFilters: 'フィルターはありません。',
+	fieldBlurStrength: 'ぼかしの半径',
+	fieldBrightness: '明るさ',
+	fieldContrast: 'コントラスト',
+	fieldSaturation: '彩度',
+	fieldHue: '色相の回転（°）',
+	fieldMatrix: '行列（20 個の数値）',
+	fieldShadowColor: '影の色',
+	fieldShadowBlur: '影のぼかし',
+	fieldOffsetX: 'オフセット X',
+	fieldOffsetY: 'オフセット Y',
+	fieldShadowAlpha: '影の不透明度（%）',
+	fieldKeyColor: 'キーの色',
+	fieldSimilarity: '類似度',
+	fieldSmoothness: '滑らかさ',
+	fieldSpill: 'スピル除去',
+	maskNone: 'マスクはありません。',
+	maskedBy: '{name} でマスクされています。',
+	masksOthers: '{count} 個の要素のマスクです。',
+	fieldInverseMask: 'マスクの外側を表示',
+	maskWithTop: '最前面の図形でマスク',
+	maskRemove: 'マスクを外す',
+	keyframed: 'アニメーションあり: 変更すると再生位置にキーフレームを設定します。',
+	keyframedField: '{label}（アニメーション）',
+	invalidNumber: '{label}: 数値を入力してください。',
+	invalidDash: '{label}: px 単位の長さをスペース区切りで入力するか、空欄にしてください。',
+	invalidMatrix: '{label}: スペース区切りで数値をちょうど 20 個入力してください。',
+	lockedNote: 'ロックされた要素はここでは編集できません。先にロックを解除してください。',
+	editFailed: '変更を適用できませんでした: {error}',
+	noneOption: 'なし',
+	elementKinds: Object.freeze({ rect: '長方形', ellipse: '楕円', polygon: '多角形', star: '星', line: '線', arrow: '矢印', text: 'テキスト', svg: 'SVG' }),
+	blendModes: Object.freeze({ normal: '通常', multiply: '乗算', screen: 'スクリーン', add: '加算', overlay: 'オーバーレイ' }),
+	filterNames: Object.freeze({ blur: 'ぼかし', color: '色調補正', color_matrix: 'カラーマトリクス', drop_shadow: 'ドロップシャドウ', chroma_key: 'クロマキー' })
 });
 
 /** Brazilian Portuguese messages. */
@@ -477,21 +1196,198 @@ export const ptBR: Messages = Object.freeze({
 		fade_color: 'Fade por cor',
 		slide: 'Deslizar',
 		wipe: 'Cortina'
-	})
+	}),
+	elementsPanel: 'Elementos',
+	insertElement: 'Inserir {element}',
+	insertImage: 'Imagem',
+	insertImageLabel: 'Inserir imagem de um arquivo',
+	insertSvgLabel: 'Inserir arquivo SVG',
+	imageLimits: 'PNG, JPEG, GIF ou WebP, até 25 MB. A imagem fica guardada no documento.',
+	newText: 'Texto',
+	insertedElement: 'Inserido: {name}.',
+	insertNoLayer: 'Nada foi inserido: esta cena não tem uma camada visível e desbloqueada.',
+	imageErrorTooLarge: 'Não foi possível inserir a imagem: o arquivo tem mais de 25 MB.',
+	imageErrorUnsupported: 'Não foi possível inserir a imagem: use um arquivo PNG, JPEG, GIF ou WebP.',
+	imageErrorDecode: 'Não foi possível inserir a imagem: o arquivo está danificado ou não pode ser lido.',
+	insertFailed: 'Nada foi inserido: {error}',
+	layersPanel: 'Camadas',
+	layersHelp: 'As setas para cima e para baixo percorrem os itens, direita e esquerda abrem ou fecham um grupo, Enter ou Espaço seleciona, Shift ou Ctrl adiciona à seleção, F2 renomeia, Alt com cima ou baixo move o item para frente ou para trás, Alt com direita ou esquerda o coloca no grupo acima ou o tira do grupo, Delete o remove.',
+	layersActions: 'Ações de camadas',
+	untitledLayer: 'Camada {number}',
+	layerType: 'camada',
+	guideLayerType: 'camada de guias',
+	treeItem: '{name}, {type}{states}',
+	stateHidden: 'não visível',
+	stateLocked: 'com bloqueio',
+	stateMask: 'máscara de {count}',
+	stateMasked: 'máscara: {name}',
+	stateMaskedInverse: 'máscara invertida: {name}',
+	toggleVisible: 'Visível: {name}',
+	toggleLocked: 'Bloqueado: {name}',
+	expandItem: 'Expandir {name}',
+	collapseItem: 'Recolher {name}',
+	renameItem: 'Nome de {name}',
+	rename: 'Renomear',
+	showHide: 'Visível',
+	lockUnlock: 'Bloqueio',
+	bringForward: 'Trazer para frente',
+	sendBackward: 'Enviar para trás',
+	removeItem: 'Remover',
+	groupSelection: 'Agrupar seleção',
+	ungroupSelection: 'Desagrupar seleção',
+	emptyScene: 'Esta cena não tem camadas.',
+	addLayer: 'Adicionar camada',
+	removeLockedLayer: '{name} está com bloqueio ou contém elementos bloqueados. Desbloqueie para poder remover.',
+	layersTarget: 'Aplica-se a: {name}',
+	inspector: 'Inspetor',
+	sceneSection: 'Cena',
+	documentSection: 'Documento',
+	selectionSection: 'Elemento',
+	selectionCount: '{count} elementos',
+	transformSection: 'Transformação',
+	appearanceSection: 'Aparência',
+	shapeSection: 'Forma',
+	fillSection: 'Preenchimento',
+	strokeSection: 'Contorno',
+	textSection: 'Estilo do texto',
+	imageSection: 'Imagem',
+	svgSection: 'SVG',
+	filtersSection: 'Filtros',
+	maskSection: 'Máscara',
+	fieldName: 'Nome',
+	fieldTitle: 'Título',
+	fieldDuration: 'Duração (ms)',
+	fieldBackground: 'Fundo',
+	fieldCustomSize: 'Dimensões próprias da tela',
+	fieldWidth: 'Largura',
+	fieldHeight: 'Altura',
+	fieldFps: 'Taxa de quadros (fps)',
+	fieldTransition: 'Transição de entrada',
+	fieldTransitionDuration: 'Duração da transição (ms)',
+	fieldTransitionColor: 'Cor da transição',
+	fieldTransitionDirection: 'Direção',
+	directionLeft: 'Esquerda',
+	directionRight: 'Direita',
+	directionUp: 'Para cima',
+	directionDown: 'Para baixo',
+	directionDiagonal: 'Diagonal',
+	fieldX: 'X',
+	fieldY: 'Y',
+	fieldScaleX: 'Escala X',
+	fieldScaleY: 'Escala Y',
+	fieldRotation: 'Rotação (°)',
+	fieldSkewX: 'Inclinação X (°)',
+	fieldSkewY: 'Inclinação Y (°)',
+	fieldAnchorX: 'Âncora X',
+	fieldAnchorY: 'Âncora Y',
+	fieldOpacity: 'Opacidade (%)',
+	fieldBlendMode: 'Modo de mesclagem',
+	fieldVisible: 'Exibido',
+	fieldLocked: 'Bloquear edição',
+	fieldCornerRadius: 'Raio dos cantos',
+	fieldPoints: 'Pontas',
+	fieldInnerRatio: 'Proporção do raio interno',
+	fieldFillType: 'Tipo de preenchimento',
+	fillNone: 'Nenhum',
+	fillSolid: 'Cor sólida',
+	fillLinear: 'Gradiente linear',
+	fillRadial: 'Gradiente radial',
+	fieldFillColor: 'Cor do preenchimento',
+	fieldFillAlpha: 'Opacidade do preenchimento (%)',
+	fieldAngle: 'Ângulo do gradiente (°)',
+	fieldStopColor: 'Cor da parada {number}',
+	fieldStopOffset: 'Posição da parada {number} (%)',
+	gradientMixed: 'Os elementos selecionados têm gradientes diferentes: selecione um para editar as paradas.',
+	fieldStroke: 'Com contorno',
+	fieldStrokeColor: 'Cor do contorno',
+	fieldStrokeWidth: 'Espessura do contorno',
+	fieldStrokeDash: 'Padrão de tracejado',
+	dashHint: 'Comprimentos em px separados por espaços, por exemplo 8 4. Vazio para linha contínua.',
+	fieldStrokeCap: 'Pontas da linha',
+	capButt: 'Retas',
+	capRound: 'Arredondadas',
+	fieldStrokeJoin: 'Cantos',
+	joinMiter: 'Vivos',
+	fieldFontFamily: 'Fonte',
+	fieldFontSize: 'Tamanho da fonte',
+	fieldFontWeight: 'Peso',
+	fieldItalic: 'Inclinado (itálico)',
+	fieldTextFill: 'Preenchimento do texto',
+	fieldLetterSpacing: 'Espaçamento entre letras',
+	fieldLineHeight: 'Altura da linha',
+	fieldAlign: 'Alinhamento',
+	alignLeft: 'À esquerda',
+	alignCenter: 'Centralizado',
+	alignRight: 'À direita',
+	alignJustify: 'Justificado',
+	fieldAutoHeight: 'Ajustar à altura do texto',
+	textTarget: 'Aplica-se ao texto selecionado.',
+	fieldFit: 'Ajuste',
+	fitFill: 'Esticar',
+	fitContain: 'Caber dentro',
+	fitCover: 'Preencher o quadro',
+	fieldTint: 'Cor de tingimento',
+	fieldTintOn: 'Tingido',
+	editCrop: 'Editar recorte',
+	removeCrop: 'Tirar recorte',
+	fieldRenderMode: 'Desenhar como',
+	modeVector: 'Vetor',
+	modeTexture: 'Textura',
+	addFilter: 'Adicionar filtro',
+	fieldFilterType: 'Tipo do novo filtro',
+	filterItem: 'Filtro {number}: {filter}',
+	removeFilter: 'Remover {filter}',
+	moveFilterUp: 'Mover {filter} para antes',
+	moveFilterDown: 'Mover {filter} para depois',
+	filtersFull: 'Um elemento pode ter no máximo {count} filtros.',
+	filtersOneOnly: 'Selecione um elemento para editar os filtros.',
+	noFilters: 'Nenhum filtro.',
+	fieldBlurStrength: 'Raio do desfoque',
+	fieldBrightness: 'Brilho',
+	fieldContrast: 'Contraste',
+	fieldSaturation: 'Saturação',
+	fieldHue: 'Rotação de matiz (°)',
+	fieldMatrix: 'Matriz (20 números)',
+	fieldShadowColor: 'Cor da sombra',
+	fieldShadowBlur: 'Desfoque da sombra',
+	fieldOffsetX: 'Deslocamento X',
+	fieldOffsetY: 'Deslocamento Y',
+	fieldShadowAlpha: 'Opacidade da sombra (%)',
+	fieldKeyColor: 'Cor-chave',
+	fieldSimilarity: 'Similaridade',
+	fieldSmoothness: 'Suavidade',
+	fieldSpill: 'Redução de vazamento',
+	maskNone: 'Sem máscara.',
+	maskedBy: 'Mascarado por {name}.',
+	masksOthers: 'Máscara de {count} elemento(s).',
+	fieldInverseMask: 'Mostrar fora da máscara',
+	maskWithTop: 'Mascarar com a forma do topo',
+	maskRemove: 'Tirar máscara',
+	keyframed: 'Animado: uma alteração define um quadro-chave na posição de reprodução.',
+	keyframedField: '{label} (animado)',
+	invalidNumber: '{label}: digite um número.',
+	invalidDash: '{label}: digite comprimentos em px separados por espaços ou deixe vazio.',
+	invalidMatrix: '{label}: digite exatamente 20 números separados por espaços.',
+	lockedNote: 'Elementos bloqueados não podem ser editados aqui. Desbloqueie-os primeiro.',
+	editFailed: 'Não foi possível aplicar a alteração: {error}',
+	noneOption: 'Nenhum',
+	elementKinds: Object.freeze({ rect: 'Retângulo', ellipse: 'Elipse', polygon: 'Polígono', star: 'Estrela', line: 'Linha', arrow: 'Seta', text: 'Texto', svg: 'SVG' }),
+	blendModes: Object.freeze({ normal: 'Normal', multiply: 'Multiplicação', screen: 'Tela', add: 'Adição', overlay: 'Sobreposição' }),
+	filterNames: Object.freeze({ blur: 'Desfoque', color: 'Ajuste de cor', color_matrix: 'Matriz de cor', drop_shadow: 'Sombra projetada', chroma_key: 'Chroma key' })
 });
 
 /** The shipped dictionaries by BCP 47 tag. */
 export const locales: Readonly<Record<'en' | 'ja' | 'pt-BR', Messages>> = Object.freeze({ en, ja, 'pt-BR': ptBR });
 
 /**
- * Merge overrides onto a base dictionary (default {@link en}). `transitions`
- * and `nodeTypes` are merged key by key; `undefined` values are ignored.
+ * Merge overrides onto a base dictionary (default {@link en}). The records
+ * (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`) are merged key by key; `undefined` values are ignored.
  */
 export function resolveMessages(overrides?: MessageOverrides, base: Messages = en): Messages {
 	if (!overrides) return base;
 	const merged: Record<string, unknown> = { ...base };
 	for (const [key, value] of Object.entries(overrides)) {
-		if (key !== 'transitions' && key !== 'nodeTypes' && typeof value === 'string') merged[key] = value;
+		if (!(NESTED as readonly string[]).includes(key) && typeof value === 'string') merged[key] = value;
 	}
 	const nested = (from: Readonly<Record<string, string>>, over: Readonly<Record<string, string | undefined>> | undefined): Record<string, string> => {
 		const out: Record<string, string> = { ...from };
@@ -500,8 +1396,7 @@ export function resolveMessages(overrides?: MessageOverrides, base: Messages = e
 		}
 		return out;
 	};
-	merged.transitions = nested(base.transitions, overrides.transitions);
-	merged.nodeTypes = nested(base.nodeTypes, overrides.nodeTypes);
+	for (const key of NESTED) merged[key] = nested(base[key], overrides[key]);
 	return merged as unknown as Messages;
 }
 

@@ -8,6 +8,7 @@ export {
 	type EditorCommands,
 	type EditorEvents,
 	type EditorExport,
+	type EditorInsertOptions,
 	type EditorMode,
 	type EditorOptions,
 	type EditorState,
@@ -25,6 +26,41 @@ export {
 } from './editor.js';
 export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
 export { withDataUrlAssets } from './svg.js';
+export {
+	DEFAULT_ELEMENT_FILL,
+	ELEMENT_KINDS,
+	IMAGE_MIME_TYPES,
+	MAX_IMAGE_BYTES,
+	createElement,
+	createImageElement,
+	inkFor,
+	type ElementDefaults,
+	type ElementKind
+} from './elements.js';
+export { insertionLayer, layerHasLocks, layerTreeRows, maskActionState, type MaskActionState, planTreeDrop, planTreeNudge, treeAncestors, type LayerTreeRow, type TreeDropPosition, type TreeMove } from './panels.js';
+export {
+	NUMBER_FIELDS,
+	clampField,
+	colorAlpha,
+	gradientFrom,
+	inspectedNodes,
+	keyframeAtPlayhead,
+	lockedNodeIds,
+	numberField,
+	numberFieldEdits,
+	numberFieldPatch,
+	parseDash,
+	valueField,
+	valueFieldEdits,
+	valueFieldPatch,
+	withAlpha,
+	type FieldState,
+	type GradientPaint,
+	type NumberFieldKey,
+	type NumberFieldSpec,
+	type ValueFieldKey,
+	type ValueFields
+} from './inspector.js';
 
 // Re-exports for UI bindings: @canvasforge/svelte and @canvasforge/react may import only
 // @canvasforge/editor and @canvasforge/storyboard (plan §2.1), so what they need from core and
@@ -39,6 +75,23 @@ export {
 	normalizeSvgColor,
 	recolorTarget,
 	FILTER_TYPES,
+	BLEND_MODES,
+	FPS_VALUES,
+	MAX_CANVAS_SIDE,
+	MAX_TEXT_LENGTH,
+	isAnimated,
+	sampleNumber,
+	nodeIssues,
+	type DocumentFields,
+	type GroupNode,
+	type ImageNode,
+	type Mixed,
+	type NodeParent,
+	type NodePropsEdit,
+	type Paint,
+	type PathNode,
+	type ShapeNode,
+	type Stroke,
 	MAX_FILTERS,
 	MAX_FILTER_BLUR,
 	MAX_FILTER_OFFSET,
@@ -50,6 +103,7 @@ export {
 	MAX_SCENE_DURATION_MS,
 	MIN_SCENE_DURATION_MS,
 	TIMED_TRANSITION_KINDS,
+	TRANSITION_DIRECTIONS,
 	findNode,
 	formatTimecode,
 	maskBlocker,
@@ -101,8 +155,11 @@ export {
 export {
 	RELEASE_MASK_LABEL,
 	USE_AS_MASK_LABEL,
+	MAX_SKEW_DEG,
+	upsertAnimatable,
 	cropBlocker,
 	defaultInteractionMessages,
+	isLockedInDocument,
 	planUseAsMask,
 	releasableMasks,
 	type Interaction,

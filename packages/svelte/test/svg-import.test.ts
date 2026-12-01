@@ -26,7 +26,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-async function renderStudio(messages?: typeof ja, document: CFDocument = twoScenes()): Promise<Editor> {
+async function renderStudio(messages?: typeof ja, document: CFDocument = twoScenes(), panels = true): Promise<Editor> {
 	const box: { editor: Editor | undefined } = { editor: undefined };
 	component = mount(Harness, {
 		target: host,
@@ -35,6 +35,7 @@ async function renderStudio(messages?: typeof ja, document: CFDocument = twoScen
 			assets: noAssets,
 			fonts: noFonts,
 			options: { resolution: 1, scheduler: manualScheduler() },
+			panels,
 			...(messages ? { messages } : {}),
 			onready: (editor: Editor) => {
 				box.editor = editor;
@@ -237,8 +238,13 @@ describe('<Studio> SVG import', () => {
 });
 
 describe('<Studio> SVG colours', () => {
-	it('shows one labelled colour field per colour of the selected SVG; changes coalesce per field; Reset removes them', async () => {
-		const editor = await renderStudio();
+	// With panels the group is in the Inspector, without them in the header: the same component.
+	it.each([
+		['in the Inspector', true],
+		['in the header (panels off)', false]
+	])('%s: shows one labelled colour field per colour of the selected SVG; changes coalesce per field; Reset removes them', async (_where, panels) => {
+		const editor = await renderStudio(undefined, twoScenes(), panels);
+		expect(host.querySelector('[data-cf-panel]') === null).toBe(!panels);
 		expect(host.querySelector('[data-cf-svg-colors]')).toBeNull();
 		const { nodeId } = await editor.importSvg(ICON);
 		flushSync();

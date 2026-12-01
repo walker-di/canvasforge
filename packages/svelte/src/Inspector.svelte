@@ -1,0 +1,1299 @@
+<!--
+@component
+Inspector (CF-208): the properties of the stage selection, or of the active
+scene and the document when nothing is selected.
+
+- Nothing selected: scene name, duration, background, own canvas size and
+  transition in; document title, size, frame rate and background.
+- Elements: name, shown, locked, opacity and blend mode; transform (x, y,
+  width, height, scale, rotation, skew, anchor); then by type: shape
+  (corner radius, points, inner ratio), fill (none, solid colour with
+  opacity, linear or radial gradient with its stops and angle; different
+  gradients over a selection are shown read-only), stroke (colour, width,
+  dash, ends, corners), text style (font, size, weight, italic, fill and
+  letter spacing through the CF-204 text styling, which also styles the
+  selected range while editing; line height, alignment and auto height),
+  image (fit, tint, crop through the CF-203 crop mode), SVG (render mode and
+  recolour), filters (add, remove, reorder and edit each parameter within its
+  schema range; one element at a time) and mask (mask with the top shape,
+  remove, show outside the mask).
+- Several elements: each field shows the shared value or "Mixed", and a
+  change edits all of them in ONE undo step (locked ones are skipped; name,
+  shown and locked apply to them too, so they can be unlocked here).
+- A keyframed field (◆) shows its value at the playhead; a change sets a
+  keyframe there, like a stage drag (between whole milliseconds the keyframe
+  value is clamped into the field's range).
+- Number fields commit on Enter or leaving the field, Escape reverts, the
+  arrow keys step (Shift: ×10; nothing on a mixed field); out-of-range values
+  are clamped and text that is not a number (or a dash pattern or colour
+  matrix that does not parse) is marked invalid with an error message and
+  never written. Another selection drops drafts and invalid entries. Colour pickers and
+  repeated changes of one field coalesce into one undo step.
+
+Video, 3D and animation (keyframe list, effects) sections are not part of this
+release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
+-->
+<script lang="ts">
+	import {
+		BLEND_MODES,
+		COLOR_FILTER_RANGES,
+		DIRECTIONAL_TRANSITION_KINDS,
+		FILTER_TYPES,
+		FPS_VALUES,
+		MAX_CANVAS_SIDE,
+		MAX_FILTERS,
+		MAX_FILTER_BLUR,
+		MAX_FILTER_OFFSET,
+		MAX_FONT_SIZE,
+		MAX_SCENE_DURATION_MS,
+		MIN_FONT_SIZE,
+		MIN_SCENE_DURATION_MS,
+		MIXED,
+		NUMBER_FIELDS,
+		TIMED_TRANSITION_KINDS,
+		TRANSITION_DIRECTIONS,
+		DEFAULT_ELEMENT_FILL,
+		findNode,
+		gradientFrom,
+		inspectedNodes,
+		isAnimated,
+		keyframeAtPlayhead,
+		lockedNodeIds,
+		maskActionState,
+		nodesMaskedBy,
+		numberField,
+		numberFieldEdits,
+		parseDash,
+		sampleNumber,
+		valueField,
+		valueFieldEdits,
+		type Editor,
+		type Filter,
+		type GradientPaint,
+		type Mixed,
+		type Node,
+		type NodePropsEdit,
+		type NumberFieldKey,
+		type Paint,
+		type Scene,
+		type Transition,
+		type ValueFieldKey,
+		type ValueFields
+	} from '@canvasforge/editor';
+	import { tick, untrack } from 'svelte';
+	import ColorField from './ColorField.svelte';
+	import NumberField from './NumberField.svelte';
+	import SvgColors from './SvgColors.svelte';
+	import { useEditor } from './context.js';
+	import { formatMessage, resolveMessages, type MessageOverrides, type TransitionKind } from './messages.js';
+
+	interface Props {
+		/** The editor; default the one from `useEditor()`. */
+		editor?: Editor;
+		/** Message overrides. */
+		messages?: MessageOverrides;
+		/** Heading level of the panel title (1-6); section titles are one level lower. Default 3. */
+		headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+	}
+
+	const { editor: editorProp, messages, headingLevel = 3 }: Props = $props();
+	const editor = untrack(() => editorProp) ?? useEditor();
+
+	const m = $derived(resolveMessages(messages));
+	const level = $derived(Math.min(6, Math.max(1, Math.round(headingLevel) || 3)));
+	const headingTag = $derived(`h${level}`);
+	const sectionTag = $derived(`h${Math.min(6, level + 1)}`);
+	const uid = $props.id();
+
+	const document = $derived($editor.document);
+	const sceneId = $derived($editor.activeSceneId);
+	const scene = $derived(document.scenes.find((item) => item.id === sceneId));
+	const selection = $derived($editor.selection);
+	const playing = $derived($editor.playing);
+	const localMs = $derived($editor.sceneLocalMs);
+	const textStyle = $derived($editor.textStyle);
+	const textEditing = $derived($editor.textEditing);
+	const nodes = $derived(inspectedNodes(document, selection));
+	const selectionKey = $derived(selection.join(','));
+	/** Fields are mounted afresh for another selection or scene, so a draft or an invalid entry never carries over. */
+	const viewKey = $derived(`${sceneId}|${selectionKey}`);
+	const single = $derived(nodes.length === 1 ? nodes[0] : undefined);
+	/** Locked node ids of the document (one walk per document, shared by every field). */
+	const lockedIds = $derived(lockedNodeIds(document));
+	const isLocked = (id: string): boolean => lockedIds.has(id);
+	const allLocked = $derived(nodes.length > 0 && nodes.every((node) => isLocked(node.id)));
+	const TRANSFORM_KEYS = ['x', 'y', 'scaleX', 'scaleY', 'rotation', 'skewX', 'skewY'] as const;
+	/** Whether a selected node animates a field the inspector shows. */
+	const animated = $derived(
+		nodes.some(
+			(node) =>
+				isAnimated(node.opacity) ||
+				TRANSFORM_KEYS.some((key) => isAnimated(node.transform[key])) ||
+				(node.filters ?? []).some((filter) => filter.type === 'blur' && isAnimated(filter.strength))
+		)
+	);
+	/**
+	 * Time the fields are sampled at: the playhead when something selected is animated, else 0
+	 * (any time gives the same values). During playback of unanimated elements this stays 0, so
+	 * no field recomputes per frame.
+	 */
+	const sampleMs = $derived(animated ? localMs : 0);
+	const has = $derived.by(() => {
+		const types = new Set(nodes.map((node) => node.type));
+		return {
+			paint: types.has('shape') || types.has('path'),
+			image: types.has('image'),
+			svg: types.has('svg'),
+			text: types.has('text')
+		};
+	});
+
+	let status = $state('');
+	let root: HTMLElement | undefined = $state();
+
+	/**
+	 * After an action that removed or disabled the focused button (Remove filter, Remove mask,
+	 * Remove crop), move focus to `fallback()` (or the stage) instead of the page body.
+	 */
+	async function keepFocus(event: MouseEvent, fallback: () => HTMLElement | null | undefined): Promise<void> {
+		const button = event.currentTarget as HTMLButtonElement;
+		await tick();
+		if (button.isConnected && !button.disabled) return;
+		const active = window.document.activeElement;
+		if (active !== null && active !== window.document.body && active !== button) return;
+		const next = fallback();
+		if (next && next.isConnected && !(next as HTMLButtonElement).disabled) next.focus();
+		else if (editor.overlay?.isConnected) editor.overlay.focus({ preventScroll: true });
+	}
+
+	// Shared helpers -------------------------------------------------------
+
+	/** Run an edit; a refused one is reported in the status line (the document is unchanged). */
+	function run(action: () => unknown): void {
+		try {
+			action();
+			status = '';
+		} catch (error) {
+			status = formatMessage(m.editFailed, { error: error instanceof Error ? error.message : String(error) });
+		}
+	}
+
+	function apply(edits: readonly NodePropsEdit[], key: string, continuous = true): void {
+		if (edits.length === 0) return;
+		run(() => editor.commands.setNodesProps(edits, continuous ? { label: `inspector-${key}`, target: `inspector:${key}:${selectionKey}` } : { label: `inspector-${key}` }));
+	}
+
+	function editNumber(key: NumberFieldKey, value: number): void {
+		apply(numberFieldEdits(editor.getState().document, selection, key, value, editor.getState().sceneLocalMs), key);
+	}
+
+	function editValue<K extends ValueFieldKey>(key: K, value: ValueFields[K], continuous = false): void {
+		apply(valueFieldEdits(editor.getState().document, selection, key, value), key, continuous);
+	}
+
+	function vf<K extends ValueFieldKey>(key: K) {
+		return valueField(document, nodes, key);
+	}
+
+	function nodeName(node: Node | undefined): string {
+		if (!node) return '';
+		if (node.name) return node.name;
+		return node.type === 'shape' ? m.elementKinds[node.shape] : m.nodeTypes[node.type];
+	}
+
+	function nameById(id: string): string {
+		return nodeName(findNode(document, id)?.node) || id;
+	}
+
+	function invalidText(label: string): string {
+		return formatMessage(m.invalidNumber, { label });
+	}
+
+	/** Commit a text field on change; Escape puts the document's value back. */
+	function textKeydown(event: KeyboardEvent, current: string): void {
+		const input = event.currentTarget as HTMLInputElement;
+		if (event.key === 'Escape' && input.value !== current) {
+			event.preventDefault();
+			event.stopPropagation();
+			input.value = current;
+		} else if (event.key === 'Enter') {
+			input.blur();
+		}
+	}
+
+	function checked(value: boolean | Mixed | undefined): boolean {
+		return value === true;
+	}
+
+	function mixedLabel(label: string): string {
+		return formatMessage(m.mixedField, { label });
+	}
+
+	// Scene and document -----------------------------------------------------
+
+	function updateScene(patch: Partial<Omit<Scene, 'id' | 'layers'>>): void {
+		if (!scene) return;
+		const id = scene.id;
+		run(() => editor.commands.updateScene(id, patch));
+	}
+
+	const transitionKinds: readonly TransitionKind[] = ['cut', ...TIMED_TRANSITION_KINDS, 'fade_color', ...DIRECTIONAL_TRANSITION_KINDS];
+	const directionLabel = $derived({ left: m.directionLeft, right: m.directionRight, up: m.directionUp, down: m.directionDown, diagonal: m.directionDiagonal } as const);
+
+	function transitionOf(kind: TransitionKind | '', previous: Transition | undefined): Transition | undefined {
+		if (kind === '') return undefined;
+		const durationMs = previous && 'durationMs' in previous ? previous.durationMs : 500;
+		if (kind === 'cut') return { kind };
+		if (kind === 'fade_color') return { kind, color: previous?.kind === 'fade_color' ? previous.color : '#000000', durationMs };
+		if ((DIRECTIONAL_TRANSITION_KINDS as readonly string[]).includes(kind)) {
+			return { kind: kind as (typeof DIRECTIONAL_TRANSITION_KINDS)[number], direction: previous && 'direction' in previous ? previous.direction : 'left', durationMs };
+		}
+		return { kind: kind as (typeof TIMED_TRANSITION_KINDS)[number], durationMs };
+	}
+
+	function updateTransition(patch: Record<string, unknown>): void {
+		const current = scene?.transitionIn;
+		if (!current) return;
+		updateScene({ transitionIn: { ...current, ...patch } as Transition });
+	}
+
+	// Fill -------------------------------------------------------------------
+
+	type FillType = 'none' | 'solid' | 'linear' | 'radial';
+
+	function fillTypeOf(fill: Paint | undefined): FillType {
+		return fill === undefined ? 'none' : typeof fill === 'string' ? 'solid' : fill.type;
+	}
+
+	const painted = $derived(nodes.filter((node): node is Extract<Node, { type: 'shape' | 'path' }> => node.type === 'shape' || node.type === 'path'));
+	const editablePainted = $derived(painted.filter((node) => !isLocked(node.id)));
+	const fillType = $derived.by((): FillType | Mixed | undefined => {
+		let out: FillType | Mixed | undefined;
+		for (const node of painted) {
+			const type = fillTypeOf(node.fill);
+			out = out === undefined ? type : out === type ? out : MIXED;
+		}
+		return out;
+	});
+	/** The gradient every painted node shares, or `undefined` (different or none). */
+	const sharedGradient = $derived.by((): GradientPaint | undefined => {
+		const first = painted[0]?.fill;
+		if (first === undefined || typeof first === 'string') return undefined;
+		const json = JSON.stringify(first);
+		return painted.every((node) => typeof node.fill === 'object' && JSON.stringify(node.fill) === json) ? first : undefined;
+	});
+
+	function setFillType(type: FillType): void {
+		const edits: NodePropsEdit[] = [];
+		for (const node of editablePainted) {
+			const fill = node.fill;
+			if (fillTypeOf(fill) === type) continue;
+			let next: Paint | undefined;
+			if (type === 'none') next = undefined;
+			else if (type === 'solid') next = typeof fill === 'object' ? (fill.stops[0]?.color ?? DEFAULT_ELEMENT_FILL) : DEFAULT_ELEMENT_FILL;
+			else if (typeof fill === 'object') next = type === 'linear' ? { type, stops: fill.stops, angle: fill.angle ?? 90 } : { type, stops: fill.stops };
+			else next = gradientFrom(typeof fill === 'string' ? fill : DEFAULT_ELEMENT_FILL, type);
+			edits.push({ id: node.id, patch: { fill: next } });
+		}
+		apply(edits, 'fill-type', false);
+	}
+
+	function setGradient(next: GradientPaint, key: string): void {
+		apply(
+			editablePainted.filter((node) => typeof node.fill === 'object').map((node) => ({ id: node.id, patch: { fill: next } })),
+			key
+		);
+	}
+
+	function setStop(index: number, change: { color?: string; offset?: number }): void {
+		const gradient = sharedGradient;
+		if (!gradient) return;
+		const stops = gradient.stops.map((stop, i) => {
+			if (i !== index) return stop;
+			const alpha = stop.color.length === 9 ? stop.color.slice(7) : '';
+			return { offset: change.offset ?? stop.offset, color: change.color !== undefined ? `${change.color.slice(0, 7)}${alpha}` : stop.color };
+		});
+		setGradient({ ...gradient, stops }, `gradient-stop-${index}`);
+	}
+
+	// Stroke -----------------------------------------------------------------
+
+	let dashInvalid = $state(false);
+
+	function setDash(input: HTMLInputElement): void {
+		const parsed = parseDash(input.value);
+		dashInvalid = parsed === null;
+		if (parsed !== null) editValue('strokeDash', parsed.join(' '));
+	}
+
+	function setStrokeColor(color: string): void {
+		const field = vf('strokeColor');
+		const old = field && field.value !== MIXED && field.value !== 'none' ? field.value : '';
+		editValue('strokeColor', old.length === 9 ? `${color.slice(0, 7)}${old.slice(7)}` : color, true);
+	}
+
+	// Text -------------------------------------------------------------------
+
+	const fontFamilies = $derived.by(() => {
+		const current = textStyle && textStyle.fontFamily !== MIXED ? [textStyle.fontFamily] : [];
+		return [...new Set([...document.fonts.map((font) => font.family), ...current, 'sans-serif', 'serif'])];
+	});
+	const weights = [100, 200, 300, 400, 500, 600, 700, 800, 900] as const;
+
+	function styleText(patch: Parameters<Editor['setTextStyle']>[0]): void {
+		run(() => editor.setTextStyle(patch));
+	}
+
+	// Image ------------------------------------------------------------------
+
+	const tint = $derived(vf('tint'));
+
+	// Filters ----------------------------------------------------------------
+
+	const filters = $derived(single?.filters ?? []);
+	const filtersLocked = $derived(single ? isLocked(single.id) : true);
+	let newFilter: Filter['type'] = $state('blur');
+	let matrixInvalid: number | null = $state(null);
+
+	// Drop invalid entries of the dash and matrix fields when the inspected selection changes.
+	$effect.pre(() => {
+		void viewKey;
+		untrack(() => {
+			dashInvalid = false;
+			matrixInvalid = null;
+		});
+	});
+
+	function defaultFilter(type: Filter['type']): Filter {
+		switch (type) {
+			case 'blur':
+				return { type, strength: 4 };
+			case 'color':
+				return { type, brightness: 1, contrast: 0, saturation: 0, hue: 0 };
+			case 'color_matrix':
+				return { type, matrix: [1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0] };
+			case 'drop_shadow':
+				return { type, color: '#000000', blur: 4, offsetX: 4, offsetY: 4, alpha: 0.5 };
+			case 'chroma_key':
+				return { type, color: '#00ff00', similarity: 0.4, smoothness: 0.1, spill: 0.1 };
+		}
+	}
+
+	function filterName(filter: Filter): string {
+		return m.filterNames[filter.type];
+	}
+
+	function filterLabel(filter: Filter, index: number): string {
+		return formatMessage(m.filterItem, { number: index + 1, filter: filterName(filter) });
+	}
+
+	function withFilter(action: (id: string) => void): void {
+		const id = single?.id;
+		if (id !== undefined) run(() => action(id));
+	}
+
+	function moveFilter(index: number, delta: -1 | 1): void {
+		const list = [...filters];
+		const target = index + delta;
+		if (target < 0 || target >= list.length) return;
+		[list[index], list[target]] = [list[target]!, list[index]!];
+		withFilter((id) => editor.commands.setFilters(id, list));
+	}
+
+	function updateFilter(index: number, patch: Record<string, unknown>): void {
+		withFilter((id) => editor.commands.updateFilter(id, index, patch));
+	}
+
+	function setBlur(index: number, filter: Extract<Filter, { type: 'blur' }>, value: number): void {
+		updateFilter(index, { strength: keyframeAtPlayhead(filter.strength, value, editor.getState().sceneLocalMs, 0, MAX_FILTER_BLUR) });
+	}
+
+	function setMatrix(index: number, text: string): void {
+		const values = text.trim().split(/[\s,]+/u).map(Number);
+		if (values.length !== 20 || values.some((value) => !Number.isFinite(value))) {
+			matrixInvalid = index;
+			return;
+		}
+		matrixInvalid = null;
+		updateFilter(index, { matrix: values });
+	}
+
+	type FilterNumber = { key: string; label: string; min: number; max: number; step: number; display?: number; fallback: number };
+
+	const filterNumbers = $derived({
+		color: [
+			{ key: 'brightness', label: m.fieldBrightness, min: COLOR_FILTER_RANGES.brightness[0], max: COLOR_FILTER_RANGES.brightness[1], step: 0.05, fallback: 1 },
+			{ key: 'contrast', label: m.fieldContrast, min: COLOR_FILTER_RANGES.contrast[0], max: COLOR_FILTER_RANGES.contrast[1], step: 0.05, fallback: 0 },
+			{ key: 'saturation', label: m.fieldSaturation, min: COLOR_FILTER_RANGES.saturation[0], max: COLOR_FILTER_RANGES.saturation[1], step: 0.05, fallback: 0 },
+			{ key: 'hue', label: m.fieldHue, min: COLOR_FILTER_RANGES.hue[0], max: COLOR_FILTER_RANGES.hue[1], step: 1, fallback: 0 }
+		],
+		drop_shadow: [
+			{ key: 'blur', label: m.fieldShadowBlur, min: 0, max: MAX_FILTER_BLUR, step: 1, fallback: 0 },
+			{ key: 'offsetX', label: m.fieldOffsetX, min: -MAX_FILTER_OFFSET, max: MAX_FILTER_OFFSET, step: 1, fallback: 0 },
+			{ key: 'offsetY', label: m.fieldOffsetY, min: -MAX_FILTER_OFFSET, max: MAX_FILTER_OFFSET, step: 1, fallback: 0 },
+			{ key: 'alpha', label: m.fieldShadowAlpha, min: 0, max: 1, step: 0.01, display: 100, fallback: 1 }
+		],
+		chroma_key: [
+			{ key: 'similarity', label: m.fieldSimilarity, min: 0, max: 1, step: 0.01, fallback: 0 },
+			{ key: 'smoothness', label: m.fieldSmoothness, min: 0, max: 1, step: 0.01, fallback: 0 },
+			{ key: 'spill', label: m.fieldSpill, min: 0, max: 1, step: 0.01, fallback: 0 }
+		]
+	} satisfies Record<string, FilterNumber[]>);
+
+	function filterNumbersOf(filter: Filter): readonly FilterNumber[] {
+		return filter.type === 'color' || filter.type === 'drop_shadow' || filter.type === 'chroma_key' ? filterNumbers[filter.type] : [];
+	}
+
+	// Mask -------------------------------------------------------------------
+
+	const maskedNodes = $derived(nodes.filter((node) => node.mask !== undefined));
+	// The same rules as the Studio's Use as mask / Release mask (CF-205), evaluated once per document and selection.
+	const maskState = $derived(maskActionState(document, selection));
+	const canMaskWithTop = $derived(maskState.canUseAsMask);
+	const canReleaseMask = $derived(maskState.canReleaseMask);
+	const sharedMask = $derived.by(() => {
+		const first = maskedNodes[0]?.mask;
+		if (!first || maskedNodes.length !== nodes.length) return undefined;
+		return maskedNodes.every((node) => node.mask!.nodeId === first.nodeId) ? first : undefined;
+	});
+	const inverse = $derived.by((): boolean | Mixed => {
+		let out: boolean | Mixed | undefined;
+		for (const node of maskedNodes) {
+			const value = node.mask!.inverse === true;
+			out = out === undefined ? value : out === value ? out : MIXED;
+		}
+		return out ?? false;
+	});
+
+	function setInverse(on: boolean): void {
+		const editable = maskedNodes.filter((node) => !isLocked(node.id));
+		const targets = [...new Set(editable.map((node) => node.mask!.nodeId))];
+		if (targets.length === 1) {
+			const ids = editable.map((node) => node.id);
+			run(() => editor.commands.setMask(ids, targets[0]!, { inverse: on }));
+			return;
+		}
+		// Several targets: one transaction through setNodesProps.
+		apply(
+			editable.map((node) => node.id).map((id) => {
+				const mask = findNode(document, id)!.node.mask!;
+				return { id, patch: { mask: { nodeId: mask.nodeId, ...(on ? { inverse: true } : {}) } } };
+			}),
+			'mask-inverse',
+			false
+		);
+	}
+</script>
+
+{#snippet num(key: NumberFieldKey, label: string)}
+	{@const field = numberField(document, nodes, key, sampleMs)}
+	{#if field}
+		{@const spec = NUMBER_FIELDS[key]}
+		<NumberField
+			{label}
+			value={field.value}
+			min={spec.min}
+			max={spec.max}
+			step={spec.step}
+			integer={spec.integer ?? false}
+			display={spec.display ?? 1}
+			disabled={playing || field.locked}
+			mixedText={m.mixed}
+			invalidText={invalidText(label)}
+			keyframed={field.keyframed}
+			keyframedLabel={formatMessage(m.keyframedField, { label })}
+			describedby={field.keyframed ? `${uid}-keyframed` : undefined}
+			oncommit={(value) => editNumber(key, value)}
+		/>
+	{/if}
+{/snippet}
+
+{#snippet select<T extends string | number>(label: string, value: T | Mixed | undefined, options: readonly { value: T; label: string }[], disabled: boolean, onchange: (value: T) => void)}
+	<label class="cf-inspector__field">
+		<span class="cf-inspector__label">{label}</span>
+		<select
+			class="cf-inspector__select"
+			{disabled}
+			aria-label={value === MIXED ? mixedLabel(label) : undefined}
+			value={value === MIXED || value === undefined ? '' : String(value)}
+			onchange={(event) => {
+				const raw = (event.currentTarget as HTMLSelectElement).value;
+				const option = options.find((item) => String(item.value) === raw);
+				if (option) onchange(option.value);
+			}}
+		>
+			{#if value === MIXED || value === undefined}<option value="" disabled>{m.mixed}</option>{/if}
+			{#each options as option (option.value)}<option value={String(option.value)}>{option.label}</option>{/each}
+		</select>
+	</label>
+{/snippet}
+
+{#snippet checkbox(label: string, value: boolean | Mixed | undefined, disabled: boolean, onchange: (value: boolean) => void)}
+	<label class="cf-inspector__check">
+		<input
+			type="checkbox"
+			checked={checked(value)}
+			indeterminate={value === MIXED}
+			aria-checked={value === MIXED ? 'mixed' : undefined}
+			{disabled}
+			onchange={(event) => onchange((event.currentTarget as HTMLInputElement).checked)}
+		/>
+		<span>{label}</span>
+	</label>
+{/snippet}
+
+{#snippet text(label: string, value: string | Mixed | undefined, disabled: boolean, maxlength: number, onchange: (value: string) => void)}
+	{@const current = value === MIXED || value === undefined ? '' : value}
+	<label class="cf-inspector__field cf-inspector__field--wide">
+		<span class="cf-inspector__label">{label}</span>
+		<input
+			type="text"
+			class="cf-inspector__text"
+			value={current}
+			placeholder={value === MIXED ? m.mixed : ''}
+			{maxlength}
+			{disabled}
+			onkeydown={(event) => textKeydown(event, current)}
+			onchange={(event) => onchange((event.currentTarget as HTMLInputElement).value)}
+		/>
+	</label>
+{/snippet}
+
+{#snippet section(title: string, key: string)}
+	<svelte:element this={sectionTag} class="cf-inspector__section-title" id="{uid}-{key}">{title}</svelte:element>
+{/snippet}
+
+<section class="cf-inspector" aria-labelledby="{uid}-title" data-cf-inspector="" bind:this={root}>
+	<svelte:element this={headingTag} id="{uid}-title" class="cf-inspector__title">{m.inspector}</svelte:element>
+	<p id="{uid}-keyframed" class="cf-inspector__hidden">{m.keyframed}</p>
+
+	{#key viewKey}
+	{#if nodes.length === 0}
+		{#if scene}
+			<section class="cf-inspector__section" aria-labelledby="{uid}-scene" data-cf-section="scene">
+				{@render section(m.sceneSection, 'scene')}
+				<div class="cf-inspector__grid">
+					{@render text(m.fieldName, scene.name, playing, 200, (name) => updateScene({ name }))}
+					<NumberField
+						label={m.fieldDuration}
+						value={scene.durationMs}
+						min={MIN_SCENE_DURATION_MS}
+						max={MAX_SCENE_DURATION_MS}
+						step={100}
+						integer
+						disabled={playing}
+						mixedText={m.mixed}
+						invalidText={invalidText(m.fieldDuration)}
+						oncommit={(durationMs) => updateScene({ durationMs })}
+					/>
+					<ColorField label={m.fieldBackground} value={scene.background ?? document.background} mixedLabel={m.fieldBackground} disabled={playing} onchange={(background) => updateScene({ background })} />
+					{@render checkbox(m.fieldCustomSize, scene.width !== undefined, playing, (on) =>
+						updateScene(on ? { width: document.width, height: document.height } : { width: undefined, height: undefined })
+					)}
+					{#if scene.width !== undefined}
+						<NumberField label={m.fieldWidth} value={scene.width} min={1} max={MAX_CANVAS_SIDE} integer disabled={playing} mixedText={m.mixed} invalidText={invalidText(m.fieldWidth)} oncommit={(width) => updateScene({ width })} />
+						<NumberField label={m.fieldHeight} value={scene.height ?? document.height} min={1} max={MAX_CANVAS_SIDE} integer disabled={playing} mixedText={m.mixed} invalidText={invalidText(m.fieldHeight)} oncommit={(height) => updateScene({ height })} />
+					{/if}
+					{@render select(
+						m.fieldTransition,
+						scene.transitionIn?.kind ?? '',
+						[{ value: '' as TransitionKind | '', label: m.noneOption }, ...transitionKinds.map((kind) => ({ value: kind as TransitionKind | '', label: m.transitions[kind] }))],
+						playing,
+						(kind) => updateScene({ transitionIn: transitionOf(kind, scene.transitionIn) })
+					)}
+					{#if scene.transitionIn && 'durationMs' in scene.transitionIn}
+						<NumberField
+							label={m.fieldTransitionDuration}
+							value={scene.transitionIn.durationMs}
+							min={0}
+							max={MAX_SCENE_DURATION_MS}
+							step={100}
+							integer
+							disabled={playing}
+							mixedText={m.mixed}
+							invalidText={invalidText(m.fieldTransitionDuration)}
+							oncommit={(durationMs) => updateTransition({ durationMs })}
+						/>
+					{/if}
+					{#if scene.transitionIn?.kind === 'fade_color'}
+						<ColorField label={m.fieldTransitionColor} value={scene.transitionIn.color} mixedLabel={m.fieldTransitionColor} disabled={playing} onchange={(color) => updateTransition({ color })} />
+					{/if}
+					{#if scene.transitionIn && 'direction' in scene.transitionIn}
+						{@render select(
+							m.fieldTransitionDirection,
+							scene.transitionIn.direction,
+							TRANSITION_DIRECTIONS.map((direction) => ({ value: direction, label: directionLabel[direction] })),
+							playing,
+							(direction) => updateTransition({ direction })
+						)}
+					{/if}
+				</div>
+			</section>
+		{/if}
+		<section class="cf-inspector__section" aria-labelledby="{uid}-document" data-cf-section="document">
+			{@render section(m.documentSection, 'document')}
+			<div class="cf-inspector__grid">
+				{@render text(m.fieldTitle, document.title, playing, 200, (title) => run(() => editor.commands.updateDocument({ title })))}
+				<NumberField label={m.fieldWidth} value={document.width} min={1} max={MAX_CANVAS_SIDE} integer disabled={playing} mixedText={m.mixed} invalidText={invalidText(m.fieldWidth)} oncommit={(width) => run(() => editor.commands.updateDocument({ width }))} />
+				<NumberField label={m.fieldHeight} value={document.height} min={1} max={MAX_CANVAS_SIDE} integer disabled={playing} mixedText={m.mixed} invalidText={invalidText(m.fieldHeight)} oncommit={(height) => run(() => editor.commands.updateDocument({ height }))} />
+				{@render select(
+					m.fieldFps,
+					document.fps,
+					FPS_VALUES.map((fps) => ({ value: fps, label: String(fps) })),
+					playing,
+					(fps) => run(() => editor.commands.updateDocument({ fps }))
+				)}
+				<ColorField label={m.fieldBackground} value={document.background} mixedLabel={m.fieldBackground} disabled={playing} onchange={(background) => run(() => editor.commands.updateDocument({ background }))} />
+			</div>
+		</section>
+	{:else}
+		<section class="cf-inspector__section" aria-labelledby="{uid}-element" data-cf-section="element">
+			{@render section(single ? m.selectionSection : formatMessage(m.selectionCount, { count: nodes.length }), 'element')}
+			{#if allLocked}<p class="cf-inspector__note">{m.lockedNote}</p>{/if}
+			<div class="cf-inspector__grid">
+				{@render text(m.fieldName, vf('name')?.value, playing, 200, (name) => editValue('name', name))}
+				{@render checkbox(m.fieldVisible, vf('visible')?.value, playing, (on) => editValue('visible', on))}
+				{@render checkbox(m.fieldLocked, vf('locked')?.value, playing, (on) => editValue('locked', on))}
+				{@render num('opacity', m.fieldOpacity)}
+				{@render select(
+					m.fieldBlendMode,
+					vf('blendMode')?.value,
+					BLEND_MODES.map((mode) => ({ value: mode, label: m.blendModes[mode] })),
+					playing || allLocked,
+					(mode) => editValue('blendMode', mode)
+				)}
+			</div>
+		</section>
+
+		<section class="cf-inspector__section" aria-labelledby="{uid}-transform" data-cf-section="transform">
+			{@render section(m.transformSection, 'transform')}
+			<div class="cf-inspector__grid">
+				{@render num('x', m.fieldX)}
+				{@render num('y', m.fieldY)}
+				{@render num('width', m.fieldWidth)}
+				{@render num('height', m.fieldHeight)}
+				{@render num('scaleX', m.fieldScaleX)}
+				{@render num('scaleY', m.fieldScaleY)}
+				{@render num('rotation', m.fieldRotation)}
+				{@render num('skewX', m.fieldSkewX)}
+				{@render num('skewY', m.fieldSkewY)}
+				{@render num('anchorX', m.fieldAnchorX)}
+				{@render num('anchorY', m.fieldAnchorY)}
+			</div>
+		</section>
+
+		{#if nodes.some((node) => node.type === 'shape' && node.shape !== 'ellipse')}
+			<section class="cf-inspector__section" aria-labelledby="{uid}-shape" data-cf-section="shape">
+				{@render section(m.shapeSection, 'shape')}
+				<div class="cf-inspector__grid">
+					{@render num('cornerRadius', m.fieldCornerRadius)}
+					{@render num('points', m.fieldPoints)}
+					{@render num('innerRatio', m.fieldInnerRatio)}
+				</div>
+			</section>
+		{/if}
+
+		{#if has.paint}
+			{@const paintLocked = editablePainted.length === 0}
+			<section class="cf-inspector__section" aria-labelledby="{uid}-fill" data-cf-section="fill">
+				{@render section(m.fillSection, 'fill')}
+				<div class="cf-inspector__grid">
+					{@render select(
+						m.fieldFillType,
+						fillType,
+						[
+							{ value: 'none' as FillType, label: m.fillNone },
+							{ value: 'solid', label: m.fillSolid },
+							{ value: 'linear', label: m.fillLinear },
+							{ value: 'radial', label: m.fillRadial }
+						],
+						playing || paintLocked,
+						setFillType
+					)}
+					{#if fillType === 'solid'}
+						{@const fill = vf('fill')}
+						<ColorField
+							label={m.fieldFillColor}
+							value={fill?.value}
+							mixedLabel={mixedLabel(m.fieldFillColor)}
+							disabled={playing || paintLocked}
+							oninput={(color) => editValue('fill', color, true)}
+						/>
+						{@render num('fillAlpha', m.fieldFillAlpha)}
+					{:else if fillType === 'linear' || fillType === 'radial'}
+						{#if sharedGradient}
+							{@const gradient = sharedGradient}
+							{#if gradient.type === 'linear'}
+								<NumberField
+									label={m.fieldAngle}
+									value={gradient.angle ?? 0}
+									min={-360}
+									max={360}
+									disabled={playing || paintLocked}
+									mixedText={m.mixed}
+									invalidText={invalidText(m.fieldAngle)}
+									oncommit={(angle) => setGradient({ ...gradient, angle }, 'gradient-angle')}
+								/>
+							{/if}
+							{#each gradient.stops as stop, index (index)}
+								{@const colorLabel = formatMessage(m.fieldStopColor, { number: index + 1 })}
+								{@const offsetLabel = formatMessage(m.fieldStopOffset, { number: index + 1 })}
+								<ColorField label={colorLabel} value={stop.color} mixedLabel={colorLabel} disabled={playing || paintLocked} oninput={(color) => setStop(index, { color })} />
+								<NumberField
+									label={offsetLabel}
+									value={stop.offset}
+									min={0}
+									max={1}
+									step={0.01}
+									display={100}
+									disabled={playing || paintLocked}
+									mixedText={m.mixed}
+									invalidText={invalidText(offsetLabel)}
+									oncommit={(offset) => setStop(index, { offset })}
+								/>
+							{/each}
+						{:else}
+							<p class="cf-inspector__note cf-inspector__field--wide">{m.gradientMixed}</p>
+						{/if}
+					{/if}
+				</div>
+			</section>
+
+			{@const strokeColor = vf('strokeColor')}
+			{@const stroked = strokeColor === undefined ? undefined : strokeColor.value === MIXED ? MIXED : strokeColor.value !== 'none'}
+			<section class="cf-inspector__section" aria-labelledby="{uid}-stroke" data-cf-section="stroke">
+				{@render section(m.strokeSection, 'stroke')}
+				<div class="cf-inspector__grid">
+					{@render checkbox(m.fieldStroke, stroked, playing || paintLocked, (on) => editValue('strokeColor', on ? '#000000' : 'none'))}
+					{#if stroked !== false && strokeColor}
+						<ColorField
+							label={m.fieldStrokeColor}
+							value={strokeColor.value === 'none' ? undefined : strokeColor.value}
+							mixedLabel={mixedLabel(m.fieldStrokeColor)}
+							disabled={playing || paintLocked}
+							oninput={setStrokeColor}
+						/>
+						{@render num('strokeWidth', m.fieldStrokeWidth)}
+						{@const dash = vf('strokeDash')}
+						<!-- Hint and error sit outside the <label>, so they are never part of the field's name. -->
+						<div class="cf-inspector__field">
+							<label class="cf-inspector__label" for="{uid}-dash">{m.fieldStrokeDash}</label>
+							<input
+								id="{uid}-dash"
+								type="text"
+								class="cf-inspector__text"
+								value={dash?.value === MIXED ? '' : (dash?.value ?? '')}
+								placeholder={dash?.value === MIXED ? m.mixed : ''}
+								disabled={playing || paintLocked}
+								aria-invalid={dashInvalid ? 'true' : undefined}
+								aria-errormessage={dashInvalid ? `${uid}-dash-error` : undefined}
+								aria-describedby="{uid}-dash-hint"
+								onkeydown={(event) => textKeydown(event, dash?.value === MIXED ? '' : (dash?.value ?? ''))}
+								onchange={(event) => setDash(event.currentTarget as HTMLInputElement)}
+							/>
+							<span id="{uid}-dash-hint" class="cf-inspector__hint">{m.dashHint}</span>
+							{#if dashInvalid}<span id="{uid}-dash-error" class="cf-inspector__error">{formatMessage(m.invalidDash, { label: m.fieldStrokeDash })}</span>{/if}
+						</div>
+						{@render select(
+							m.fieldStrokeCap,
+							vf('strokeCap')?.value,
+							[
+								{ value: 'butt' as const, label: m.capButt },
+								{ value: 'round' as const, label: m.capRound }
+							],
+							playing || paintLocked,
+							(cap) => editValue('strokeCap', cap)
+						)}
+						{@render select(
+							m.fieldStrokeJoin,
+							vf('strokeJoin')?.value,
+							[
+								{ value: 'miter' as const, label: m.joinMiter },
+								{ value: 'round' as const, label: m.capRound }
+							],
+							playing || paintLocked,
+							(join) => editValue('strokeJoin', join)
+						)}
+					{/if}
+				</div>
+			</section>
+		{/if}
+
+		{#if has.text && textStyle}
+			{@const style = textStyle}
+			<!-- data-cf-text-toolbar: focusing these fields keeps an inline text session open (CF-204). -->
+			<section class="cf-inspector__section" aria-labelledby="{uid}-text" data-cf-section="text" data-cf-text-toolbar="">
+				{@render section(m.textSection, 'text')}
+				{#if textEditing !== null}<p class="cf-inspector__note">{m.textTarget}</p>{/if}
+				<div class="cf-inspector__grid">
+					{@render select(
+						m.fieldFontFamily,
+						style.fontFamily,
+						fontFamilies.map((family) => ({ value: family, label: family })),
+						playing || allLocked,
+						(fontFamily) => styleText({ fontFamily })
+					)}
+					<NumberField
+						label={m.fieldFontSize}
+						value={style.fontSize}
+						min={MIN_FONT_SIZE}
+						max={MAX_FONT_SIZE}
+						disabled={playing || allLocked}
+						mixedText={m.mixed}
+						invalidText={invalidText(m.fieldFontSize)}
+						oncommit={(fontSize) => styleText({ fontSize: Math.round(fontSize * 100) / 100 })}
+					/>
+					{@render select(
+						m.fieldFontWeight,
+						style.fontWeight,
+						weights.map((weight) => ({ value: weight, label: String(weight) })),
+						playing || allLocked,
+						(fontWeight) => styleText({ fontWeight })
+					)}
+					{@render checkbox(m.fieldItalic, style.italic, playing || allLocked, (italic) => styleText({ italic }))}
+					<ColorField
+						label={m.fieldTextFill}
+						value={style.fill}
+						mixedLabel={mixedLabel(m.fieldTextFill)}
+						disabled={playing || allLocked}
+						onchange={(fill) => styleText({ fill })}
+					/>
+					<NumberField
+						label={m.fieldLetterSpacing}
+						value={style.letterSpacing}
+						min={-1000}
+						max={1000}
+						step={0.5}
+						disabled={playing || allLocked}
+						mixedText={m.mixed}
+						invalidText={invalidText(m.fieldLetterSpacing)}
+						oncommit={(letterSpacing) => styleText({ letterSpacing })}
+					/>
+					{@render num('lineHeight', m.fieldLineHeight)}
+					{@render select(
+						m.fieldAlign,
+						vf('align')?.value,
+						[
+							{ value: 'left' as const, label: m.alignLeft },
+							{ value: 'center' as const, label: m.alignCenter },
+							{ value: 'right' as const, label: m.alignRight },
+							{ value: 'justify' as const, label: m.alignJustify }
+						],
+						playing || allLocked,
+						(align) => editValue('align', align)
+					)}
+					{@render checkbox(m.fieldAutoHeight, vf('autoHeight')?.value, playing || allLocked, (on) => editValue('autoHeight', on))}
+				</div>
+			</section>
+		{/if}
+
+		{#if has.image}
+			{@const tinted = tint === undefined ? undefined : tint.value === MIXED ? MIXED : tint.value !== 'none'}
+			<section class="cf-inspector__section" aria-labelledby="{uid}-image" data-cf-section="image">
+				{@render section(m.imageSection, 'image')}
+				<div class="cf-inspector__grid">
+					{@render select(
+						m.fieldFit,
+						vf('fit')?.value,
+						[
+							{ value: 'fill' as const, label: m.fitFill },
+							{ value: 'contain' as const, label: m.fitContain },
+							{ value: 'cover' as const, label: m.fitCover }
+						],
+						playing || allLocked,
+						(fit) => editValue('fit', fit)
+					)}
+					{@render checkbox(m.fieldTintOn, tinted, playing || allLocked, (on) => editValue('tint', on ? '#ffffff' : 'none'))}
+					{#if tinted !== false && tint}
+						<ColorField
+							label={m.fieldTint}
+							value={tint.value === 'none' ? undefined : tint.value}
+							mixedLabel={mixedLabel(m.fieldTint)}
+							disabled={playing || allLocked}
+							oninput={(color) => editValue('tint', color, true)}
+						/>
+					{/if}
+					{#if single?.type === 'image'}
+						{@const image = single}
+						<div class="cf-inspector__actions cf-inspector__field--wide">
+							<button type="button" class="cf-inspector__button" disabled={playing || allLocked} data-cf-edit-crop="" onclick={() => editor.beginCrop(image.id)}>{m.editCrop}</button>
+							<button
+								type="button"
+								class="cf-inspector__button"
+								disabled={playing || allLocked || image.crop === undefined}
+								onclick={(event) => {
+									editor.resetCrop(image.id);
+									void keepFocus(event, () => root?.querySelector<HTMLElement>('[data-cf-edit-crop]'));
+								}}>{m.removeCrop}</button
+							>
+						</div>
+					{/if}
+				</div>
+			</section>
+		{/if}
+
+		{#if has.svg}
+			<section class="cf-inspector__section" aria-labelledby="{uid}-svg" data-cf-section="svg">
+				{@render section(m.svgSection, 'svg')}
+				<div class="cf-inspector__grid">
+					{@render select(
+						m.fieldRenderMode,
+						vf('mode')?.value,
+						[
+							{ value: 'vector' as const, label: m.modeVector },
+							{ value: 'texture' as const, label: m.modeTexture }
+						],
+						playing || allLocked,
+						(mode) => editValue('mode', mode)
+					)}
+				</div>
+				{#if single?.type === 'svg'}
+					<SvgColors
+						{editor}
+						node={single}
+						{m}
+						disabled={playing || allLocked}
+						onerror={(error) => (status = formatMessage(m.editFailed, { error }))}
+						class="cf-inspector__swatches"
+						fieldClass="cf-inspector__swatch"
+						buttonClass="cf-inspector__button"
+					/>
+				{/if}
+			</section>
+		{/if}
+
+		<section class="cf-inspector__section" aria-labelledby="{uid}-filters" data-cf-section="filters">
+			{@render section(m.filtersSection, 'filters')}
+			{#if !single}
+				<p class="cf-inspector__note">{m.filtersOneOnly}</p>
+			{:else}
+				{@const locked = playing || filtersLocked}
+				{#if filters.length === 0}<p class="cf-inspector__note">{m.noFilters}</p>{/if}
+				<ol class="cf-inspector__filters">
+					{#each filters as filter, index (index)}
+						{@const label = filterLabel(filter, index)}
+						<li class="cf-inspector__filter" aria-label={label} data-cf-filter={filter.type}>
+							<div class="cf-inspector__filter-head">
+								<span class="cf-inspector__filter-name" aria-hidden="true">{label}</span>
+								<button type="button" class="cf-inspector__icon-button" aria-label={formatMessage(m.moveFilterUp, { filter: label })} disabled={locked || index === 0} onclick={() => moveFilter(index, -1)}>↑</button>
+								<button
+									type="button"
+									class="cf-inspector__icon-button"
+									aria-label={formatMessage(m.moveFilterDown, { filter: label })}
+									disabled={locked || index === filters.length - 1}
+									onclick={() => moveFilter(index, 1)}>↓</button
+								>
+								<button type="button" class="cf-inspector__icon-button" aria-label={formatMessage(m.removeFilter, { filter: label })} disabled={locked}
+									onclick={(event) => {
+										withFilter((id) => editor.commands.removeFilter(id, index));
+										void keepFocus(event, () => root?.querySelector<HTMLElement>('[data-cf-new-filter]'));
+									}}>✕</button
+								>
+							</div>
+							<div class="cf-inspector__grid">
+								{#if filter.type === 'blur'}
+									{@const keyframed = isAnimated(filter.strength)}
+									<NumberField
+										label={m.fieldBlurStrength}
+										value={Math.round(sampleNumber(filter.strength, sampleMs) * 10_000) / 10_000}
+										min={0}
+										max={MAX_FILTER_BLUR}
+										disabled={locked}
+										mixedText={m.mixed}
+										invalidText={invalidText(m.fieldBlurStrength)}
+										{keyframed}
+										keyframedLabel={formatMessage(m.keyframedField, { label: m.fieldBlurStrength })}
+										describedby={keyframed ? `${uid}-keyframed` : undefined}
+										oncommit={(value) => setBlur(index, filter, value)}
+									/>
+								{:else if filter.type === 'color_matrix'}
+									<div class="cf-inspector__field cf-inspector__field--wide">
+										<label class="cf-inspector__label" for="{uid}-matrix-{index}">{m.fieldMatrix}</label>
+										<textarea
+											id="{uid}-matrix-{index}"
+											class="cf-inspector__text cf-inspector__matrix"
+											rows="4"
+											disabled={locked}
+											aria-invalid={matrixInvalid === index ? 'true' : undefined}
+											aria-errormessage={matrixInvalid === index ? `${uid}-matrix-error-${index}` : undefined}
+											value={filter.matrix.join(' ')}
+											onchange={(event) => setMatrix(index, (event.currentTarget as HTMLTextAreaElement).value)}
+										></textarea>
+										{#if matrixInvalid === index}<span id="{uid}-matrix-error-{index}" class="cf-inspector__error">{formatMessage(m.invalidMatrix, { label: m.fieldMatrix })}</span>{/if}
+									</div>
+								{:else}
+									{#if filter.type === 'drop_shadow' || filter.type === 'chroma_key'}
+										{@const colorLabel = filter.type === 'drop_shadow' ? m.fieldShadowColor : m.fieldKeyColor}
+										<ColorField label={colorLabel} value={filter.color} mixedLabel={colorLabel} disabled={locked} onchange={(color) => updateFilter(index, { color })} />
+									{/if}
+									{#each filterNumbersOf(filter) as spec (spec.key)}
+										<NumberField
+											label={spec.label}
+											value={((filter as unknown as Record<string, number | undefined>)[spec.key]) ?? spec.fallback}
+											min={spec.min}
+											max={spec.max}
+											step={spec.step}
+											display={spec.display ?? 1}
+											disabled={locked}
+											mixedText={m.mixed}
+											invalidText={invalidText(spec.label)}
+											oncommit={(value) => updateFilter(index, { [spec.key]: value })}
+										/>
+									{/each}
+								{/if}
+							</div>
+						</li>
+					{/each}
+				</ol>
+				<div class="cf-inspector__actions">
+					<label class="cf-inspector__field">
+						<span class="cf-inspector__label">{m.fieldFilterType}</span>
+						<select class="cf-inspector__select" bind:value={newFilter} disabled={locked || filters.length >= MAX_FILTERS} data-cf-new-filter="">
+							{#each FILTER_TYPES as type (type)}<option value={type}>{m.filterNames[type]}</option>{/each}
+						</select>
+					</label>
+					<button
+						type="button"
+						class="cf-inspector__button"
+						disabled={locked || filters.length >= MAX_FILTERS}
+						aria-describedby={filters.length >= MAX_FILTERS ? `${uid}-filters-full` : undefined}
+						onclick={() => withFilter((id) => editor.commands.addFilter(id, defaultFilter(newFilter)))}>{m.addFilter}</button
+					>
+				</div>
+				{#if filters.length >= MAX_FILTERS}<p id="{uid}-filters-full" class="cf-inspector__note">{formatMessage(m.filtersFull, { count: MAX_FILTERS })}</p>{/if}
+			{/if}
+		</section>
+
+		<section class="cf-inspector__section" aria-labelledby="{uid}-mask" data-cf-section="mask">
+			{@render section(m.maskSection, 'mask')}
+			{#if single}
+				{@const masks = nodesMaskedBy(document, single.id).length}
+				{#if single.mask}<p class="cf-inspector__note">{formatMessage(m.maskedBy, { name: nameById(single.mask.nodeId) })}</p>
+				{:else if masks > 0}<p class="cf-inspector__note">{formatMessage(m.masksOthers, { count: masks })}</p>
+				{:else}<p class="cf-inspector__note">{m.maskNone}</p>{/if}
+			{:else if sharedMask}
+				<p class="cf-inspector__note">{formatMessage(m.maskedBy, { name: nameById(sharedMask.nodeId) })}</p>
+			{/if}
+			<div class="cf-inspector__grid">
+				{#if maskedNodes.length > 0}
+					{@render checkbox(m.fieldInverseMask, inverse, playing || allLocked, setInverse)}
+				{/if}
+				<div class="cf-inspector__actions cf-inspector__field--wide">
+					<button type="button" class="cf-inspector__button" disabled={playing || !canMaskWithTop} data-cf-mask-top="" onclick={() => run(() => editor.commands.useAsMask(selection))}>{m.maskWithTop}</button>
+					<button
+						type="button"
+						class="cf-inspector__button"
+						disabled={playing || !canReleaseMask}
+						onclick={(event) => {
+							run(() => editor.commands.releaseMask(selection));
+							void keepFocus(event, () => root?.querySelector<HTMLElement>('[data-cf-mask-top]'));
+						}}>{m.maskRemove}</button
+					>
+				</div>
+			</div>
+		</section>
+	{/if}
+	{/key}
+	<p class="cf-inspector__status" role="status">{status}</p>
+</section>
+
+<style>
+	.cf-inspector {
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		min-width: 0;
+		color: var(--cf-ink, #1b1d22);
+	}
+
+	.cf-inspector__title {
+		margin: 0;
+		font-size: 0.8125rem;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		text-transform: uppercase;
+		color: var(--cf-muted, #575d6b);
+	}
+
+	.cf-inspector__section {
+		display: grid;
+		gap: 6px;
+		padding-top: 8px;
+		border-top: 1px solid var(--cf-border, #c9cdd6);
+	}
+
+	.cf-inspector__section-title {
+		margin: 0;
+		font-size: 0.8125rem;
+		font-weight: 600;
+	}
+
+	.cf-inspector__grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+		gap: 6px 8px;
+		align-items: end;
+	}
+
+	.cf-inspector__field {
+		display: grid;
+		gap: 2px;
+		min-width: 0;
+		color: var(--cf-muted, #575d6b);
+		font-size: 0.75rem;
+	}
+
+	.cf-inspector__field--wide {
+		grid-column: 1 / -1;
+	}
+
+	.cf-inspector__label {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.cf-inspector__text,
+	.cf-inspector__select {
+		box-sizing: border-box;
+		width: 100%;
+		min-height: 28px;
+		padding: 2px 6px;
+		border: 1px solid var(--cf-border, #c9cdd6);
+		border-radius: 4px;
+		background: var(--cf-panel, #ffffff);
+		color: var(--cf-ink, #1b1d22);
+		font: inherit;
+		font-size: 0.8125rem;
+	}
+
+	.cf-inspector__matrix {
+		font-family: ui-monospace, monospace;
+		resize: vertical;
+	}
+
+	.cf-inspector__text[aria-invalid='true'] {
+		border-color: var(--cf-danger, #b3261e);
+		box-shadow: inset 0 0 0 1px var(--cf-danger, #b3261e);
+	}
+
+	.cf-inspector__check {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 28px;
+		font-size: 0.8125rem;
+	}
+
+	.cf-inspector__error {
+		color: var(--cf-danger, #b3261e);
+		font-size: 0.75rem;
+	}
+
+	.cf-inspector__hint,
+	.cf-inspector__note,
+	.cf-inspector__status {
+		margin: 0;
+		color: var(--cf-muted, #575d6b);
+		font-size: 0.75rem;
+	}
+
+	.cf-inspector__actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: end;
+		gap: 6px;
+	}
+
+	.cf-inspector__button,
+	.cf-inspector__icon-button {
+		min-height: 28px;
+		padding: 2px 10px;
+		border: 1px solid var(--cf-border, #c9cdd6);
+		border-radius: 4px;
+		background: var(--cf-panel, #ffffff);
+		color: var(--cf-ink, #1b1d22);
+		font: inherit;
+		font-size: 0.75rem;
+		cursor: pointer;
+	}
+
+	.cf-inspector__icon-button {
+		min-width: 28px;
+		padding: 2px 6px;
+	}
+
+	.cf-inspector__button:disabled,
+	.cf-inspector__icon-button:disabled,
+	.cf-inspector__select:disabled,
+	.cf-inspector__text:disabled {
+		cursor: not-allowed;
+		opacity: 0.6;
+	}
+
+	.cf-inspector__button:focus-visible,
+	.cf-inspector__icon-button:focus-visible,
+	.cf-inspector__select:focus-visible,
+	.cf-inspector__text:focus-visible,
+	.cf-inspector__check input:focus-visible {
+		outline: 2px solid var(--cf-focus, #1a5fd1);
+		outline-offset: 1px;
+	}
+
+	.cf-inspector__filters {
+		display: grid;
+		gap: 8px;
+		margin: 0;
+		padding: 0;
+		list-style: none;
+	}
+
+	.cf-inspector__filter {
+		display: grid;
+		gap: 4px;
+		padding: 6px;
+		border: 1px solid var(--cf-border, #c9cdd6);
+		border-radius: 6px;
+	}
+
+	.cf-inspector__filter-head {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+	}
+
+	.cf-inspector__filter-name {
+		flex: 1 1 auto;
+		min-width: 0;
+		font-size: 0.8125rem;
+		font-weight: 600;
+	}
+
+	.cf-inspector :global(.cf-inspector__swatches) {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+		align-items: center;
+	}
+
+	.cf-inspector :global(.cf-inspector__swatch) {
+		width: 32px;
+		height: 28px;
+		padding: 1px;
+		border: 1px solid var(--cf-border, #c9cdd6);
+		border-radius: 4px;
+		background: var(--cf-panel, #ffffff);
+	}
+
+	.cf-inspector__hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+		border: 0;
+	}
+</style>

@@ -155,6 +155,7 @@ Plan D8: a `contenteditable` box (`[data-cf-text-editor]`, `role="textbox"`, `ar
 | `nudgeSelection`, `removeSelection`, `duplicateSelection`, `groupSelection`, `ungroupSelection`, `reorderSelection` | The keyboard commands, usable from toolbars (the Studio's Group / Ungroup / Delete buttons). |
 | `planUseAsMask(doc, ids)` / `useSelectionAsMask(store, ids)` | "Use as mask": the top-most selected shape or path (paint order) masks the other unlocked top-level selected nodes; one `use-as-mask` entry. `null` (nothing changes) with fewer than two nodes, no shape or path, several scenes, a locked or masked target, or a node core `maskBlocker` refuses (masks never chain). |
 | `releasableMasks(doc, ids)` / `releaseSelectionMask(store, ids)` | "Release mask": removes the masks of the selected unlocked nodes and of the unlocked nodes masked by a selected node; one `release-mask` entry. The former target is drawn again. |
+| `lockedNodeIds(doc)` | Every node locked by itself, an ancestor group or its layer, in one walk (`isLockedInDocument` for all nodes). `planUseAsMask`, `releasableMasks` and `topLevelSelection` also walk the document once, whatever the selection size. |
 | `resolveKeyCommand(e, { nudge?, bigNudge? })` | The shortcut table above as data. |
 | `placeScene`, `placeNode`, `placeSceneById` | Every node of a scene with its world matrix, local box, effective visibility and lock state. |
 

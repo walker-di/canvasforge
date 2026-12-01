@@ -1,0 +1,254 @@
+<!--
+@component
+Elements panel (CF-208): buttons that insert a rectangle, ellipse, polygon,
+star, line, arrow (lines and arrows are path nodes), text, an image from a
+file, or an SVG file into the active scene. Each insert is centred in the
+visible part of the stage, goes on top of the layer of the selection (or the
+top-most visible, unlocked content layer), is ONE undo step and is selected.
+A new text element starts inline editing with its text selected, so typing
+replaces it. Images: PNG, JPEG, GIF or WebP up to 25 MB, stored in the
+document as a `data:` URL with their pixel size. SVG files go through the
+editor's SVG import (sanitised, CF-206). A live region reports what was
+inserted or why nothing was.
+
+Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
+-->
+<script lang="ts">
+	import { MAX_IMAGE_BYTES, findNode, type Editor, type ElementDefaults, type ElementKind as EditorElementKind } from '@canvasforge/editor';
+	import { untrack } from 'svelte';
+	import { useEditor } from './context.js';
+	import { insertErrorText, svgImportErrorText } from './import-errors.js';
+	import { formatMessage, resolveMessages, type ElementKind, type MessageOverrides } from './messages.js';
+
+	interface Props {
+		/** The editor; default the one from `useEditor()`. */
+		editor?: Editor;
+		/** Message overrides. */
+		messages?: MessageOverrides;
+		/** Colours and text of new elements (default: themed for the scene background, text from `messages.newText`). */
+		defaults?: ElementDefaults;
+		/** Heading level of the panel title (1-6). Default 3. */
+		headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+	}
+
+	const { editor: editorProp, messages, defaults, headingLevel = 3 }: Props = $props();
+	const editor = untrack(() => editorProp) ?? useEditor();
+
+	const m = $derived(resolveMessages(messages));
+	const playing = $derived($editor.playing);
+	const headingTag = $derived(`h${Math.min(6, Math.max(1, Math.round(headingLevel) || 3))}`);
+	let status = $state('');
+	// The status describes the document and scene it was written for: any later change (an undo,
+	// another edit, another scene) makes it stale, so it is hidden instead of misleading.
+	let statusFor: { document: unknown; sceneId: string } | undefined = $state.raw();
+	const shownStatus = $derived(statusFor && statusFor.document === $editor.document && statusFor.sceneId === $editor.activeSceneId ? status : '');
+
+	function setStatus(text: string): void {
+		const state = editor.getState();
+		status = text;
+		statusFor = { document: state.document, sceneId: state.activeSceneId };
+	}
+	let busy = $state(false);
+	let imageInput: HTMLInputElement | undefined = $state();
+	let svgInput: HTMLInputElement | undefined = $state();
+	const uid = $props.id();
+
+	const shapes: readonly EditorElementKind[] = ['rect', 'ellipse', 'polygon', 'star', 'line', 'arrow', 'text'];
+
+	function nameOf(id: string, kind: ElementKind): string {
+		const node = findNode(editor.getState().document, id)?.node;
+		return node?.name || m.elementKinds[kind];
+	}
+
+	function insert(kind: EditorElementKind): void {
+		try {
+			const id = editor.insertElement(kind, { defaults: { text: m.newText, ...defaults } });
+			setStatus(formatMessage(m.insertedElement, { name: nameOf(id, kind) }));
+			// A new text starts inline editing with its text selected: typing replaces it.
+			if (kind === 'text') editor.beginTextEdit(id);
+		} catch (error) {
+			setStatus(insertErrorText(error, m));
+		}
+	}
+
+	async function onImage(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		busy = true;
+		try {
+			const { nodeId } = await editor.insertImage(file);
+			setStatus(formatMessage(m.insertedElement, { name: findNode(editor.getState().document, nodeId)?.node.name || m.nodeTypes.image }));
+		} catch (error) {
+			setStatus(insertErrorText(error, m));
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function onSvg(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		busy = true;
+		try {
+			const result = await editor.importSvg(file);
+			const name = findNode(editor.getState().document, result.nodeId)?.node.name || m.nodeTypes.svg;
+			setStatus(formatMessage(result.warnings.some((warning) => warning.code === 'sanitized') ? m.importedSvgCleaned : m.importedSvg, { name }));
+		} catch (error) {
+			setStatus(svgImportErrorText(error, m));
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+{#snippet icon(kind: ElementKind | 'image')}
+	<svg class="cf-elements__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+		{#if kind === 'rect'}<rect x="3" y="6" width="18" height="12" rx="2" />
+		{:else if kind === 'ellipse'}<ellipse cx="12" cy="12" rx="9" ry="7" />
+		{:else if kind === 'polygon'}<polygon points="12,3 20,8 20,16 12,21 4,16 4,8" />
+		{:else if kind === 'star'}<polygon points="12,3 14.6,9 21,9.3 16,13.4 17.6,20 12,16.4 6.4,20 8,13.4 3,9.3 9.4,9" />
+		{:else if kind === 'line'}<line x1="4" y1="18" x2="20" y2="6" class="cf-elements__stroke" />
+		{:else if kind === 'arrow'}<path d="M4 18 L20 6 M13 6 H20 V13" class="cf-elements__stroke" />
+		{:else if kind === 'text'}<path d="M5 6 H19 M12 6 V19" class="cf-elements__stroke" />
+		{:else if kind === 'image'}<rect x="3" y="5" width="18" height="14" rx="2" class="cf-elements__stroke" /><path d="M5 17 L10 11 L14 15 L16 13 L19 17 Z" />
+		{:else}<path d="M7 4 H14 L18 8 V20 H7 Z" class="cf-elements__stroke" /><path d="M10 13 L12 16 L15 11" class="cf-elements__stroke" />{/if}
+	</svg>
+{/snippet}
+
+<section class="cf-elements" aria-labelledby="{uid}-title">
+	<svelte:element this={headingTag} id="{uid}-title" class="cf-elements__title">{m.elementsPanel}</svelte:element>
+	<div class="cf-elements__grid">
+		{#each shapes as kind (kind)}
+			<button
+				type="button"
+				class="cf-elements__button"
+				aria-label={formatMessage(m.insertElement, { element: m.elementKinds[kind] })}
+				data-cf-element={kind}
+				disabled={playing}
+				onclick={() => insert(kind)}
+			>
+				{@render icon(kind)}<span aria-hidden="true">{m.elementKinds[kind]}</span>
+			</button>
+		{/each}
+		<button
+			type="button"
+			class="cf-elements__button"
+			aria-label={m.insertImageLabel}
+			aria-describedby="{uid}-image-hint"
+			title={m.imageLimits}
+			data-cf-element="image"
+			disabled={playing || busy}
+			onclick={() => imageInput?.click()}
+		>
+			{@render icon('image')}<span aria-hidden="true">{m.insertImage}</span>
+		</button>
+		<button type="button" class="cf-elements__button" aria-label={m.insertSvgLabel} data-cf-element="svg" disabled={playing || busy} onclick={() => svgInput?.click()}>
+			{@render icon('svg')}<span aria-hidden="true">{m.elementKinds.svg}</span>
+		</button>
+	</div>
+	<span id="{uid}-image-hint" class="cf-elements__hidden">{m.imageLimits}</span>
+	<input
+		bind:this={imageInput}
+		type="file"
+		accept="image/png,image/jpeg,image/gif,image/webp"
+		class="cf-elements__hidden"
+		tabindex="-1"
+		aria-hidden="true"
+		data-cf-image-input=""
+		data-max-bytes={MAX_IMAGE_BYTES}
+		onchange={onImage}
+	/>
+	<input bind:this={svgInput} type="file" accept=".svg,image/svg+xml" class="cf-elements__hidden" tabindex="-1" aria-hidden="true" data-cf-elements-svg-input="" onchange={onSvg} />
+	<p class="cf-elements__status" role="status">{shownStatus}</p>
+</section>
+
+<style>
+	.cf-elements {
+		display: grid;
+		gap: 8px;
+		min-width: 0;
+	}
+
+	.cf-elements__title {
+		margin: 0;
+		font-size: 0.8125rem;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		text-transform: uppercase;
+		color: var(--cf-muted, #575d6b);
+	}
+
+	.cf-elements__grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+		gap: 6px;
+	}
+
+	.cf-elements__button {
+		display: grid;
+		justify-items: center;
+		gap: 2px;
+		min-height: 52px;
+		padding: 6px 4px;
+		border: 1px solid var(--cf-border, #c9cdd6);
+		border-radius: 6px;
+		background: var(--cf-panel, #ffffff);
+		color: var(--cf-ink, #1b1d22);
+		font: inherit;
+		font-size: 0.75rem;
+		cursor: pointer;
+	}
+
+	.cf-elements__button:hover:not(:disabled) {
+		border-color: var(--cf-accent, #3446c7);
+	}
+
+	.cf-elements__button:focus-visible {
+		outline: 3px solid var(--cf-focus, #1a5fd1);
+		outline-offset: 2px;
+	}
+
+	.cf-elements__button:disabled {
+		color: var(--cf-muted, #575d6b);
+		cursor: not-allowed;
+		opacity: 0.6;
+	}
+
+	.cf-elements__icon {
+		width: 22px;
+		height: 22px;
+		fill: currentColor;
+		stroke: none;
+	}
+
+	.cf-elements__icon .cf-elements__stroke {
+		fill: none;
+		stroke: currentColor;
+		stroke-width: 2;
+		stroke-linecap: round;
+		stroke-linejoin: round;
+	}
+
+	.cf-elements__status {
+		min-height: 1.2em;
+		margin: 0;
+		color: var(--cf-muted, #575d6b);
+		font-size: 0.75rem;
+	}
+
+	.cf-elements__hidden {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		margin: -1px;
+		padding: 0;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+		border: 0;
+	}
+</style>

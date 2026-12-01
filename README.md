@@ -11,7 +11,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 ## What it will do
 
 - **Document model**: `Document > Scene > Layer > Group > Node`, validated at runtime, with a published [JSON Schema](docs/schema/canvasforge-document-1.0.json).
-- **Editing**: resize, rotate, skew and crop handles, multi-select, smart guides, inline rich text with IME support.
+- **Editing**: resize, rotate, skew and crop handles, multi-select, smart guides, inline rich text with IME support, and Elements, Layers and Inspector panels (multi-selection edits, keyframes at the playhead).
 - **Rendering**: PixiJS v8 on the GPU; Three.js for glTF/GLB/OBJ models composed with 2D layers.
 - **Time**: multi-page slideshows, keyframes, scene transitions (including 3D ones), video and audio tracks.
 - **Export in the browser**: PNG, JPEG, WebP, vector SVG, PDF, MP4 and WebM.
@@ -28,8 +28,8 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 | `@canvasforge/renderer-3d` | Three.js nodes | Planned |
 | `@canvasforge/interaction` | Selection, move/resize/rotate/skew handles, marquee, grouping, smart guides and snapping, non-destructive crop, use as mask / release mask, inline rich text editing with IME, and keyboard commands over a DOM overlay | In progress |
 | `@canvasforge/video` | Media playback, browser video export | Planned |
-| `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene, filter, mask and SVG recolour commands, SVG import, PNG/JSON export, SVG export through a host-provided exporter | In progress |
-| `@canvasforge/svelte` | Svelte 5 bindings: `Studio`, `Stage`, `SceneStrip`, `PlaybackBar` | In progress |
+| `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene, filter, mask and SVG recolour commands, element and image insert, layers-tree and inspector models, SVG import, PNG/JSON export, SVG export through a host-provided exporter | In progress |
+| `@canvasforge/svelte` | Svelte 5 bindings: `Studio`, `Stage`, `SceneStrip`, `PlaybackBar`, `ElementsPanel`, `LayersPanel`, `Inspector` | In progress |
 | `@canvasforge/react` | React bindings | Planned |
 | `@canvasforge/exporter-svg` | [`toSVG`](packages/exporter-svg/README.md): a scene as a standalone SVG document (pure, deterministic, sanitiser-safe), `importSVG`, an OpenType text measurer for servers | In progress |
 | `@canvasforge/exporter-pdf`, `-hyperframes` | Exporters | Planned |

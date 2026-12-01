@@ -350,7 +350,7 @@ const storyboardMeta = z.object({
 		.optional()
 });
 
-const scene = z.object({
+const sceneValueSchema = z.object({
 	id,
 	name: z.string().max(200),
 	width: z.number().int().positive().max(MAX_CANVAS_SIDE).optional(),
@@ -416,7 +416,7 @@ export const documentSchema: z.ZodType<CFDocument> = z.object({
 		z.string().min(1).max(80),
 		z.object({ type: z.enum(['text', 'image', 'color']), default: z.string().max(20_000) })
 	),
-	scenes: z.array(scene).min(1).max(MAX_SCENES),
+	scenes: z.array(sceneValueSchema).min(1).max(MAX_SCENES),
 	audioTracks: z.array(audioTrack),
 	meta: z.record(z.string(), z.unknown()).optional()
 });
@@ -425,6 +425,53 @@ export interface ValidationIssue {
 	/** Dotted path into the document, e.g. `scenes.0.layers.1.children.2.width`. */
 	path: string;
 	message: string;
+}
+
+function issuesOf(result: { success: boolean; error?: { issues: readonly { path: readonly PropertyKey[]; message: string }[] } }): ValidationIssue[] {
+	if (result.success || !result.error) return [];
+	return result.error.issues.map((issue) => ({ path: issue.path.map(String).join('.'), message: issue.message }));
+}
+
+/**
+ * Field-level issues of one node (with its subtree) against the document
+ * schema: types, ranges, colours, run order. Ids, asset references and
+ * masks across nodes are not checked (they need the document). Empty when
+ * the node is valid. Used by the editing commands that validate their
+ * result before writing it (CF-208).
+ */
+export function nodeIssues(node: unknown): ValidationIssue[] {
+	return issuesOf(nodeSchema.safeParse(node));
+}
+
+/** Field-level issues of a scene's own fields (its layers are not checked). Empty when valid. */
+export function sceneFieldIssues(scene: unknown): ValidationIssue[] {
+	if (typeof scene !== 'object' || scene === null) return [{ path: '', message: 'expected an object' }];
+	return issuesOf(sceneValueSchema.safeParse({ ...scene, layers: [] }));
+}
+
+/** Field-level issues of a layer's own fields (its children are not checked). Empty when valid. */
+export function layerFieldIssues(layer: unknown): ValidationIssue[] {
+	if (typeof layer !== 'object' || layer === null) return [{ path: '', message: 'expected an object' }];
+	return issuesOf(layerSchema.safeParse({ ...layer, children: [] }));
+}
+
+/** The document fields `updateDocument` may change. */
+export type DocumentFields = Pick<CFDocument, 'title' | 'width' | 'height' | 'fps' | 'background'>;
+
+const documentFieldsSchema = z
+	.object({
+		title: z.string().max(200),
+		width: z.number().int().positive().max(MAX_CANVAS_SIDE),
+		height: z.number().int().positive().max(MAX_CANVAS_SIDE),
+		fps: z.union([z.literal(24), z.literal(25), z.literal(30), z.literal(50), z.literal(60)]),
+		background: color
+	})
+	.partial()
+	.strict();
+
+/** Issues of a partial patch of the document's own fields (title, size, fps, background). Empty when valid. */
+export function documentFieldIssues(patch: unknown): ValidationIssue[] {
+	return issuesOf(documentFieldsSchema.safeParse(patch));
 }
 
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; issues: ValidationIssue[] };

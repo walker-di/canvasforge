@@ -171,7 +171,7 @@ describe('<Studio> text formatting (CF-204)', () => {
 		expect(toolbar()!.getAttribute('aria-label')).toBe('Text formatting');
 		expect(toggle('Bold').getAttribute('aria-pressed')).toBe('mixed');
 		expect(toggle('Italic').getAttribute('aria-pressed')).toBe('false');
-		expect((page.getByLabelText('Size').element() as HTMLInputElement).value).toBe('24');
+		expect((page.getByLabelText('Size', { exact: true }).element() as HTMLInputElement).value).toBe('24');
 		expect((page.getByLabelText('Text colour').element() as HTMLInputElement).value).toBe('#222222');
 		toggle('Bold').click();
 		flushSync();
@@ -215,7 +215,7 @@ describe('<Studio> text formatting (CF-204)', () => {
 		expect(toggle('Italic').getAttribute('aria-pressed')).toBe('mixed');
 		selectInBox(6, 11);
 		flushSync();
-		const size = page.getByLabelText('Size').element() as HTMLInputElement;
+		const size = page.getByLabelText('Size', { exact: true }).element() as HTMLInputElement;
 		await userEvent.fill(size, '40');
 		size.dispatchEvent(new Event('change', { bubbles: true }));
 		flushSync();
@@ -254,7 +254,7 @@ describe('<Studio> text formatting (CF-204)', () => {
 		const editor = await renderStudio();
 		editor.interaction!.setSelection(['t']);
 		flushSync();
-		const size = page.getByLabelText('Size').element() as HTMLInputElement;
+		const size = page.getByLabelText('Size', { exact: true }).element() as HTMLInputElement;
 		const enter = async (value: string): Promise<void> => {
 			await userEvent.fill(size, value);
 			size.dispatchEvent(new Event('change', { bubbles: true }));
@@ -324,7 +324,7 @@ describe('<Studio> text formatting (CF-204)', () => {
 		editor.beginTextEdit();
 		flushSync();
 		selectInBox(6, 11);
-		const size = page.getByLabelText('Size').element() as HTMLInputElement;
+		const size = page.getByLabelText('Size', { exact: true }).element() as HTMLInputElement;
 		await userEvent.click(size.previousElementSibling!);
 		flushSync();
 		expect(editor.getState().textEditing).toBe('t');
@@ -361,7 +361,7 @@ describe('<Studio> text formatting (CF-204)', () => {
 		expect(toolbar()).not.toBeNull();
 		expect(toggle('Bold').disabled).toBe(true);
 		expect(toggle('Highlight').disabled).toBe(true);
-		expect((page.getByLabelText('Size').element() as HTMLInputElement).disabled).toBe(true);
+		expect((page.getByLabelText('Size', { exact: true }).element() as HTMLInputElement).disabled).toBe(true);
 	});
 
 	it('is disabled while playing; strings are localised', async () => {
@@ -373,7 +373,7 @@ describe('<Studio> text formatting (CF-204)', () => {
 		flushSync();
 		expect(toggle('太字').disabled).toBe(true);
 		expect(toggle('取り消し線').disabled).toBe(true);
-		expect((page.getByLabelText('サイズ').element() as HTMLInputElement).disabled).toBe(true);
+		expect((page.getByLabelText('サイズ', { exact: true }).element() as HTMLInputElement).disabled).toBe(true);
 		editor.pause();
 		flushSync();
 		expect(toggle('太字').disabled).toBe(false);

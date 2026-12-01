@@ -1,5 +1,6 @@
 import {
 	findNode,
+	iterateNodes,
 	localMatrix,
 	multiplyMatrix,
 	sampleNumber,
@@ -161,12 +162,19 @@ export function transformKind(handle: TransformHandle, modifiers: Modifiers = {}
 export function topLevelSelection(doc: CFDocument, ids: readonly string[]): string[] {
 	const unique = [...new Set(ids)];
 	const set = new Set(unique);
-	const out: string[] = [];
-	for (const id of unique) {
-		const location = findNode(doc, id);
-		if (location && !location.groupPath.some((ancestor) => set.has(ancestor))) out.push(id);
+	if (unique.length <= 1) {
+		const location = unique[0] === undefined ? undefined : findNode(doc, unique[0]);
+		return location ? [unique[0]!] : [];
 	}
-	return out;
+	// One walk of the document for any selection size (findNode per id would walk it once per id).
+	const paths = new Map<string, readonly string[]>();
+	for (const location of iterateNodes(doc)) {
+		if (set.has(location.node.id) && !paths.has(location.node.id)) paths.set(location.node.id, location.groupPath);
+	}
+	return unique.filter((id) => {
+		const path = paths.get(id);
+		return path !== undefined && !path.some((ancestor) => set.has(ancestor));
+	});
 }
 
 /** Normalise an angle in degrees to `(-180, 180]`. */
