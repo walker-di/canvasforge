@@ -84,7 +84,13 @@ async function webgpuRenderer(context: { skip(note?: string): never }, options: 
 	await renderer.whenReady();
 	await new Promise((resolve) => setTimeout(resolve, 100));
 	assertDeviceAlive(context, renderer);
-	expectPixel(await renderer.readPixels(), 32, 32, [255, 0, 0, 255]);
+	const probe = await renderer.readPixels();
+	if (probe.pixels[(32 * probe.width + 32) * 4 + 3] === 0) {
+		// A blank frame from a device Dawn has lost but not yet reported: wait for the report.
+		await vi.waitFor(() => expect(renderer.contextLost).toBe(true), { timeout: 5000, interval: 100 }).catch(() => undefined);
+		assertDeviceAlive(context, renderer);
+	}
+	expectPixel(probe, 32, 32, [255, 0, 0, 255]);
 	return renderer;
 }
 
