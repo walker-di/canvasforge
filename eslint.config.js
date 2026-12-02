@@ -11,11 +11,15 @@
  * - eslint-plugin-svelte `recommended` for `.svelte` components, with the
  *   TypeScript parser for `<script lang="ts">`. Type errors in components are
  *   svelte-check's job (`bun run check:svelte`), not ESLint's.
+ * - eslint-plugin-react-hooks' two classic rules (`rules-of-hooks`,
+ *   `exhaustive-deps`, both errors) for the React bindings and the React
+ *   examples (CF-502); its React Compiler rules are not turned on.
  *
  * Conventions encoded here: unused variables, parameters and caught errors are
  * allowed when their name starts with `_`.
  */
 import { defineConfig } from 'eslint/config';
+import reactHooks from 'eslint-plugin-react-hooks';
 import svelte from 'eslint-plugin-svelte';
 import tseslint from 'typescript-eslint';
 
@@ -57,6 +61,8 @@ export const RENDERER_PACKAGES = Object.freeze(['pixi.js', 'pixi-*', '@pixi/*', 
  * - `core` keeps a deny-list rather than an allow-list for third-party code,
  *   because its declared dependencies (zod, immer, fflate) are already
  *   policed by the package.json check.
+ * - `react` (CF-502) takes React from the host: `react` / `react-dom` are peers (18 and 19), and its
+ *   editor import is a lazy `import()` so the entry point stays server-render safe (D17).
  * - `storyboard` (CF-501) is headless like `core`: the same deny-list keeps renderers and UI frameworks out,
  *   so its helpers run in Node, Workers and the render server; the Board, Ekonte and Animatic views live in the bindings.
  * @type {Readonly<Record<string, PackageRule>>}
@@ -73,7 +79,7 @@ export const DEPENDENCY_GRAPH = Object.freeze({
 	storyboard: { workspace: ['core'], node: false, forbidden: [...RENDERER_PACKAGES, ...DOM_ONLY_PACKAGES] },
 	editor: { workspace: ['core', 'renderer-pixi', 'interaction', 'video', 'renderer-3d', 'exporter-hyperframes'], node: false },
 	svelte: { workspace: ['editor', 'storyboard'], node: false, externals: ['svelte'] },
-	react: { workspace: ['editor', 'storyboard'], node: false, externals: ['react', 'react-dom'] },
+	react: { workspace: ['editor', 'storyboard'], node: false, externals: ['react', 'react-dom'], peers: ['react', 'react-dom'] },
 	'render-server': { workspace: ['core', 'exporter-svg', 'exporter-pdf', 'exporter-hyperframes'], node: true }
 });
 
@@ -190,6 +196,13 @@ export default defineConfig(
 			],
 			'@typescript-eslint/consistent-type-imports': ['error', { fixStyle: 'inline-type-imports' }]
 		}
+	},
+	{
+		name: 'canvasforge/react-hooks',
+		files: ['packages/react/**/*.{ts,tsx}', 'examples/react-*/**/*.{ts,tsx}'],
+		// Only the rules: the plugin's `configs` (legacy and flat side by side) do not fit ESLint's `Plugin` type.
+		plugins: { 'react-hooks': /** @type {import('eslint').ESLint.Plugin} */ ({ meta: reactHooks.meta, rules: reactHooks.rules }) },
+		rules: { 'react-hooks/rules-of-hooks': 'error', 'react-hooks/exhaustive-deps': 'error' }
 	},
 	...Object.entries(DEPENDENCY_GRAPH).map(([name, rule]) => ({
 		name: `canvasforge/graph/${name}`,

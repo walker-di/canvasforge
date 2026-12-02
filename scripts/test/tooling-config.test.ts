@@ -61,6 +61,7 @@ describe('CI workflow', () => {
 			'bun run test:scripts',
 			'bun run check:svelte',
 			'bun run build:svelte',
+			'bun run build:examples',
 			'bun run build:studio',
 			'bunx playwright install --with-deps chromium',
 			'bun run test:all'
@@ -101,7 +102,7 @@ describe('CI workflow', () => {
 
 	test('the Svelte package dist and the HyperFrames runtime bundles are built by the root build, CI and prepack', async () => {
 		const scripts = (await json('package.json')).scripts as Record<string, string>;
-		expect(scripts.build).toBe('tsc -b && bun run build:runtime && bun run build:svelte');
+		expect(scripts.build).toBe('tsc -b && bun run build:runtime && bun run build:svelte && bun run build:examples');
 		expect(scripts['build:runtime']).toBe('bun scripts/build-hyperframes-runtime.ts');
 		expect(scripts['build:svelte']).toBe('bun run --cwd packages/svelte build');
 		const svelte = await json('packages/svelte/package.json');
@@ -185,6 +186,51 @@ describe('Studio build', () => {
 		}
 		// jsPDF loads them with import() and reports a failed load: the stub fails to load.
 		await expect(import(join(REPO_ROOT, 'apps/studio/src/lib/jspdf-optional.ts'))).rejects.toThrow(/not part of the CanvasForge Studio build/);
+	});
+});
+
+/** Lines of app code of examples/react-minimal: every line (blank and comment lines included) of each source file under `src/`. */
+async function reactMinimalLines(): Promise<{ total: number; files: Record<string, number> }> {
+	const dir = join(REPO_ROOT, 'examples/react-minimal/src');
+	const files: Record<string, number> = {};
+	for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+		if (!entry.isFile() || !/\.(?:[cm]?[jt]sx?|css)$/u.test(entry.name)) continue;
+		const path = join(entry.parentPath, entry.name);
+		const text = await readFile(path, 'utf8');
+		files[path.slice(dir.length + 1)] = text.replace(/\n$/u, '').split('\n').length;
+	}
+	return { total: Object.values(files).reduce((sum, lines) => sum + lines, 0), files };
+}
+
+describe('React minimal example (CF-502)', () => {
+	test('is a working editor in under 80 lines of app code (plan section 2.11 KPI)', async () => {
+		const { total, files } = await reactMinimalLines();
+		expect(Object.keys(files).sort()).toEqual(['App.tsx', 'main.tsx']);
+		expect(total, JSON.stringify(files)).toBeLessThan(80);
+		const app = await readFile(join(REPO_ROOT, 'examples/react-minimal/src/App.tsx'), 'utf8');
+		// Selection, text, image, PNG and MP4 export, through the public React API only.
+		for (const needle of ['useSelection', "insertElement('text')", 'insertImage', 'exporter.png(', "format: 'mp4'", 'CanvasForgeStage']) expect(app).toContain(needle);
+		expect(app).not.toMatch(/from '@canvasforge\/(?!react')/u);
+	});
+
+	test('is a private workspace that builds with the root build and takes React only from npm', async () => {
+		const pkg = await json('examples/react-minimal/package.json');
+		expect(pkg.private).toBe(true);
+		expect((pkg.scripts as Record<string, string>).build).toBe('tsc -p tsconfig.json && vite build');
+		expect((await json('package.json')).workspaces).toContain('examples/*');
+		// React stays in the React binding and the React examples: no other package declares it.
+		for (const name of await readdir(join(REPO_ROOT, 'packages'))) {
+			if (name === 'react') continue;
+			const other = await json(`packages/${name}/package.json`).catch(() => null);
+			if (!other) continue;
+			for (const field of ['dependencies', 'peerDependencies', 'optionalDependencies', 'devDependencies']) {
+				const deps = (other[field] ?? {}) as Record<string, string>;
+				expect(Object.keys(deps).filter((dep) => dep === 'react' || dep === 'react-dom' || dep.startsWith('@types/react')), `${name} ${field}`).toEqual([]);
+			}
+		}
+		const react = await json('packages/react/package.json');
+		expect(react.peerDependencies).toMatchObject({ react: '^18.2.0 || ^19.0.0', 'react-dom': '^18.2.0 || ^19.0.0' });
+		expect(Object.keys((react.dependencies ?? {}) as Record<string, string>).sort()).toEqual(['@canvasforge/editor', '@canvasforge/storyboard']);
 	});
 });
 

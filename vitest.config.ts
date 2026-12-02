@@ -13,6 +13,7 @@ const exporterHyperframesSource = fileURLToPath(new URL('./packages/exporter-hyp
 const exporterSvgSource = fileURLToPath(new URL('./packages/exporter-svg/src/index.ts', import.meta.url));
 const exporterPdfSource = fileURLToPath(new URL('./packages/exporter-pdf/src/index.ts', import.meta.url));
 const storyboardSource = fileURLToPath(new URL('./packages/storyboard/src/index.ts', import.meta.url));
+const reactSource = fileURLToPath(new URL('./packages/react/src/index.ts', import.meta.url));
 // Tests run against package sources, not the (possibly stale) dist builds.
 const alias = {
 	'@canvasforge/core': coreSource,
@@ -24,7 +25,8 @@ const alias = {
 	'@canvasforge/exporter-hyperframes': exporterHyperframesSource,
 	'@canvasforge/exporter-svg': exporterSvgSource,
 	'@canvasforge/exporter-pdf': exporterPdfSource,
-	'@canvasforge/storyboard': storyboardSource
+	'@canvasforge/storyboard': storyboardSource,
+	'@canvasforge/react': reactSource
 };
 /**
  * Headless Chromium with software WebGL (SwiftShader), one provider per browser project. `webgpu` also
@@ -71,6 +73,7 @@ export default defineConfig({
 						'packages/exporter-hyperframes/test/**/*.test.ts',
 						'packages/exporter-pdf/test/**/*.test.ts',
 						'packages/storyboard/test/**/*.test.ts',
+						'packages/react/test/**/*.test.ts',
 						'apps/studio/src/**/*.test.ts'
 					],
 					exclude: [...configDefaults.exclude, '**/*.browser.test.ts'],
@@ -265,6 +268,23 @@ export default defineConfig({
 						provider: browserProvider(),
 						instances: [{ browser: 'chromium' }],
 						viewport: { width: 800, height: 600 }
+					}
+				}
+			},
+			{
+				// React bindings (CF-502): react-dom/client roots in StrictMode, the editor on SwiftShader WebGL.
+				resolve: { alias },
+				test: {
+					name: 'react',
+					include: ['packages/react/test/**/*.browser.test.ts'],
+					testTimeout: browserTestTimeout,
+
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: browserProvider(),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 1024, height: 720 }
 					}
 				}
 			},

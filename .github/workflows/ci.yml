@@ -74,6 +74,11 @@ jobs:
       - name: Package @canvasforge/svelte (svelte-package)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run build:svelte
+      # examples/react-minimal (CF-502): type-check and Vite build of the React minimal example against the
+      # packages' dist (`tsc -b` above); its app code stays under 80 lines (scripts/test/tooling-config.test.ts).
+      - name: Build examples/react-minimal (React + Vite)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run build:examples
       - name: Build apps/studio (SvelteKit static)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run build:studio

@@ -318,6 +318,8 @@ describe('DEPENDENCY_GRAPH', () => {
 		expect(DEPENDENCY_GRAPH.storyboard?.workspace).toEqual(['core']);
 		expect(DEPENDENCY_GRAPH.storyboard?.forbidden).toEqual(DEPENDENCY_GRAPH.core?.forbidden);
 		expect(DEPENDENCY_GRAPH.react?.externals).toEqual(['react', 'react-dom']);
+		expect(DEPENDENCY_GRAPH.react?.peers).toEqual(['react', 'react-dom']);
+		expect(DEPENDENCY_GRAPH.react?.workspace).toEqual(['editor', 'storyboard']);
 		expect(Object.entries(DEPENDENCY_GRAPH).filter(([, r]) => r.node).map(([k]) => k)).toEqual(['render-server']);
 	});
 

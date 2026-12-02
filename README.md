@@ -6,7 +6,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 
 > **Built for the [AI Maker Lab Storyboard](https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=readme)**, a storyboard, ekonte (絵コンテ) and animatic tool. The integration is in progress.
 
-**Status: early development.** `@canvasforge/core` (document schema, store with undo/redo, timeline, effects, text layout, bundles, templates), `@canvasforge/renderer-pixi` (PixiJS renderer with filters, a chroma key, masks and image export) and `@canvasforge/exporter-svg` (`toSVG`: a scene as standalone SVG markup, drawn like the renderer, in a browser or on a server) `@canvasforge/exporter-pdf` (`toPDF`: one vector PDF page per scene) and `@canvasforge/exporter-hyperframes` (a document as a HyperFrames project whose canvas the CanvasForge runtime draws frame by frame) exist, with direct manipulation on the stage (`@canvasforge/interaction`: selection, handles, marquee, grouping, smart guides, crop, masks, keyboard commands), a first editor controller (`@canvasforge/editor`), headless storyboard helpers (`@canvasforge/storyboard`), Svelte 5 bindings with Board, Ekonte and Animatic views (`@canvasforge/svelte`) and an example Studio app (`apps/studio`). Nothing is published to npm yet. The [implementation plan](docs/implementation-plan.md) lists what is coming and in what order.
+**Status: early development.** `@canvasforge/core` (document schema, store with undo/redo, timeline, effects, text layout, bundles, templates), `@canvasforge/renderer-pixi` (PixiJS renderer with filters, a chroma key, masks and image export) and `@canvasforge/exporter-svg` (`toSVG`: a scene as standalone SVG markup, drawn like the renderer, in a browser or on a server) `@canvasforge/exporter-pdf` (`toPDF`: one vector PDF page per scene) and `@canvasforge/exporter-hyperframes` (a document as a HyperFrames project whose canvas the CanvasForge runtime draws frame by frame) exist, with direct manipulation on the stage (`@canvasforge/interaction`: selection, handles, marquee, grouping, smart guides, crop, masks, keyboard commands), a first editor controller (`@canvasforge/editor`), headless storyboard helpers (`@canvasforge/storyboard`), Svelte 5 bindings with Board, Ekonte and Animatic views (`@canvasforge/svelte`), React bindings (`@canvasforge/react`, with `examples/react-minimal`) and an example Studio app (`apps/studio`). Nothing is published to npm yet. The [implementation plan](docs/implementation-plan.md) lists what is coming and in what order.
 
 ## What it will do
 
@@ -31,7 +31,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 | `@canvasforge/video` | [Media pipeline](packages/video/README.md): video preview with `<video>` elements kept in sync with the clock, frame-exact decoding with mediabunny for paused frames and exports; browser video export later | In progress |
 | `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene, filter, mask and SVG recolour commands, element and image insert, layers-tree and inspector models, SVG import, PNG/JSON export, SVG export through a host-provided exporter, PDF export (lazy loaded), HyperFrames project export (lazy loaded) | In progress |
 | `@canvasforge/svelte` | Svelte 5 bindings: `Studio` (with a Design / Board / Ekonte / Animatic view switcher), `Stage`, `SceneStrip`, `PlaybackBar`, `ElementsPanel`, `LayersPanel`, `Inspector`, `BoardView`, `EkonteView`, `AnimaticPlayer` | In progress |
-| `@canvasforge/react` | React bindings | Planned |
+| `@canvasforge/react` | [React 18 / 19 bindings](packages/react/README.md): `CanvasForgeStage` (controlled `document` + `onChange`, StrictMode and server-render safe, editor loaded on mount) and the `useEditor`, `useSelection`, `useTimeline`, `useExport` and `useCuts` hooks; a [minimal example](examples/react-minimal/README.md) in under 80 lines | In progress |
 | `@canvasforge/exporter-svg` | [`toSVG`](packages/exporter-svg/README.md): a scene as a standalone SVG document (pure, deterministic, sanitiser-safe), `importSVG`, an OpenType text measurer for servers | In progress |
 | `@canvasforge/exporter-hyperframes` | [HyperFrames export](packages/exporter-hyperframes/README.md), mode 1: a project whose canvas the CanvasForge runtime draws frame by frame (frame source), `<audio>` elements from the audio model, content-addressed assets, a deterministic zip; single-file 2D/3D runtime bundles with a determinism guard. Mode 2 (editable GSAP) later | In progress |
 | `@canvasforge/exporter-pdf` | [`toPDF`](packages/exporter-pdf/README.md): one PDF page per scene, vector shapes and text as glyph outlines, rasters at the export dpi for what PDF cannot draw, deterministic bytes | In progress |
@@ -55,11 +55,13 @@ bun run check
 bun run test
 ```
 
-`bun run test:browser` runs the renderer, SVG export parity, interaction, editor and Svelte component tests in headless Chromium (install it once with `bunx playwright install chromium`).
+`bun run test:browser` runs the renderer, SVG export parity, interaction, editor, Svelte component and React binding tests in headless Chromium (install it once with `bunx playwright install chromium`).
 
 `bun run test:parity` draws the 20 golden scenes of `fixtures/parity` with the client renderer and with the render server and compares them with SSIM ([tests/parity](tests/parity/README.md)); locally it is a development check, and the gate runs in Docker in the `parity` workflow.
 
 `bun run dev:studio` starts the example Studio app ([apps/studio](apps/studio/README.md)); `bun run build:studio` builds it as a static site.
+
+`bun run build:examples` builds the React minimal example ([examples/react-minimal](examples/react-minimal/README.md)); `bun run --cwd examples/react-minimal dev` serves it.
 
 `bun run dry-run:worker` bundles the render Worker and validates its `wrangler.jsonc` without an account ([apps/render-worker](apps/render-worker/README.md)).
 

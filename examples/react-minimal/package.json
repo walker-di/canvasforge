@@ -1,0 +1,27 @@
+{
+  "name": "@canvasforge/example-react-minimal",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Minimal CanvasForge editor in React: selection, text, image, PNG and MP4 export in under 80 lines (plan section 2.11, CF-502).",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -p tsconfig.json && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@canvasforge/react": "workspace:*",
+    "mediabunny": "^1.61.4",
+    "pixi.js": "^8.23.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.0"
+  }
+}
