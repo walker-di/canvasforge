@@ -36,6 +36,7 @@
       "name": "@canvasforge/studio",
       "version": "0.0.0",
       "devDependencies": {
+        "@canvasforge/core": "workspace:*",
         "@canvasforge/editor": "workspace:*",
         "@canvasforge/exporter-pdf": "workspace:*",
         "@canvasforge/exporter-svg": "workspace:*",

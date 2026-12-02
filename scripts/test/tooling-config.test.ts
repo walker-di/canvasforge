@@ -189,6 +189,51 @@ describe('Studio build', () => {
 	});
 });
 
+describe('Studio on GitHub Pages (CF-503)', () => {
+	type Step = { uses?: string; run?: string; env?: Record<string, string>; with?: Record<string, string> };
+	type Workflow = {
+		on: { push?: { branches: string[] }; workflow_dispatch?: unknown };
+		permissions: Record<string, string>;
+		concurrency: { group: string; 'cancel-in-progress': boolean };
+		jobs: Record<string, { needs?: string; environment?: { name: string }; steps: Step[] }>;
+	};
+
+	test('pages.yml builds the Studio with BASE_PATH=/canvasforge on pushes to main and by hand, and deploys the build with the Pages actions', async () => {
+		const text = await readFile(join(REPO_ROOT, '.github/workflows/pages.yml'), 'utf8');
+		const workflow = Bun.YAML.parse(text) as Workflow;
+		expect(workflow.on.push?.branches).toEqual(['main']);
+		expect('workflow_dispatch' in workflow.on).toBe(true);
+		expect(workflow.permissions).toEqual({ contents: 'read', pages: 'write', 'id-token': 'write' });
+		expect(workflow.concurrency).toEqual({ group: 'pages', 'cancel-in-progress': false });
+		const steps = workflow.jobs.build!.steps;
+		const packages = steps.findIndex((step) => step.run?.includes('tsc -b') && step.run.includes('build:runtime'));
+		const studio = steps.findIndex((step) => step.run === 'bun run build:studio');
+		expect(steps.some((step) => step.run === 'bun install --frozen-lockfile')).toBe(true);
+		expect(packages).toBeGreaterThan(-1);
+		expect(studio).toBeGreaterThan(packages);
+		expect(steps[studio]!.env).toEqual({ BASE_PATH: '/canvasforge' });
+		const upload = steps.findIndex((step) => step.uses?.startsWith('actions/upload-pages-artifact@'));
+		expect(upload).toBeGreaterThan(studio);
+		expect(steps[upload]!.with).toEqual({ path: 'apps/studio/build' });
+		const deploy = workflow.jobs.deploy!;
+		expect(deploy.needs).toBe('build');
+		expect(deploy.environment?.name).toBe('github-pages');
+		expect(deploy.steps.some((step) => step.uses?.startsWith('actions/deploy-pages@'))).toBe(true);
+	});
+
+	test('the Studio reads its SvelteKit base path from BASE_PATH and refuses malformed values', async () => {
+		const { basePath } = (await import(join(REPO_ROOT, 'apps/studio/base-path.ts'))) as { basePath: (value: string | undefined) => string };
+		expect(basePath(undefined)).toBe('');
+		expect(basePath('')).toBe('');
+		expect(basePath('/canvasforge')).toBe('/canvasforge');
+		expect(basePath('/a/b-c_d.e~f')).toBe('/a/b-c_d.e~f');
+		for (const bad of ['canvasforge', '/canvasforge/', '/', '//x', '/a b', '/a?b', '/a#b', '/%2e%2e']) expect(() => basePath(bad), bad).toThrow(/BASE_PATH/u);
+		const config = await readFile(join(REPO_ROOT, 'apps/studio/vite.config.ts'), 'utf8');
+		expect(config).toContain('const base = basePath(process.env.BASE_PATH);');
+		expect(config).toContain('paths: { base }');
+	});
+});
+
 /** Lines of app code of examples/react-minimal: every line (blank and comment lines included) of each source file under `src/`. */
 async function reactMinimalLines(): Promise<{ total: number; files: Record<string, number> }> {
 	const dir = join(REPO_ROOT, 'examples/react-minimal/src');

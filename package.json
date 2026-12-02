@@ -17,7 +17,7 @@
     "test": "vitest run --project core",
     "schema:gen": "bun scripts/gen-schema.ts",
     "schema:check": "bun scripts/gen-schema.ts --check",
-    "test:browser": "vitest run --project renderer-pixi --project renderer-pixi-gpu --project renderer-3d --project video --project exporter-svg --project exporter-pdf --project exporter-hyperframes --project interaction --project editor --project svelte --project react",
+    "test:browser": "vitest run --project renderer-pixi --project renderer-pixi-gpu --project renderer-3d --project video --project exporter-svg --project exporter-pdf --project exporter-hyperframes --project interaction --project editor --project svelte --project react --project studio",
     "test:all": "vitest run",
     "test:parity": "bun tests/parity/run.ts",
     "lint": "eslint .",

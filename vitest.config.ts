@@ -289,6 +289,25 @@ export default defineConfig({
 				}
 			},
 			{
+				// apps/studio (CF-503): IndexedDB persistence and autosave, and the project controls (Import / Export .cfz,
+				// Reset to showcase, typed bundle errors) as a Svelte component, and the page itself, in headless Chromium.
+				plugins: [svelte({ configFile: false })],
+				resolve: { alias },
+				test: {
+					name: 'studio',
+					include: ['apps/studio/src/**/*.browser.test.ts'],
+					testTimeout: browserTestTimeout,
+
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: browserProvider(),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 1024, height: 720 }
+					}
+				}
+			},
+			{
 				// Svelte components, compiled by vite-plugin-svelte and driven in headless Chromium.
 				plugins: [svelte({ configFile: false })],
 				resolve: { alias },

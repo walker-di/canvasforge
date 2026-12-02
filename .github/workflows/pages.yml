@@ -1,0 +1,45 @@
+# CF-503: the example Studio (apps/studio) on GitHub Pages, https://walker-di.github.io/canvasforge/.
+# The site lives under /canvasforge, so the build sets BASE_PATH (SvelteKit paths.base, see
+# apps/studio/base-path.ts). Needs Pages enabled once in the repository settings with
+# "GitHub Actions" as the source (an owner step); until then the deploy job fails.
+name: pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+# One deployment at a time; a newer push waits instead of cancelling a deployment in progress.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      # The Studio bundles the packages' dist/ (the HyperFrames exporter and its runtime bundles among them).
+      - name: Build the packages
+        run: bunx tsc -b && bun run build:runtime
+      - name: Build the Studio for /canvasforge
+        env:
+          BASE_PATH: /canvasforge
+        run: bun run build:studio
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/studio/build
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
