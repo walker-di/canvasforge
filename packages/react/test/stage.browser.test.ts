@@ -3,7 +3,7 @@
 // document swaps, keyboard, messages, and PNG / WebM / MP4 export through useExport.
 import type { CFDocument, Editor } from '@canvasforge/editor';
 import { Activity, act, createElement, StrictMode, type ReactElement } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { decodeExport } from '../../video/test/decode.js';
 import { manualScheduler, noFonts, twoScenes } from './fixtures.js';
 import {
@@ -22,6 +22,13 @@ import {
 	type TimelineApi
 } from '../src/index.js';
 import { cleanup, countingRenderers, render } from './helpers.js';
+
+// The stage loads the editor with `import()` on first mount. Load that module graph (Pixi, the exporters' entry
+// points: many files for Vite to transform) once here, with its own timeout, so the tests time the stage's work
+// and not a cold import, which takes over 10 s on a loaded CI runner (run 46949304431).
+beforeAll(async () => {
+	await import('@canvasforge/editor');
+}, 120_000);
 
 afterEach(async () => {
 	await cleanup();
