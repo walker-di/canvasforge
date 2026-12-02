@@ -13,7 +13,9 @@ let component: ReturnType<typeof mount> | undefined;
 
 beforeEach(() => {
 	host = document.createElement('div');
-	host.style.height = '600px';
+	// Tall enough that the stage keeps room for the presses below when the header wraps onto more rows
+	// (narrow windows, wider CI fonts; the view tabs since CF-501 take part of the first row).
+	host.style.height = '800px';
 	document.body.appendChild(host);
 });
 
@@ -52,7 +54,12 @@ function client(editor: Editor, x: number, y: number): { x: number; y: number } 
 
 function fire(editor: Editor, type: string, x: number, y: number): void {
 	const c = client(editor, x, y);
-	const target = type === 'pointerdown' ? (document.elementFromPoint(c.x, c.y) ?? editor.overlay!) : editor.overlay!;
+	const hit = document.elementFromPoint(c.x, c.y);
+	// A press must reach the stage: anything else there (a wrapped header, the footer) would make a test check the wrong thing.
+	if (type === 'pointerdown' && !(hit && editor.overlay!.parentElement!.contains(hit))) {
+		throw new Error(`the press at (${x}, ${y}) does not reach the stage: ${hit?.tagName ?? 'nothing'}.${(hit as HTMLElement | null)?.className ?? ''}`);
+	}
+	const target = type === 'pointerdown' ? (hit ?? editor.overlay!) : editor.overlay!;
 	target.dispatchEvent(
 		new PointerEvent(type, {
 			bubbles: true,
