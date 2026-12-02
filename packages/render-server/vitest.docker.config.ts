@@ -5,8 +5,15 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
 const source = (path: string): string => fileURLToPath(new URL(`../${path}/src/index.ts`, import.meta.url));
+// Package sources, as in the root vitest config (the CI job does not build dist/): the Studio
+// demo fixture imports @canvasforge/editor, which pulls in the renderer packages.
 const alias = {
 	'@canvasforge/core': source('core'),
+	'@canvasforge/editor': source('editor'),
+	'@canvasforge/renderer-pixi': source('renderer-pixi'),
+	'@canvasforge/interaction': source('interaction'),
+	'@canvasforge/video': source('video'),
+	'@canvasforge/renderer-3d': source('renderer-3d'),
 	'@canvasforge/exporter-hyperframes': source('exporter-hyperframes'),
 	'@canvasforge/exporter-svg': source('exporter-svg'),
 	'@canvasforge/exporter-pdf': source('exporter-pdf')
