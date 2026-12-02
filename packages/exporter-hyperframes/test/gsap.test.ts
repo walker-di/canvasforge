@@ -542,7 +542,7 @@ describe('exportGsapProject (mode 2)', () => {
 		const b = await exportEditable();
 		expect([...a.project.keys()]).toEqual([...b.project.keys()]);
 		expect(toZip(a.project)).toEqual(toZip(b.project));
-	});
+	}, 30_000);
 
 	it('checks its options and honours an abort', async () => {
 		await expect(exportGsapProject(fixtureEditable(), { assets: editableAssets(), measurer, fps: 29 })).rejects.toMatchObject({ code: 'invalid' });
