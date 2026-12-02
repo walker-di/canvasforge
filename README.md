@@ -37,6 +37,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 | `@canvasforge/exporter-pdf` | [`toPDF`](packages/exporter-pdf/README.md): one PDF page per scene, vector shapes and text as glyph outlines, rasters at the export dpi for what PDF cannot draw, deterministic bytes | In progress |
 | `@canvasforge/storyboard` | Board, ekonte and animatic helpers | Planned |
 | `@canvasforge/render-server` | [Server rendering](packages/render-server/README.md) in Node: `renderBundle` turns a `.cfz` bundle into MP4/WebM, PNG/JPEG (HyperFrames producer + FFmpeg), SVG or PDF with limits and typed errors; a token-protected HTTP server and a Docker image | In progress |
+| `apps/render-worker` (private) | [Reference Cloudflare deployment](apps/render-worker/README.md) of the render server: a Worker with signed requests (`X-CF-Signature`, signer in `@canvasforge/core`), one Durable Object per job driving a Container with no internet access, outputs streamed to R2 | In progress (not deployed) |
 
 ## Develop
 
@@ -57,6 +58,8 @@ bun run test
 `bun run test:browser` runs the renderer, SVG export parity, interaction, editor and Svelte component tests in headless Chromium (install it once with `bunx playwright install chromium`).
 
 `bun run dev:studio` starts the example Studio app ([apps/studio](apps/studio/README.md)); `bun run build:studio` builds it as a static site.
+
+`bun run dry-run:worker` bundles the render Worker and validates its `wrangler.jsonc` without an account ([apps/render-worker](apps/render-worker/README.md)).
 
 `bun run schema:gen` regenerates the JSON Schema after a schema change.
 

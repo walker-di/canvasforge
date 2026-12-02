@@ -30,3 +30,19 @@ export {
 	type SniffedFormat
 } from './content.js';
 export { MIME_FALLBACK_EXTENSION, extensionForMime } from './mime.js';
+export {
+	EMPTY_BODY_SHA256,
+	RENDER_SIGNATURE_HEADER,
+	RENDER_SIGNATURE_TOLERANCE_S,
+	bodySha256Hex,
+	parseRenderSignature,
+	renderSignaturePayload,
+	signRenderRequest,
+	verifyRenderSignature,
+	type SignOptions,
+	type SignatureBody,
+	type SignatureFailure,
+	type SignatureRequest,
+	type SignatureVerdict,
+	type VerifyOptions
+} from './signature.js';

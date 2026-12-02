@@ -160,3 +160,17 @@ Failures throw `BundleError` with a `code` (`bad_zip`, `bad_path`, `unexpected_e
 | `maxFontBytes` | 32 MiB per font file |
 
 Pass a partial `limits` object to change them. A value that is not a non-negative whole number throws `RangeError`. The helpers are exported too: `assertDocumentLimits(doc, limits?)`, `documentLimitIssues`, `documentCounts`, `assetContentIssues(asset, bytes, limits)`, `sniffFormat`, `imageDimensions`, `gltfExternalUris`, `gltfEmbeddedImages`, `decodeUtf8Strict` and `BUNDLE_MIME_TYPES`. A host should run `assertSelfContained` and `assertDocumentLimits` again after it applies template variables, as the render server does.
+
+## Render request signatures (CF-406)
+
+A host application calls the render Worker (`apps/render-worker`) over HTTPS and signs every request with a secret it shares with the Worker (D13; no service binding). The helpers use Web Crypto only, so they run in Workers, Node 20+, Bun and Deno:
+
+```ts
+import { RENDER_SIGNATURE_HEADER, signRenderRequest } from '@canvasforge/core';
+
+const body = JSON.stringify({ jobId, inputKey: `uploads/${jobId}.cfz`, output: { kind: 'video', format: 'mp4' } });
+const signature = await signRenderRequest({ secret: env.RENDER_SHARED_SECRET, method: 'POST', path: '/jobs', body });
+await fetch(`${env.RENDER_URL}/jobs`, { method: 'POST', body, headers: { 'content-type': 'application/json', [RENDER_SIGNATURE_HEADER]: signature } });
+```
+
+The header is `X-CF-Signature: t=<unix seconds>,v1=<hex>` with `v1 = HMAC-SHA256(secret, "<t>.<METHOD>.<path>.<sha256 hex of the body>")`. `METHOD` is upper case, `path` is the URL path plus its query string as sent (no origin), and a request without a body hashes the empty string (`EMPTY_BODY_SHA256`). `verifyRenderSignature({ secret, header, method, path, body | bodySha256, now?, toleranceSeconds? })` returns `{ ok: true, timestamp }` or `{ ok: false, reason }` (`missing`, `malformed`, `expired` when the time is more than `RENDER_SIGNATURE_TOLERANCE_S` = 300 s away, `mismatch`), compares with `crypto.subtle.verify` (constant time), accepts several secrets (rotation) and up to four `v1=` entries. Also exported: `bodySha256Hex`, `parseRenderSignature`, `renderSignaturePayload`. Inside the 300 s window a captured request can be replayed unchanged; the render API is built so that this does no harm (see the Worker's README).

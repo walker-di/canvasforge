@@ -211,6 +211,8 @@ describe('regressions', () => {
 
 	test('the bundle mtime is an explicit allowlist entry, not an implicit exemption', () => {
 		expect(DETERMINISM_ALLOWLIST.find((e) => e.file === 'packages/core/src/bundle/bundle.ts')?.token).toBe('new Date(');
+		// CF-406: the default timestamp of render request signatures (an HTTP header, never document or output data).
+		expect(DETERMINISM_ALLOWLIST.find((e) => e.file === 'packages/core/src/bundle/signature.ts')?.token).toBe('Date.now');
 	});
 });
 
@@ -307,7 +309,8 @@ describe('CLI', () => {
 		// The default allowlist must match, or its entry is reported as stale.
 		const good = await makeRepo({
 			'packages/renderer-pixi/src/tick.ts': 'export const frame = 0;\n',
-			'packages/core/src/bundle/bundle.ts': 'export const mtime = new Date(2026, 0, 1, 0, 0, 0);\n'
+			'packages/core/src/bundle/bundle.ts': 'export const mtime = new Date(2026, 0, 1, 0, 0, 0);\n',
+			'packages/core/src/bundle/signature.ts': 'export const now = () => Math.floor(Date.now() / 1000);\n'
 		});
 		try {
 			const script = join(REPO_ROOT, 'scripts', 'check-determinism.ts');
@@ -316,7 +319,7 @@ describe('CLI', () => {
 			expect(failed.stderr.toString()).toContain("packages/renderer-pixi/src/tick.ts:3:1 'requestAnimationFrame'");
 			const passed = Bun.spawnSync(['bun', script, '--root', good.root]);
 			expect(passed.exitCode).toBe(0);
-			expect(passed.stdout.toString().trim()).toBe('check-determinism: OK (2 files, 1 allowlisted use(s))');
+			expect(passed.stdout.toString().trim()).toBe('check-determinism: OK (3 files, 2 allowlisted use(s))');
 		} finally {
 			await bad.cleanup();
 			await good.cleanup();

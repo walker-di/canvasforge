@@ -27,6 +27,17 @@ jobs:
       - name: Type-check the HyperFrames runtime
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run typecheck:runtime
+      # apps/render-worker (CF-406): Worker types, then a Wrangler dry run that validates wrangler.jsonc and
+      # bundles the Worker without credentials. `--containers-rollout=none` skips the image build (Docker); the
+      # image itself is built and tested by the render-server-docker job below.
+      - name: Type-check the render Worker
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run typecheck:worker
+      - name: Render Worker dry run (wrangler deploy --dry-run)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          WRANGLER_SEND_METRICS: 'false'
+        run: bun run dry-run:worker
       # The single-file runtime bundles of @canvasforge/exporter-hyperframes (CF-401): its tests,
       # the HyperFrames lint and the Studio build import them from dist/runtime/.
       - id: runtime

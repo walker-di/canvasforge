@@ -138,6 +138,12 @@ export const DETERMINISM_ALLOWLIST: readonly AllowlistEntry[] = [
 		token: 'new Date(',
 		reason:
 			'fixed zip entry mtime new Date(2026, 0, 1, 0, 0, 0): fflate writes DOS date/time fields from the local-time getters, so the local-time constructor round-trips to the same bytes in every time zone'
+	},
+	{
+		file: 'packages/core/src/bundle/signature.ts',
+		token: 'Date.now',
+		reason:
+			'default timestamp of render API request signatures (CF-406, `now` option): an HTTP authentication header, never part of a document, a rendered frame or an output byte'
 	}
 ];
 

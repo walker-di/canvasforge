@@ -84,12 +84,15 @@ export default defineConfig({
 				resolve: { alias },
 				test: {
 					name: 'render-server',
-					include: ['packages/render-server/test/**/*.test.ts'],
+					// apps/render-worker/test/node: the Worker's request checks against render-server's (CF-406).
+					include: ['packages/render-server/test/**/*.test.ts', 'apps/render-worker/test/node/**/*.test.ts'],
 					exclude: [...configDefaults.exclude, 'packages/render-server/test/docker/**'],
 					environment: 'node',
 					testTimeout: 30_000
 				}
 			},
+			// apps/render-worker (CF-406): Worker and RenderJob tests in the Workers runtime (Miniflare, fake container).
+			'apps/render-worker/vitest.config.ts',
 			{
 				resolve: { alias },
 				// Browser tests cannot read process.env. Goldens use these to fail on a missing baseline in CI and to

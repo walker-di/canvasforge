@@ -1,0 +1,21 @@
+// Test configuration: wrangler.jsonc without the containers section (Miniflare would need Docker for it).
+// The RenderJob gets a fake container through setRenderJobHooks (test/fake-container.ts).
+{
+	"name": "canvasforge-render-test",
+	"main": "../src/index.ts",
+	"compatibility_date": "2026-11-01",
+	"durable_objects": {
+		"bindings": [{ "name": "RENDER_JOB", "class_name": "RenderJob" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["RenderJob"] }],
+	"r2_buckets": [{ "binding": "RENDERS", "bucket_name": "canvasforge-renders-test" }],
+	"vars": {
+		"POLL_INTERVAL_MS": "3000",
+		"JOB_TIMEOUT_S": "900",
+		"START_TIMEOUT_S": "300",
+		"OUTPUT_TTL_S": "86400",
+		"TOMBSTONE_TTL_S": "2592000",
+		"CONTAINER_INSTANCE": "standard-4",
+		"RENDER_SHARED_SECRET": "test-secret-not-a-real-one"
+	}
+}

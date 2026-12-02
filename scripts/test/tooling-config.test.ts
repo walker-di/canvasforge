@@ -50,6 +50,8 @@ describe('CI workflow', () => {
 			'bunx tsc -b',
 			'bun run typecheck:scripts',
 			'bun run typecheck:runtime',
+			'bun run typecheck:worker',
+			'bun run dry-run:worker',
 			'bun run build:runtime',
 			'bun run schema:check',
 			'bun run lint',
@@ -83,8 +85,11 @@ describe('CI workflow', () => {
 	test('the root check script runs every gate, including the script type-check', async () => {
 		const scripts = (await json('package.json')).scripts as Record<string, string>;
 		expect(scripts.check).toBe(
-			'tsc -b && bun run typecheck:scripts && bun run typecheck:runtime && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte'
+			'tsc -b && bun run typecheck:scripts && bun run typecheck:runtime && bun run typecheck:worker && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte'
 		);
+		// apps/render-worker (CF-406): its own tsconfig (Workers types) and a credential-free Wrangler dry run.
+		expect(scripts['typecheck:worker']).toBe('tsc -p apps/render-worker/tsconfig.json');
+		expect(scripts['dry-run:worker']).toBe('bun run --cwd apps/render-worker dry-run');
 		expect(scripts['check:svelte']).toBe('bun run --cwd packages/svelte check && bun run --cwd apps/studio check');
 		expect(scripts['typecheck:scripts']).toBe('tsc -p scripts/test/tsconfig.json');
 		expect(scripts['typecheck:runtime']).toBe('tsc -p packages/exporter-hyperframes/runtime/tsconfig.json');

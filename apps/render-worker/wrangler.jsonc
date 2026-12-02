@@ -1,0 +1,47 @@
+// canvasforge-render: the reference Cloudflare deployment of @canvasforge/render-server (plan section 2.12,
+// D12-D14, CF-406). Deployed by the owner with `wrangler deploy` from this folder; see README.md.
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "canvasforge-render",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-11-01",
+	// Tests and the dry run build from the package sources, so no `bun run build` is needed first.
+	"alias": {
+		"@canvasforge/core": "../../packages/core/src/index.ts"
+	},
+	"observability": { "enabled": true },
+	"containers": [
+		{
+			"name": "canvasforge-render",
+			"class_name": "RenderJob",
+			// The Durable Object owns its container (`ctx.container`), one per job. With this policy the instance
+			// type is chosen per start (`ctx.container.start({ instance })`, var CONTAINER_INSTANCE), not here.
+			"scheduling_policy": "durable_object",
+			// `ctx.container.images.base`. The Dockerfile needs the repository root as its build context.
+			"images": {
+				"base": {
+					"dockerfile": "../../packages/render-server/Dockerfile",
+					"build_context": "../.."
+				}
+			}
+		}
+	],
+	"durable_objects": {
+		"bindings": [{ "name": "RENDER_JOB", "class_name": "RenderJob" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["RenderJob"] }],
+	"r2_buckets": [
+		// The owner creates the bucket (`wrangler r2 bucket create canvasforge-renders`) and may rename it here.
+		{ "binding": "RENDERS", "bucket_name": "canvasforge-renders" }
+	],
+	"vars": {
+		"POLL_INTERVAL_MS": "3000",
+		"JOB_TIMEOUT_S": "900",
+		"START_TIMEOUT_S": "300",
+		"OUTPUT_TTL_S": "86400",
+		"TOMBSTONE_TTL_S": "2592000",
+		"CONTAINER_INSTANCE": "standard-4"
+	},
+	// `wrangler secret put RENDER_SHARED_SECRET` (and RENDER_SHARED_SECRET_PREVIOUS while rotating).
+	"secrets": { "required": ["RENDER_SHARED_SECRET"] }
+}
