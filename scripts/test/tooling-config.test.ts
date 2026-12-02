@@ -89,7 +89,7 @@ describe('CI workflow', () => {
 	test('the root check script runs every gate, including the script type-check', async () => {
 		const scripts = (await json('package.json')).scripts as Record<string, string>;
 		expect(scripts.check).toBe(
-			'tsc -b && bun run typecheck:scripts && bun run typecheck:runtime && bun run typecheck:worker && bun run typecheck:parity && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte && bun run check:docs'
+			'tsc -b && bun run typecheck:scripts && bun run typecheck:runtime && bun run typecheck:worker && bun run typecheck:parity && bun run typecheck:bench && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte && bun run check:docs'
 		);
 		// CF-504: the guides' samples type-check and the guides quote them unchanged.
 		expect(scripts['check:docs']).toBe('bun run --cwd examples/guides check && bun scripts/docs-snippets.ts');
@@ -311,5 +311,65 @@ describe('render-server Dockerfile (CF-404)', () => {
 		expect(lines.find((line) => line.startsWith('RUN apt-get'))).toMatch(/\btini\b/u);
 		expect(lines).toContain('ENTRYPOINT ["/usr/bin/tini", "--"]');
 		expect(lines.at(-1)).toBe('CMD ["node", "dist/server.js"]');
+	});
+});
+
+describe('stress.yml (CF-505)', () => {
+	type Step = { name?: string; run?: string; uses?: string; if?: string; env?: Record<string, string>; with?: Record<string, unknown> };
+	type Workflow = { on: { schedule?: { cron: string }[]; push?: { branches: string[]; paths: string[] }; workflow_dispatch?: unknown }; jobs: Record<string, { steps: Step[]; needs?: string[]; if?: string; 'timeout-minutes'?: number }> };
+	const load = async (): Promise<{ text: string; workflow: Workflow }> => {
+		const text = await readFile(join(REPO_ROOT, '.github/workflows/stress.yml'), 'utf8');
+		return { text, workflow: Bun.YAML.parse(text) as Workflow };
+	};
+
+	test('runs weekly, on pushes to main that change the benches or the workflow, and by hand', async () => {
+		const { workflow } = await load();
+		expect(workflow.on.schedule?.[0]?.cron).toMatch(/^\d+ \d+ \* \* [0-6]$/u);
+		expect(workflow.on.push?.branches).toEqual(['main']);
+		expect(workflow.on.push?.paths).toEqual(['tests/bench/**', '.github/workflows/stress.yml']);
+		expect('workflow_dispatch' in workflow.on).toBe(true);
+	});
+
+	test('the editor job runs the editor and SVG benches; the server job the container benches; the report merges both', async () => {
+		const { workflow } = await load();
+		const runs = (job: string): string[] => workflow.jobs[job]!.steps.map((step) => step.run ?? '');
+		expect(runs('editor')).toEqual(expect.arrayContaining(['bun run bench:editor', 'bun run bench:svg', 'bun run bench:report --expect editor-stress,editor-fps,svg-fast-path']));
+		const server = workflow.jobs.server!.steps;
+		const build = server.findIndex((step) => step.uses?.startsWith('docker/build-push-action'));
+		const bench = server.findIndex((step) => step.run === 'bun run bench:server');
+		expect(build).toBeGreaterThan(-1);
+		expect(bench).toBeGreaterThan(build);
+		expect(server[build]!.with).toMatchObject({ file: 'packages/render-server/Dockerfile', 'cache-from': 'type=gha,scope=render-server' });
+		expect(server[bench]!.env).toEqual({ CF_RENDER_URL: 'http://127.0.0.1:8080', CF_RENDER_CONTAINER: 'cf-render' });
+		// The in-process still needs the runtime bundle and the producer's headless shell before the bench. The
+		// runtime bundles import the packages through their git-ignored dist/ exports: tsc -b must run first in
+		// the same job (a fresh checkout has no dist/).
+		const runtime = server.findIndex((step) => (step.run ?? '').includes('bun run build:runtime'));
+		expect(runtime).toBeGreaterThan(-1);
+		expect(runtime).toBeLessThan(bench);
+		const tsc = server.findIndex((step) => /(^|&& )bunx tsc -b( |$)/u.test(step.run ?? ''));
+		expect(tsc).toBeGreaterThan(-1);
+		expect(tsc < runtime || (tsc === runtime && server[runtime]!.run!.indexOf('tsc -b') < server[runtime]!.run!.indexOf('build:runtime'))).toBe(true);
+		expect(runs('server')).toContain('bun run bench:report --expect server-still,server-video,server-stress');
+		expect(server.findIndex((step) => step.run === 'bunx hyperframes@0.9.107 browser ensure')).toBeLessThan(bench);
+		expect(workflow.jobs.report!.needs).toEqual(['editor', 'server']);
+		expect(workflow.jobs.report!.if).toBe('${{ always() }}');
+		// A bench that never wrote its record fails the merged report instead of vanishing from it.
+		expect(runs('report')).toContain('bun run bench:report bench-artifacts --out kpi-report --expect all --gate');
+		for (const job of ['editor', 'server']) expect(workflow.jobs[job]!.steps.some((step) => step.uses === 'actions/upload-artifact@v4' && step.if === '${{ always() }}')).toBe(true);
+	});
+
+	test('the bench scripts exist and the benches are not part of test:all or the main CI', async () => {
+		const pkg = JSON.parse(await readFile(join(REPO_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string>; workspaces: string[] };
+		for (const name of ['editor', 'svg', 'server']) expect(pkg.scripts[`bench:${name}`]).toBe(`vitest run --config tests/bench/vitest.config.ts --project bench-${name}`);
+		expect(pkg.scripts['bench:report']).toBe('bun tests/bench/report.ts');
+		expect(pkg.scripts.check).toContain('bun run typecheck:bench');
+		expect(pkg.workspaces).toContain('tests/bench');
+		const root = await readFile(join(REPO_ROOT, 'vitest.config.ts'), 'utf8');
+		expect(root).toContain("include: ['tests/bench/test/**/*.test.ts']");
+		expect(root).not.toMatch(/tests\/bench\/(editor|server)/u);
+		const ci = await readFile(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
+		expect(ci).toContain('bun run typecheck:bench');
+		expect(ci).not.toContain('bench:editor');
 	});
 });

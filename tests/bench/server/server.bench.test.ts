@@ -1,0 +1,327 @@
+// Render-server benches (CF-505, plan section 2.14 and PRD section 8), against the container over HTTP in
+// CI's stress workflow or a local `dist/server.js` (see target.ts):
+//
+// - KPI still: a 1080p PNG (the Studio demo cover at 1920 x 1080), one cold and five warm renders, timed
+//   in process with `renderBundle` (the bundle bytes to the written file: "JSON parse to final buffer")
+//   when this machine has the producer's headless shell, and end to end over HTTP (POST to downloaded
+//   output). Target < 500 ms warm, reported: one-frame renders start a fresh Chrome in the producer.
+// - KPI video factor: the first 10 s of the Studio demo at 1920 x 1080 and 30 fps to MP4 (H.264 + AAC),
+//   render seconds over 10 s. Target < 4x real time on CPU, reported.
+// - Stress: 50 sequential jobs in one server (stills, SVG, PDF, JPEG, MP4, WebM and a cancelled render
+//   every tenth job). Hard gates: no Chrome / FFmpeg child or zombie left after any job, no temp folder
+//   left in the work folder, RSS of the final 10 jobs within 10 % of jobs 11 to 20.
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { cpus, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { renderBundle, type JobInfo } from '@canvasforge/render-server';
+import { fixtureBundle, outlinable2dBundle } from '../../../packages/render-server/test/helpers.js';
+import { OUT } from '../paths.js';
+import {
+	RSS_TOLERANCE,
+	SERVER_STRESS_JOBS,
+	STILL_TARGET_MS,
+	VIDEO_FACTOR_CPU_TARGET,
+	flatness,
+	median,
+	metric,
+	recordJson,
+	type BenchRecord,
+	type Metric
+} from '../results.js';
+import { onlyScenes } from '../scenes.js';
+import { still1080Bundle, video1080Bundle } from './bundles.js';
+import { leftovers, openTarget, settleChildren, type Memory, type Target } from './target.js';
+
+const WARM_STILLS = 5;
+/**
+ * RSS windows: jobs 11-20 (after every job kind, a cancel included, ran once: the server's modules, the
+ * producer and V8's heap grow to their working size over the first round) against the last ten jobs.
+ */
+const WARMUP_WINDOW = { from: 11, to: 20 } as const;
+const FINAL_WINDOW = { from: SERVER_STRESS_JOBS - 9, to: SERVER_STRESS_JOBS } as const;
+
+let target: Target;
+const dirs: string[] = [];
+
+beforeAll(async () => {
+	target = await openTarget();
+	const health = await fetch(`${target.url}/health`);
+	expect(health.status).toBe(200);
+});
+
+afterAll(async () => {
+	await target?.close();
+	await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+const auth = (): Record<string, string> => ({ authorization: `Bearer ${target.token}` });
+
+async function write(record: BenchRecord): Promise<void> {
+	await mkdir(OUT, { recursive: true });
+	await writeFile(join(OUT, `${record.bench}.json`), recordJson(record));
+}
+
+function environment(extra: Record<string, string> = {}): Record<string, string> {
+	return { ...target.describe(), runnerCpus: `${cpus().length} x ${cpus()[0]?.model ?? 'unknown'}`, ...extra };
+}
+
+/** POST a job; returns its id. */
+async function submit(bundle: Uint8Array, output: unknown): Promise<string> {
+	const form = new FormData();
+	form.set('bundle', new Blob([new Uint8Array(bundle)]), 'job.cfz');
+	form.set('options', JSON.stringify({ output }));
+	const response = await fetch(`${target.url}/render`, { method: 'POST', headers: auth(), body: form });
+	expect(response.status, await response.clone().text()).toBe(202);
+	return ((await response.json()) as { id: string }).id;
+}
+
+async function info(id: string): Promise<JobInfo> {
+	return (await (await fetch(`${target.url}/render/${id}`, { headers: auth() })).json()) as JobInfo;
+}
+
+/** Poll every `intervalMs` until `accept` (default: a final status), failing after `timeoutMs`. */
+async function poll(id: string, accept: (job: JobInfo) => boolean = (job) => ['succeeded', 'failed', 'cancelled'].includes(job.status), intervalMs = 25, timeoutMs = 20 * 60_000): Promise<JobInfo> {
+	const deadline = Date.now() + timeoutMs;
+	for (;;) {
+		const job = await info(id);
+		if (accept(job)) return job;
+		if (['succeeded', 'failed', 'cancelled'].includes(job.status)) throw new Error(`job ended ${job.status}: ${JSON.stringify(job.error)}`);
+		if (Date.now() > deadline) throw new Error(`job ${id} did not finish in time: ${JSON.stringify(job)}`);
+		await new Promise((resolve) => setTimeout(resolve, intervalMs));
+	}
+}
+
+/** One job over HTTP to completion with its output downloaded; wall time from POST to the last byte. */
+async function httpJob(bundle: Uint8Array, output: unknown, intervalMs = 25): Promise<{ ms: number; job: JobInfo; bytes: Uint8Array }> {
+	const started = performance.now();
+	const id = await submit(bundle, output);
+	const job = await poll(id, undefined, intervalMs);
+	expect(job.status, JSON.stringify(job.error)).toBe('succeeded');
+	const response = await fetch(`${target.url}/render/${id}/output`, { headers: auth() });
+	expect(response.status).toBe(200);
+	const bytes = new Uint8Array(await response.arrayBuffer());
+	return { ms: performance.now() - started, job, bytes };
+}
+
+/** The producer's headless shell cached by `hyperframes browser ensure` (needed for an in-process still). */
+function headlessShellCached(): boolean {
+	if (process.env.PRODUCER_HEADLESS_SHELL_PATH) return existsSync(process.env.PRODUCER_HEADLESS_SHELL_PATH);
+	return existsSync(join(process.env.HOME ?? '', '.cache/hyperframes/chrome'));
+}
+
+describe('render-server KPI benches (CF-505)', () => {
+	it('a warm 1080p still: in process (JSON parse to final buffer) and over HTTP', async () => {
+		const { bundle } = await still1080Bundle();
+		const output = { kind: 'image', format: 'png', sceneId: 'cover' } as const;
+		const metrics: Metric[] = [];
+		const series: Record<string, number[]> = {};
+		const notes: string[] = [];
+		if (headlessShellCached()) {
+			const workDir = await mkdtemp(join(tmpdir(), 'cf-bench-still-'));
+			dirs.push(workDir);
+			const times: number[] = [];
+			for (let i = 0; i <= WARM_STILLS; i++) {
+				const started = performance.now();
+				const result = await renderBundle({ bundle, output, workDir });
+				times.push(performance.now() - started);
+				const png = await readFile(result.path);
+				expect(png.readUInt32BE(16), 'PNG width').toBe(1920);
+				expect(png.readUInt32BE(20), 'PNG height').toBe(1080);
+				await rm(result.path, { force: true });
+			}
+			series['inProcessMs'] = times.map(Math.round);
+			const warm = median(times.slice(1));
+			metrics.push(
+				metric({
+					id: 'still-in-process',
+					label: '1080p PNG still, warm, renderBundle in process',
+					value: warm,
+					unit: 'ms',
+					target: `< ${STILL_TARGET_MS} ms`,
+					gate: 'report',
+					limit: STILL_TARGET_MS,
+					note: `median of ${WARM_STILLS} after a cold ${Math.round(times[0]!)} ms`
+				})
+			);
+		} else {
+			metrics.push({ id: 'still-in-process', label: '1080p PNG still, warm, renderBundle in process', value: null, unit: 'ms', target: `< ${STILL_TARGET_MS} ms`, gate: 'report', pass: null, note: 'no producer headless shell on this runner (measured over HTTP instead)' });
+		}
+		const http: number[] = [];
+		const server: number[] = [];
+		for (let i = 0; i <= WARM_STILLS; i++) {
+			const { ms, job, bytes } = await httpJob(bundle, output);
+			expect([new DataView(bytes.buffer).getUint32(16), new DataView(bytes.buffer).getUint32(20)]).toEqual([1920, 1080]);
+			http.push(ms);
+			server.push((job.seconds ?? 0) * 1000);
+		}
+		series['httpMs'] = http.map(Math.round);
+		series['serverSeconds'] = server.map((ms) => ms / 1000);
+		metrics.push(
+			metric({
+				id: 'still-http',
+				label: '1080p PNG still, warm, over HTTP (POST to downloaded PNG)',
+				value: median(http.slice(1)),
+				unit: 'ms',
+				target: `< ${STILL_TARGET_MS} ms`,
+				gate: 'report',
+				limit: STILL_TARGET_MS,
+				note: `median of ${WARM_STILLS} after a cold ${Math.round(http[0]!)} ms; server-side job time ${median(server.slice(1)).toFixed(0)} ms (0.1 s resolution)`
+			})
+		);
+		notes.push(
+			'Each still is a one-frame render by the HyperFrames producer, which launches a fresh chrome-headless-shell per job: the warm number is dominated by browser start and page load, not drawing. A pooled warm browser needs a producer hook HyperFrames 0.9.107 does not have.',
+			'The SVG fast path (svg-fast-path record) is the hard gate for server stills (plan 2.14).'
+		);
+		await write({ bench: 'server-still', title: 'Server 1080p still (warm)', environment: environment(), metrics, series, notes, recordedAt: new Date().toISOString() });
+		for (const entry of metrics) console.info(`${entry.label}: ${entry.value === null ? 'not measured' : `${entry.value.toFixed(0)} ms`} (${entry.note ?? ''})`);
+	});
+
+	it('the video render factor of a 10 s 1080p30 clip', async () => {
+		const metrics: Metric[] = [];
+		if (!target.ffmpeg) {
+			// Only on a development machine without a working FFmpeg; the container always has one.
+			expect(target.mode).toBe('local');
+			metrics.push({ id: 'video-factor', label: '10 s 1080p30 MP4 render factor', value: null, unit: 'x', target: `< ${VIDEO_FACTOR_CPU_TARGET}x on CPU`, gate: 'report', pass: null, note: 'no working FFmpeg on this machine; measured in the container by the stress workflow' });
+		} else {
+			const { doc, bundle } = await video1080Bundle();
+			const durationS = doc.scenes.reduce((sum, scene) => sum + scene.durationMs, 0) / 1000;
+			expect(durationS).toBe(10);
+			const { ms, job, bytes } = await httpJob(bundle, { kind: 'video', format: 'mp4', quality: 'standard' }, 250);
+			expect(bytes.length).toBeGreaterThan(10_000);
+			const seconds = job.seconds ?? ms / 1000;
+			metrics.push(
+				metric({
+					id: 'video-factor',
+					label: '10 s 1080p30 MP4 render factor (render time / clip time)',
+					value: seconds / durationS,
+					unit: 'x',
+					target: `< ${VIDEO_FACTOR_CPU_TARGET}x on CPU (< 1.5x on GPU)`,
+					gate: 'report',
+					limit: VIDEO_FACTOR_CPU_TARGET,
+					note: `${seconds.toFixed(1)} s server-side (${(ms / 1000).toFixed(1)} s end to end incl. upload, VP9 transcode of the clip and download), ${(bytes.length / 2 ** 20).toFixed(1)} MiB`
+				})
+			);
+		}
+		await write({
+			bench: 'server-video',
+			title: 'Server video render factor (10 s, 1080p30)',
+			environment: environment({ clip: 'first 10 s of the Studio demo at 1920 x 1080, 30 fps, quality standard' }),
+			metrics,
+			notes: ['The GitHub runner (4 vCPU, no GPU) stands in for the Cloudflare standard-4 instance (4 vCPU) of plan D12; spike S4 measures the real instance.'],
+			recordedAt: new Date().toISOString()
+		});
+		console.info(`video factor: ${metrics[0]!.value === null ? metrics[0]!.note : `${metrics[0]!.value.toFixed(2)}x (${metrics[0]!.note})`}`);
+	});
+});
+
+describe('render-server stress (CF-505)', () => {
+	it(`${SERVER_STRESS_JOBS} sequential jobs leave no children, zombies or temp folders, and RSS stays flat`, async () => {
+		const svgPdf = (await outlinable2dBundle()).bundle;
+		const twoD = (await fixtureBundle('2d')).bundle;
+		const shortVideo = (await fixtureBundle('2d', (doc) => ({ ...doc, scenes: doc.scenes.map((scene) => ({ ...scene, durationMs: 1000 })) }))).bundle;
+		const kinds: { name: string; bundle: Uint8Array; output: unknown; ffmpeg?: boolean; cancel?: boolean }[] = [
+			{ name: 'png', bundle: twoD, output: { kind: 'image', format: 'png', sceneId: 's1', atMs: 700 } },
+			{ name: 'svg', bundle: svgPdf, output: { kind: 'svg', sceneId: 's1' } },
+			{ name: 'mp4', bundle: shortVideo, output: { kind: 'video', format: 'mp4', quality: 'draft' }, ffmpeg: true },
+			{ name: 'pdf', bundle: svgPdf, output: { kind: 'pdf' } },
+			{ name: 'jpeg', bundle: twoD, output: { kind: 'image', format: 'jpeg', sceneId: 's2', scale: 0.5 }, ffmpeg: true },
+			{ name: 'webm', bundle: shortVideo, output: { kind: 'video', format: 'webm', quality: 'draft' }, ffmpeg: true },
+			{ name: 'png-s2', bundle: twoD, output: { kind: 'image', format: 'png', sceneId: 's2' } }
+		];
+		if (target.ffmpeg) {
+			// The Studio demo's 3D scene (shared Three.js bridge in Chrome) with its video transcoded by FFmpeg first.
+			const { doc } = await fixtureBundle('studio');
+			const depth = await fixtureBundle('studio', () => onlyScenes(doc, ['depth']));
+			kinds.push({ name: 'png-3d', bundle: depth.bundle, output: { kind: 'image', format: 'png', sceneId: 'depth' }, ffmpeg: true });
+		}
+		const usable = kinds.filter((kind) => target.ffmpeg || !kind.ffmpeg);
+		const cancelKind = { name: 'cancelled', bundle: target.ffmpeg ? shortVideo : twoD, output: target.ffmpeg ? { kind: 'video', format: 'webm', quality: 'draft' } : { kind: 'image', format: 'png', sceneId: 's1' }, cancel: true };
+		const memory: Memory[] = [];
+		const done: string[] = [];
+		const problems: string[] = [];
+		const seconds: number[] = [];
+		const tmpCounts: number[] = [];
+		let k = 0;
+		for (let index = 1; index <= SERVER_STRESS_JOBS; index++) {
+			const kind = index % 10 === 0 ? cancelKind : usable[k++ % usable.length]!;
+			const started = performance.now();
+			if (kind.cancel) {
+				const id = await submit(kind.bundle, kind.output);
+				// Cancel while Chrome (or FFmpeg) runs.
+				await poll(id, (job) => job.status === 'running' && job.progress.stage !== 'unpack', 25);
+				const response = await fetch(`${target.url}/render/${id}`, { method: 'DELETE', headers: auth() });
+				expect(((await response.json()) as JobInfo).status).toBe('cancelled');
+			} else {
+				await httpJob(kind.bundle, kind.output, 100);
+			}
+			seconds.push((performance.now() - started) / 1000);
+			const left = await settleChildren(target);
+			if (left.length > 0) problems.push(`job ${index} (${kind.name}): left ${left.map((proc) => `${proc.comm}[${proc.pid}] ${proc.state}`).join(', ')}`);
+			const entries = await target.workEntries();
+			const temps = entries.filter((entry) => entry.startsWith('.cf-render-'));
+			if (temps.length > 0 || entries.length > 1) problems.push(`job ${index} (${kind.name}): work folder holds ${entries.join(', ')}`);
+			memory.push(await target.memory());
+			const tmp = await target.tmpEntries();
+			if (tmp !== null) tmpCounts.push(tmp.length);
+			done.push(kind.name);
+		}
+		const rss = memory.map((entry) => entry.rssKb / 1024);
+		const flat = flatness(rss, WARMUP_WINDOW, FINAL_WINDOW, RSS_TOLERANCE, 'band');
+		const serverRss = memory.map((entry) => entry.serverRssKb / 1024);
+		const final = leftovers(await target.processes());
+		const metrics: Metric[] = [
+			{ id: 'leftovers', label: 'Jobs leaving Chrome / FFmpeg children or zombies', value: problems.filter((problem) => problem.includes('left')).length, unit: '', target: '0', gate: 'hard', pass: !problems.some((problem) => problem.includes('left')) && final.length === 0 },
+			{ id: 'temp-folders', label: 'Jobs leaving temp folders or stale outputs', value: problems.filter((problem) => problem.includes('work folder')).length, unit: '', target: '0', gate: 'hard', pass: !problems.some((problem) => problem.includes('work folder')) },
+			metric({
+				id: 'rss',
+				label: `RSS, jobs ${FINAL_WINDOW.from}-${FINAL_WINDOW.to} vs ${WARMUP_WINDOW.from}-${WARMUP_WINDOW.to}`,
+				value: flat.change * 100,
+				unit: '%',
+				target: `within +/-${RSS_TOLERANCE * 100} %`,
+				gate: 'hard',
+				note: `${flat.baseline.toFixed(1)} MB -> ${flat.final.toFixed(1)} MB (server process ${serverRss[WARMUP_WINDOW.to - 1]!.toFixed(1)} -> ${serverRss[serverRss.length - 1]!.toFixed(1)} MB)`
+			}),
+			...(tmpCounts.length > 0
+				? [
+						metric({
+							id: 'tmp-entries',
+							label: `Entries in the container's /tmp after job ${SERVER_STRESS_JOBS} (Chrome and producer scratch files)`,
+							value: tmpCounts[tmpCounts.length - 1]!,
+							unit: '',
+							target: `<= ${tmpCounts[WARMUP_WINDOW.to - 1]} (after job ${WARMUP_WINDOW.to})`,
+							gate: 'hard',
+							limit: tmpCounts[WARMUP_WINDOW.to - 1]!,
+							compare: 'atMost'
+						})
+					]
+				: []),
+			metric({ id: 'job-seconds', label: 'Median job time (end to end)', value: median(seconds), unit: 's', gate: 'report' })
+		];
+		const rssIndex = metrics.findIndex((entry) => entry.id === 'rss');
+		metrics[rssIndex] = { ...metrics[rssIndex]!, pass: flat.pass };
+		const cgroup = memory.map((entry) => entry.cgroupAnonKb).filter((value): value is number => value !== undefined);
+		await write({
+			bench: 'server-stress',
+			title: `Render-server stress (${SERVER_STRESS_JOBS} sequential jobs)`,
+			environment: environment({ jobs: done.join(' ') }),
+			metrics,
+			series: { rssMb: rss.map((value) => Math.round(value * 10) / 10), serverRssMb: serverRss.map((value) => Math.round(value * 10) / 10), ...(cgroup.length > 0 ? { cgroupAnonMb: cgroup.map((value) => Math.round(value / 102.4) / 10) } : {}), ...(tmpCounts.length > 0 ? { tmpEntries: tmpCounts } : {}), jobSeconds: seconds.map((value) => Math.round(value * 10) / 10) },
+			notes: [
+				'After every job: the process table is polled up to 10 s for Chrome, chrome-headless-shell, FFmpeg or FFprobe processes and zombies; the work folder may hold only the last output (the server keeps one finished job).',
+				'RSS is the sum of VmRSS over every process in the container (locally: the server process and its descendants), sampled after the children are gone.',
+				target.mode === 'local'
+					? 'Local mode: the process checks see the server, its descendants, and orphans reparented out of its tree when their command line names the server\'s private work / TMPDIR folder or they were seen below the server before. An orphaned helper whose command line names neither and that was never sampled under the server is not seen; only the container mode (all of /proc) rules that out.'
+					: 'Container mode: the process checks read every process in the container from /proc, orphans included.',
+				...problems
+			],
+			recordedAt: new Date().toISOString()
+		});
+		console.info(`stress: ${done.length} jobs, RSS ${flat.baseline.toFixed(1)} -> ${flat.final.toFixed(1)} MB (${(flat.change * 100).toFixed(1)} %), problems: ${problems.length === 0 ? 'none' : problems.join('; ')}`);
+		expect(problems).toEqual([]);
+		expect(final).toEqual([]);
+		if (tmpCounts.length > 0) expect(tmpCounts[tmpCounts.length - 1], `/tmp entries: ${tmpCounts.join(' ')}`).toBeLessThanOrEqual(tmpCounts[WARMUP_WINDOW.to - 1]!);
+		expect(flat.pass, `RSS ${flat.baseline.toFixed(1)} -> ${flat.final.toFixed(1)} MB`).toBe(true);
+	});
+});

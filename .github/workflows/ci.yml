@@ -31,6 +31,10 @@ jobs:
       - name: Type-check the parity suite
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run typecheck:parity
+      # The stress and KPI benches (CF-505); the benches run in .github/workflows/stress.yml, their unit tests in test:all.
+      - name: Type-check the benches
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run typecheck:bench
       # apps/render-worker (CF-406): Worker types, then a Wrangler dry run that validates wrangler.jsonc and
       # bundles the Worker without credentials. `--containers-rollout=none` skips the image build (Docker); the
       # image itself is built and tested by the render-server-docker job below.

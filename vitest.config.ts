@@ -110,6 +110,17 @@ export default defineConfig({
 					testTimeout: process.env.CI ? 20_000 : 10_000
 				}
 			},
+			{
+				// The stress and KPI benches' own unit tests (CF-505): statistics, gates, the report and the bench documents. The
+				// benches themselves run with `bun run bench:*` (tests/bench/vitest.config.ts) and in .github/workflows/stress.yml.
+				resolve: { alias },
+				test: {
+					name: 'bench',
+					include: ['tests/bench/test/**/*.test.ts'],
+					environment: 'node',
+					testTimeout: process.env.CI ? 20_000 : 10_000
+				}
+			},
 			// apps/render-worker (CF-406): Worker and RenderJob tests in the Workers runtime (Miniflare, fake container).
 			'apps/render-worker/vitest.config.ts',
 			{

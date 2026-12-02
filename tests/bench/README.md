@@ -1,0 +1,74 @@
+# Stress and KPI benches
+
+The stress jobs and KPI benches of the implementation plan (section 2.14, item CF-505) and the PRD's success metrics (section 8). They are not part of `bun run test:all`: they take minutes and their numbers depend on the machine. They run weekly in [`.github/workflows/stress.yml`](../../.github/workflows/stress.yml), on every push to `main` that changes this folder or that workflow, and by hand. The unit tests of their gates and documents (`test/`) do run in `test:all` (vitest project `bench`).
+
+| Script | What it measures | Gate |
+|---|---|---|
+| `bun run bench:editor` | 100 editor mount / destroy cycles in Chromium; editor FPS of the S6 scene | Stress: hard. FPS: recorded |
+| `bun run bench:svg` | The SVG fast path per page in Node | **Hard: every Studio demo page < 50 ms** (warm median); the S6 page recorded |
+| `bun run bench:server` | Warm 1080p still, 10 s 1080p30 video render factor, 50 sequential server jobs | Still and factor: recorded. Stress: hard |
+| `bun run bench:report [folders…] [--out dir] [--expect all\|bench,…] [--gate]` | Merges every record into `kpi.json` and `kpi.md` (and the GitHub job summary) | `--gate` exits 1 on a failed hard gate or a missing expected record |
+
+Every bench writes a record to `tests/bench/out/<bench>.json` (git-ignored; `CF_BENCH_OUT` moves it, inside or outside the repository): the metrics with their targets, gate and status, the environment (browser, WebGL renderer, CPU, mode) and the raw series per cycle or job. The workflow uploads them as the `bench-editor` and `bench-server` artefacts and the merged `kpi-report`. A bench that fails before its end writes no record, so the report takes `--expect`: each job's summary expects its own benches and the report job expects all six (`--expect all`); a missing record is listed as a failed hard gate instead of disappearing from the summary.
+
+These are heavy runs. On a shared machine, run each through the machine's job lease, one at a time.
+
+## Editor (Chromium, `bench-editor`)
+
+Headless Chromium with SwiftShader WebGL (as in CI), launched with `--js-flags=--expose-gc` and `--enable-precise-memory-info`.
+
+**Mount / destroy stress** (`editor/stress.bench.test.ts`). The stress document (`scenes.ts`, `stressDocument`) is one 1280 x 720 scene with Inter text with a style run, a picture, a looping VP9 clip encoded in the page, a 3D cube primitive and a shape. Each cycle:
+
+1. Creates a full editor: renderer-pixi, the stage interaction, the browser font loader, the lazy video pipeline and the shared 3D bridge.
+2. Waits until the video frame and the 3D frame are on the stage.
+3. Twice: plays for 120 ms, pauses, seeks back and samples the live WebGL objects.
+4. Destroys the editor and removes its mount.
+5. Collects garbage twice through CDP `HeapProfiler.collectGarbage` and samples.
+
+Hard gates:
+
+- **JS heap** (CDP `Runtime.getHeapUsage`): the mean of the last 10 cycles is at most 10 % above the mean of cycles 10 to 20. A shrinking heap passes.
+- **Destroyed editors collected:** a `WeakRef` to every destroyed editor and its renderer; after a final forced GC at most one of each may still be reachable. The heap window gate cannot see this leak on its own: keeping all 100 destroyed editors alive measured +9.8 %, just under its 10 %.
+- **WebGL while mounted:** PixiJS loses its context on destroy, and the browser frees the objects of a lost context, so counts after destroy cannot show what the renderer left undeleted. Each cycle therefore runs two identical play / pause / seek rounds while mounted; the second may not add a texture, buffer, framebuffer, renderbuffer or program, and the counts after it never exceed cycle 10's.
+- **WebGL after destroy:** live contexts, textures, buffers, framebuffers, renderbuffers and programs never exceed the count after cycle 10. They are counted by wrapping the WebGL prototypes; objects of a lost or collected context count as freed.
+- **Other resources:** open `VideoDecoder`s, `document.fonts` faces, DOM elements and canvases never exceed the count after cycle 10.
+- **Renderer textures:** the renderer's own `managedTextures` while mounted is the same in every cycle.
+
+`CF_BENCH_CYCLES=30` runs fewer cycles for a quick local look; CI runs 100.
+
+**Editor FPS, spike S6** (`editor/fps.bench.test.ts`, method in [docs/spikes/s6-performance-floor.md](../../docs/spikes/s6-performance-floor.md)). The S6 document (`s6Document`) is a 1920 x 1080 stage with 500 animated mixed nodes (rectangles, ellipses, stars, polygons, paths, Inter text and pictures, about 71 of each) over two looping 1920 x 1080 VP9 videos. The editor plays it with the real `requestAnimationFrame` clock. FPS is the number of `renderAt` calls that finished in a 5 s window after a 1 s warm-up. The record also has the frame interval (median, 95th percentile) and the main-thread time of `renderAt`. Four variants separate the costs:
+
+- the empty stage;
+- the nodes alone;
+- the videos alone;
+- the full scene.
+
+The page's idle `requestAnimationFrame` rate is recorded as the ceiling. FPS is recorded, not gated: RNF-01 is defined on reference hardware, and CI draws with software WebGL.
+
+## SVG fast path (Node, `bench-svg`)
+
+`renderBundle({ output: { kind: 'svg', sceneId } })`, timed from the bundle bytes to the written SVG: unpack, validation, font parsing for outlines, `toSVG` and the write. Per page means per scene, measured as one cold run and then the median of 10 warm runs. The pages are the nine scenes of the Studio demo and the 1080p S6 scene without its videos (500 nodes, 71 pictures). **Every Studio demo page's warm median must be under 50 ms: this is the hard KPI gate** (PRD section 8: the server still target falls back to it when a warm browser cannot meet 500 ms). The S6 page is recorded, not gated: it measured 37 ms on an M1 Max (40 ms and a 55 ms p95 under load), too close to 50 ms for a slower CI runner to tell a regression from the hardware. The first CI run's numbers belong in the plan note before the gate is called verified.
+
+## Render server (`bench-server`)
+
+The server runs in one of two places:
+
+- **Container:** the render-server container over HTTP when `CF_RENDER_URL`, `CF_RENDER_TOKEN` and `CF_RENDER_CONTAINER` are set. This is the stress workflow, with the same Dockerfile and layer cache as the `render-server-docker` job of `ci.yml`.
+- **Local:** otherwise a local `node packages/render-server/dist/server.js`. This needs `bun run build` and the headless shell from `bunx hyperframes@0.9.107 browser ensure`. FFmpeg outputs (JPEG, MP4, WebM, the 3D still with its video transcode) and the video factor are left out when `ffmpeg -version` fails, and the record says so. `CF_BENCH_SERVER_NODE_ARGS` passes extra Node flags to the local server, for example `--expose-gc --import <probe.mjs>` when hunting a leak. The local server gets a private folder holding its `WORK_DIR` and its `TMPDIR`; the process checks see the server and its descendants, plus processes reparented out of its tree (to launchd or init) whose command line names that folder (Chrome's profile, FFmpeg's paths) or that were seen below the server before. An orphan that matches neither is not seen locally; only the container run, which reads every process in `/proc`, rules that out. A server that does not answer `/health` in 30 s is killed and its folder removed.
+
+The three benches:
+
+- **Warm 1080p still:** the Studio demo cover drawn at 1920 x 1080 (`scaledDocument`: every layer in one group scaled 1.5). One cold render, then the median of five warm ones. It is timed two ways: in process with `renderBundle`, which is the PRD's "JSON parse to final buffer" (when the producer's headless shell is cached on the runner), and over HTTP from the POST to the downloaded PNG. The target is < 500 ms, recorded.
+- **Video render factor:** the first 10 s of the Studio demo at 1920 x 1080 and 30 fps to MP4 at `standard` quality: video, music, 3D and transitions. The factor is the server-side job seconds over 10 s. The target is < 4x on CPU, recorded. The GitHub runner (4 vCPU) stands in for the `standard-4` instance until spike S4 runs on Cloudflare.
+- **50 sequential jobs:** PNG, SVG, PDF, JPEG, MP4, WebM, a 3D still whose video is transcoded first, and a render cancelled with `DELETE` while Chrome or FFmpeg runs, every tenth job. Hard gates after every job:
+  - no Chrome, chrome-headless-shell, FFmpeg or FFprobe process and no zombie, polled for up to 10 s;
+  - no `.cf-render-*` temp folder, and at most the last output, in the work folder;
+  - in the container, `/tmp` holds no more entries after job 50 than after job 20;
+  - RSS (the sum of VmRSS over the container's processes, read from `/proc`) of jobs 41 to 50 within ±10 % of jobs 11 to 20. Jobs 1 to 10 run every job kind once, so modules, the producer and V8's heap reach their working size before the warm-up window. The cgroup's anonymous memory is recorded too.
+
+## Findings and fixes (CF-505)
+
+- **SVG pages repeated a picture's bytes per image node.** The S6 page embedded the same 480 x 300 PNG 71 times: a 41 MB SVG, 109 ms. `toSVG` now writes each raster asset once in `<defs>`, and every image node is a `<use>` of it with its own frame and tint. The page is now 37 ms and 0.96 MB. The regression test is in `packages/exporter-svg/test/to-svg.test.ts` ("repeated pictures").
+- **Editor heap grows about 15 KB per cycle.** A heap snapshot diff of 20 cycles showed three PixiJS `TextStyle` / `CanvasTextMetrics` entries per cycle. They sit in `CanvasTextMetrics._measurementCache`, an LRU that PixiJS bounds at 1000 entries. Every new `TextStyle` has a new `uid`, so its entries are new keys. The cache is bounded and owned by PixiJS, not a leak: it adds +3.2 % over 100 cycles, under the 10 % gate. WebGL objects, decoders, fonts, DOM and canvases all return to the baseline. One WebGL context stays alive across cycles with no objects on it: the shared 3D bridge (plan D18), by design.
+- **Warm 1080p still: about 1.25 s, over the 500 ms target.** Each still is a one-frame HyperFrames producer render that starts a fresh chrome-headless-shell. Keeping a warm browser between jobs needs a producer hook that HyperFrames 0.9.107 does not have. The SVG fast path stays the hard gate, as the plan says.
+- **Editor FPS on SwiftShader is far below 60.** Even the empty 1080p stage stays below 60. This is software WebGL on a loaded machine, not a reference measurement. The renderer draws each frame into a render target and then presents it, which costs one extra full-screen pass. That pass and the S6 fallbacks (render-group caching per static layer, culling) are the levers if the reference machines miss 60 FPS.

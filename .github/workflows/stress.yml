@@ -1,0 +1,148 @@
+# Stress and KPI benches (CF-505, plan section 2.14; tests/bench/README.md). Weekly, on pushes to main that
+# change the bench code or this workflow (so a change to them is verified at once), and by hand.
+#
+# - editor: Chromium with SwiftShader: 100 editor mount / destroy cycles (heap after GC, WebGL objects,
+#   decoders, textures flat: hard gate), editor FPS of the S6 scene (recorded), and the SVG fast path
+#   (< 50 ms per Studio demo page: hard gate; the 500-node S6 scene recorded).
+# - server: the render-server image (same Dockerfile and layer cache as ci.yml): warm 1080p still in process
+#   and over HTTP and the 10 s 1080p30 video render factor (recorded), and 50 sequential jobs in one
+#   container (no Chrome / FFmpeg children or zombies, no temp folders, RSS flat within 10 %: hard gate).
+# - report: every record merged into kpi.json and kpi.md (artefact `kpi-report`) and the job summary; a
+#   missing record counts as a failed hard gate.
+name: stress
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/bench/**'
+      - '.github/workflows/stress.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  editor:
+    name: Editor stress, editor FPS and SVG fast path
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    concurrency:
+      group: stress-editor-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Install Playwright Chromium
+        run: bunx playwright install --with-deps chromium
+      # The Studio demo fixture (SVG pages) is imported from apps/studio, whose tsconfig extends SvelteKit's generated one.
+      - name: Generate the Studio's SvelteKit types
+        run: bunx svelte-kit sync
+        working-directory: apps/studio
+      - id: editor
+        name: Editor mount / destroy stress and S6 FPS (bench:editor)
+        run: bun run bench:editor
+      - id: svg
+        name: SVG fast path, hard gate < 50 ms per page (bench:svg)
+        if: ${{ !cancelled() }}
+        run: bun run bench:svg
+      - name: Summary
+        if: ${{ always() }}
+        run: bun run bench:report --expect editor-stress,editor-fps,svg-fast-path
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: bench-editor
+          path: tests/bench/out/
+          if-no-files-found: warn
+
+  server:
+    name: Render-server stress and KPIs (Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    concurrency:
+      group: stress-server-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      # The in-process still (renderBundle on the runner, "JSON parse to final buffer") draws a mode 1 project
+      # with the HyperFrames runtime bundle and the producer's headless shell. The runtime imports the
+      # packages through their dist/ exports (git-ignored), so tsc -b runs first, as in parity.yml.
+      - name: Build the packages and the HyperFrames runtime bundles
+        run: bunx tsc -b && bun run build:runtime
+      - name: Install Chromium system libraries
+        run: bunx playwright install --with-deps chromium
+      - name: Install the HyperFrames headless shell
+        run: bunx hyperframes@0.9.107 browser ensure
+      - name: Generate the Studio's SvelteKit types
+        run: bunx svelte-kit sync
+        working-directory: apps/studio
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the render server image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packages/render-server/Dockerfile
+          platforms: linux/amd64
+          tags: canvasforge-render:ci
+          load: true
+          cache-from: type=gha,scope=render-server
+          cache-to: type=gha,mode=max,scope=render-server
+      - name: Start the container
+        run: |
+          TOKEN="$(openssl rand -hex 24)"
+          echo "::add-mask::$TOKEN"
+          echo "CF_RENDER_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+          docker run -d --name cf-render -p 8080:8080 -e TOKEN="$TOKEN" canvasforge-render:ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs cf-render
+          exit 1
+      - name: Warm still, video render factor and 50 sequential jobs (bench:server)
+        env:
+          CF_RENDER_URL: http://127.0.0.1:8080
+          CF_RENDER_CONTAINER: cf-render
+        run: bun run bench:server
+      - name: Summary
+        if: ${{ always() }}
+        run: bun run bench:report --expect server-still,server-video,server-stress
+      - name: Container log
+        if: ${{ always() }}
+        run: docker logs cf-render 2>&1 | tail -n 400 || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: bench-server
+          path: tests/bench/out/
+          if-no-files-found: warn
+
+  report:
+    name: KPI report
+    needs: [editor, server]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bench-*
+          path: bench-artifacts
+      - name: Merge the records into kpi.json and kpi.md
+        # --expect all: a bench that crashed (or a job that never reached it) shows as a failed gate, not a pass.
+        run: bun run bench:report bench-artifacts --out kpi-report --expect all --gate
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: kpi-report
+          path: kpi-report/

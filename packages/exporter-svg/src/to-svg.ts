@@ -441,6 +441,8 @@ class Exporter {
 	private readonly states = new Map<Node, NodeState>();
 	private readonly parents = new Map<Node, Node | undefined>();
 	private readonly assetCache = new Map<string, Promise<LoadedAsset>>();
+	/** `<defs>` image ids by asset (id and src), see `imageDef`. */
+	private readonly imageDefs = new Map<string, string>();
 	private readonly masks: ReturnType<typeof sceneMasks>;
 	private readonly byId = new Map<string, Node>();
 
@@ -528,6 +530,26 @@ class Exporter {
 			this.assetCache.set(key, pending);
 		}
 		return pending;
+	}
+
+	/** Id of the `<image>` in `<defs>` holding a raster asset's data at its own size; added on first use. */
+	private imageDef(asset: AssetRef, loaded: LoadedImage): string {
+		const key = `${asset.id}\u0000${asset.src}`;
+		let id = this.imageDefs.get(key);
+		if (id === undefined) {
+			id = this.ids.id(asset.id, 'image');
+			this.imageDefs.set(key, id);
+			this.defs.push(
+				element('image', [
+					['id', id],
+					['width', num(loaded.width)],
+					['height', num(loaded.height)],
+					['preserveAspectRatio', 'none'],
+					['href', loaded.href]
+				])
+			);
+		}
+		return id;
 	}
 
 	private async readAsset(asset: AssetRef): Promise<LoadedAsset> {
@@ -1078,12 +1100,11 @@ class Exporter {
 			);
 			tint = `url(#${id})`;
 		}
-		const image = element('image', [
-			['width', num(loaded.width)],
-			['height', num(loaded.height)],
-			['preserveAspectRatio', 'none'],
-			['filter', tint],
-			['href', loaded.href]
+		// The picture's bytes once per asset (in <defs>), every image node a <use> of it: a page that shows one
+		// picture many times stays one copy of the data (CF-505: 71 copies made a 41 MB page of the S6 scene).
+		const image = element('use', [
+			['href', `#${this.imageDef(asset, loaded)}`],
+			['filter', tint]
 		]);
 		// The source frame (crop, cover) shown in the destination rect: a nested viewport clips the rest.
 		return element(

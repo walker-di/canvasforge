@@ -278,6 +278,25 @@ describe('determinism', () => {
 	});
 });
 
+describe('repeated pictures (CF-505)', () => {
+	it('embeds a raster asset once however many image nodes show it; each node is a <use> with its own frame and tint', async () => {
+		const nodes = Array.from({ length: 40 }, (_, i) => image(`pic-${i}`, 'pic', { width: 20 + i, height: 15, fit: i % 2 ? 'cover' : 'contain', ...(i === 3 ? { tint: '#80c0ff' } : {}) }, { x: i * 3, y: i * 2 }));
+		const document = single([...nodes, image('other', 'pic2')], { assets: { pic: imageAsset('pic'), pic2: imageAsset('pic2') } });
+		const { svg, warnings } = await toSVGDetailed(document, 's1', { localMs: 0 });
+		expect(warnings).toEqual([]);
+		expectSafe(svg);
+		const base64 = (await import('node:buffer')).Buffer.from(PICTURE_PNG).toString('base64');
+		// One copy of the bytes per asset (pic and pic2 hold the same picture), not one per node.
+		expect(svg.split(base64).length - 1).toBe(2);
+		expect(svg.match(/<image /gu)?.length).toBe(2);
+		expect(svg.match(/<use /gu)?.length).toBe(41);
+		// The tint stays on its own node.
+		expect(svg.match(/<use [^>]*filter="url\(#/gu)?.length).toBe(1);
+		// The page is a few kB per node, not a picture per node.
+		expect(svg.length).toBeLessThan(2 * base64.length + 41 * 400);
+	});
+});
+
 describe('output safety with hostile documents', () => {
 	const hostile = '"><script>alert(1)</script><svg onload="alert(1)" a=\'';
 	const hostileSvg = [

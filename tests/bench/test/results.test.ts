@@ -1,0 +1,236 @@
+// Unit tests of the bench gates and records (CF-505): the statistics, the flatness rule of the stress
+// gates, the Markdown report, and the bench documents (valid, the sizes and node mix the plan names).
+import { describe, expect, it } from 'vitest';
+import { parseDocument, type Node } from '@canvasforge/core';
+import { demoDocument } from '../../../apps/studio/src/lib/demo.js';
+import {
+	EXPECTED_BENCHES,
+	HEAP_TOLERANCE,
+	RETAINED_EDITORS_MAX,
+	RSS_TOLERANCE,
+	SERVER_STRESS_JOBS,
+	STILL_TARGET_MS,
+	STRESS_CYCLES,
+	SVG_GATE_MS,
+	VIDEO_FACTOR_CPU_TARGET,
+	failures,
+	flatness,
+	gateFailures,
+	isBenchRecord,
+	lastWindow,
+	mean,
+	median,
+	metric,
+	missingBenches,
+	percentile,
+	renderMarkdown,
+	staysAtMost,
+	stillAlive,
+	svgPageMetric,
+	type BenchRecord
+} from '../results.js';
+import { BENCH_IMAGE_ASSET, BENCH_VIDEO_ASSETS, S6, S6_NODE_KINDS, firstMs, onlyScenes, s6Document, scaledDocument, stressDocument } from '../scenes.js';
+
+const walk = (nodes: readonly Node[]): Node[] => nodes.flatMap((node) => (node.type === 'group' ? [node, ...walk(node.children)] : [node]));
+
+describe('targets follow the plan and the PRD', () => {
+	it('keeps the numbers of plan 2.14 and PRD section 8', () => {
+		expect([STRESS_CYCLES, SERVER_STRESS_JOBS, SVG_GATE_MS, STILL_TARGET_MS, VIDEO_FACTOR_CPU_TARGET, HEAP_TOLERANCE, RSS_TOLERANCE]).toEqual([100, 50, 50, 500, 4, 0.1, 0.1]);
+	});
+});
+
+describe('statistics', () => {
+	it('mean, median and interpolated percentiles', () => {
+		expect(mean([1, 2, 3, 6])).toBe(3);
+		expect(median([5, 1, 3])).toBe(3);
+		expect(median([1, 2, 3, 4])).toBe(2.5);
+		expect(percentile([0, 10], 95)).toBeCloseTo(9.5);
+		expect(() => mean([])).toThrow();
+	});
+
+	it('flatness: growth mode passes a shrinking series and fails growth past the tolerance', () => {
+		const flat = Array.from({ length: 100 }, () => 40);
+		expect(flatness(flat, { from: 10, to: 20 }, lastWindow(100, 10), 0.1, 'growth')).toMatchObject({ change: 0, pass: true });
+		const shrinking = Array.from({ length: 100 }, (_, i) => 50 - i * 0.1);
+		expect(flatness(shrinking, { from: 10, to: 20 }, lastWindow(100, 10), 0.1, 'growth').pass).toBe(true);
+		// A leak of 0.1 MB per cycle on 40 MB: +21 % by cycle 100.
+		const leaking = Array.from({ length: 100 }, (_, i) => 40 + i * 0.1);
+		const leak = flatness(leaking, { from: 10, to: 20 }, lastWindow(100, 10), 0.1, 'growth');
+		expect(leak.pass).toBe(false);
+		expect(leak.change).toBeCloseTo((49.45 - 41.4) / 41.4, 5);
+	});
+
+	it('flatness: band mode fails a drop as well as growth', () => {
+		const series = [...Array.from({ length: 20 }, () => 400), ...Array.from({ length: 30 }, () => 350)];
+		expect(flatness(series, { from: 11, to: 20 }, { from: 41, to: 50 }, 0.1, 'band').pass).toBe(false);
+		expect(flatness(series, { from: 11, to: 20 }, { from: 41, to: 50 }, 0.2, 'band').pass).toBe(true);
+		expect(() => flatness(series, { from: 0, to: 5 }, { from: 41, to: 50 }, 0.1, 'band')).toThrow(/outside/u);
+		expect(() => flatness(series, { from: 41, to: 51 }, { from: 41, to: 50 }, 0.1, 'band')).toThrow(/outside/u);
+	});
+
+	it('metric: pass from a limit, null without a value or a limit', () => {
+		expect(metric({ id: 'a', label: 'a', value: 49.9, unit: 'ms', gate: 'hard', limit: 50 }).pass).toBe(true);
+		expect(metric({ id: 'a', label: 'a', value: 50, unit: 'ms', gate: 'hard', limit: 50 }).pass).toBe(false);
+		expect(metric({ id: 'a', label: 'a', value: 50, unit: 'ms', gate: 'hard', limit: 50, compare: 'atMost' }).pass).toBe(true);
+		expect(metric({ id: 'a', label: 'a', value: 30, unit: 'FPS', gate: 'report', limit: 60, compare: 'atLeast' }).pass).toBe(false);
+		expect(metric({ id: 'a', label: 'a', value: null, unit: 'ms', gate: 'report', limit: 50 }).pass).toBeNull();
+		expect(metric({ id: 'a', label: 'a', value: 3, unit: 'ms', gate: 'report' }).pass).toBeNull();
+	});
+});
+
+describe('stress gates beyond the heap window', () => {
+	it('the heap window gate alone passes the measured retention leak (every destroyed editor kept): hence the WeakRef gate', () => {
+		// The measured run with `globalThis.__leak.push(editor)` before destroy: 39.16 MB at cycles 10-20,
+		// 43.01 MB over the last 10 (+9.8 %), under the 10 % window tolerance.
+		const leaking = Array.from({ length: 100 }, (_, i) => 39.16 + (i - 14) * ((43.01 - 39.16) / 80));
+		expect(flatness(leaking, { from: 10, to: 20 }, lastWindow(100, 10), HEAP_TOLERANCE, 'growth').pass).toBe(true);
+		// The retention gate sees it: 100 destroyed editors still reachable.
+		const kept = Array.from({ length: 100 }, () => ({}));
+		const refs = kept.map((editor) => new WeakRef(editor));
+		expect(stillAlive(refs)).toBe(100);
+		expect(metric({ id: 'editors-collected', label: 'editors', value: stillAlive(refs), unit: '', gate: 'hard', limit: RETAINED_EDITORS_MAX, compare: 'atMost' }).pass).toBe(false);
+		expect(metric({ id: 'editors-collected', label: 'editors', value: 1, unit: '', gate: 'hard', limit: RETAINED_EDITORS_MAX, compare: 'atMost' }).pass).toBe(true);
+		expect(RETAINED_EDITORS_MAX).toBe(1);
+		kept.length = 0;
+	});
+
+	it('staysAtMost: a count above its value at the reference index fails, a drop passes', () => {
+		expect(staysAtMost([5, 3, 3, 3, 2], 2)).toEqual({ reference: 3, max: 3, last: 2, pass: true });
+		// A renderer leaking one texture per cycle while mounted.
+		expect(staysAtMost([10, 11, 12, 13], 2)).toMatchObject({ reference: 11, max: 13, pass: false });
+		expect(() => staysAtMost([1], 2)).toThrow(/outside/u);
+	});
+});
+
+describe('SVG fast-path gate', () => {
+	const warm = (ms: number): number[] => Array.from({ length: 10 }, () => ms);
+
+	it('hard-gates the Studio demo pages', () => {
+		const page = svgPageMetric({ bench: 'studio-demo', sceneId: 'cover', warm: warm(52), cold: 80 });
+		expect(page).toMatchObject({ id: 'svg-studio-demo/cover', gate: 'hard', pass: false, value: 52 });
+		expect(svgPageMetric({ bench: 'studio-demo', sceneId: 'cover', warm: warm(31), cold: 80 })).toMatchObject({ gate: 'hard', pass: true });
+	});
+
+	it('records the 500-node S6 scene without gating it: a slower runner over 50 ms is not a failed job', () => {
+		const s6 = svgPageMetric({ bench: 's6-1080p', sceneId: 's6', warm: warm(52), cold: 90 });
+		expect(s6).toMatchObject({ id: 'svg-s6-1080p/s6', gate: 'report', pass: false });
+		const record: BenchRecord = { bench: 'svg-fast-path', title: 'SVG', environment: {}, metrics: [s6], recordedAt: '2026-12-02T00:00:00.000Z' };
+		expect(failures(record)).toEqual([]);
+	});
+});
+
+describe('records and the report', () => {
+	const record: BenchRecord = {
+		bench: 'svg-fast-path',
+		title: 'SVG | fast path',
+		environment: { node: 'v22' },
+		metrics: [
+			metric({ id: 'p1', label: 'Page 1', value: 20.5, unit: 'ms', target: '< 50 ms', gate: 'hard', limit: 50 }),
+			metric({ id: 'p2', label: 'Page 2', value: 61, unit: 'ms', target: '< 50 ms', gate: 'hard', limit: 50 }),
+			metric({ id: 'still', label: 'Still', value: 1260, unit: 'ms', target: '< 500 ms', gate: 'report', limit: 500 }),
+			{ id: 'video', label: 'Video', value: null, unit: 'x', gate: 'report', pass: null, note: 'no FFmpeg' }
+		],
+		notes: ['A note.'],
+		recordedAt: '2026-12-02T00:00:00.000Z'
+	};
+
+	it('lists hard-gate failures only (a reported miss is not a failure)', () => {
+		expect(failures(record).map((entry) => entry.id)).toEqual(['p2']);
+	});
+
+	it('renders a table per record with statuses, escaped cells and notes', () => {
+		const markdown = renderMarkdown([record]);
+		expect(markdown).toContain('Hard gates failed: svg-fast-path: Page 2.');
+		expect(markdown).toContain('## SVG | fast path');
+		expect(markdown).toContain('| Page 1 | 20.50 ms | < 50 ms | hard | pass |  |');
+		expect(markdown).toContain('| Page 2 | 61 ms | < 50 ms | hard | **FAIL** |  |');
+		expect(markdown).toContain('| Still | 1260 ms | < 500 ms | report | miss (reported) |  |');
+		expect(markdown).toContain('| Video | not measured |  | report | n/a | no FFmpeg |');
+		expect(markdown).toContain('- A note.');
+		expect(renderMarkdown([])).toContain('No bench records were found.');
+		expect(renderMarkdown([{ ...record, metrics: [record.metrics[0]!] }])).toContain('Hard gates: all pass.');
+	});
+
+	it('counts an expected bench without a record as a failed hard gate', () => {
+		const passing = { ...record, metrics: [record.metrics[0]!] };
+		expect(missingBenches([passing], ['svg-fast-path', 'server-stress'])).toEqual(['server-stress']);
+		expect(gateFailures([passing], ['svg-fast-path', 'server-stress'])).toEqual(['server-stress: no record (the bench did not run or did not finish)']);
+		expect(gateFailures([passing])).toEqual([]);
+		const markdown = renderMarkdown([passing], ['svg-fast-path', 'server-stress']);
+		expect(markdown).not.toContain('all pass');
+		expect(markdown).toContain('Hard gates failed: server-stress: no record');
+		expect(renderMarkdown([], ['server-stress'])).toContain('Hard gates failed: server-stress: no record');
+		expect([...EXPECTED_BENCHES].sort()).toEqual(['editor-fps', 'editor-stress', 'server-still', 'server-stress', 'server-video', 'svg-fast-path']);
+	});
+
+	it('recognises records and refuses other JSON', () => {
+		expect(isBenchRecord(JSON.parse(JSON.stringify(record)))).toBe(true);
+		expect(isBenchRecord({ generatedAt: 'x', records: [] })).toBe(false);
+		expect(isBenchRecord({ ...record, metrics: [{ id: 'x', value: 'fast' }] })).toBe(false);
+		expect(isBenchRecord(null)).toBe(false);
+	});
+});
+
+describe('bench documents', () => {
+	it('S6: a valid 1920 x 1080 scene of 500 mixed nodes over two looping 1080p videos', () => {
+		const doc = s6Document();
+		expect(parseDocument(doc).ok).toBe(true);
+		expect([doc.width, doc.height]).toEqual([S6.width, S6.height]);
+		const nodes = doc.scenes[0]!.layers.flatMap((layer) => walk(layer.children));
+		const videos = nodes.filter((node) => node.type === 'video');
+		expect(videos.map((node) => node.type === 'video' && node.assetId)).toEqual([...BENCH_VIDEO_ASSETS]);
+		expect(videos.every((node) => node.type === 'video' && node.loop && node.muted)).toBe(true);
+		expect(Object.values(doc.assets).filter((asset) => asset.kind === 'video').every((asset) => asset.width === 1920 && asset.height === 1080)).toBe(true);
+		const mixed = nodes.filter((node) => node.type !== 'video');
+		expect(mixed).toHaveLength(500);
+		// Every kind of the mix about equally often, each node animated.
+		const kinds = new Map<string, number>();
+		for (const node of mixed) {
+			const kind = node.type === 'shape' ? node.shape : node.type;
+			kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+		}
+		expect([...kinds.keys()].sort()).toEqual([...S6_NODE_KINDS].sort());
+		expect(Math.min(...kinds.values())).toBeGreaterThanOrEqual(71);
+		expect(mixed.every((node) => typeof node.transform.x === 'object')).toBe(true);
+		expect(mixed.every((node) => node.transform.x !== undefined && (node.transform.x as { keyframes: unknown[] }).keyframes.length === 2)).toBe(true);
+		const s6Video = s6Document({ videos: 0, nodes: 10, fontFormat: 'woff' });
+		expect(parseDocument(s6Video).ok).toBe(true);
+		expect(Object.keys(s6Video.assets).sort()).toEqual(['bench-inter-400', BENCH_IMAGE_ASSET].sort());
+		expect(s6Video.assets['bench-inter-400']?.mime).toBe('font/woff');
+	});
+
+	it('stress: text, picture, video and a 3D node in one valid scene', () => {
+		const doc = stressDocument();
+		expect(parseDocument(doc).ok).toBe(true);
+		const types = doc.scenes[0]!.layers[0]!.children.map((node) => node.type).sort();
+		expect(types).toEqual(['image', 'model3d', 'shape', 'text', 'video']);
+	});
+
+	it('scaledDocument draws the Studio demo at 1920 x 1080 through one scaled group per layer', () => {
+		const demo = demoDocument({ regular: 'asset:inter-400.woff', bold: 'asset:inter-700.woff' });
+		const scaled = scaledDocument(demo);
+		expect(parseDocument(scaled).ok).toBe(true);
+		expect([scaled.width, scaled.height]).toEqual([1920, 1080]);
+		for (const layer of scaled.scenes.flatMap((scene) => scene.layers)) {
+			if (layer.children.length === 0) continue;
+			expect(layer.children).toHaveLength(1);
+			expect(layer.children[0]).toMatchObject({ type: 'group', transform: { scaleX: 1.5, scaleY: 1.5 } });
+		}
+		expect(() => scaledDocument(demo, 1920, 1200)).toThrow(/cannot scale/u);
+	});
+
+	it('firstMs cuts the demo to exactly 10 s with its music clips; onlyScenes keeps the assets a scene can use', () => {
+		const demo = demoDocument({ regular: 'asset:inter-400.woff', bold: 'asset:inter-700.woff' });
+		const clip = firstMs(demo, 10_000);
+		expect(parseDocument(clip).ok).toBe(true);
+		expect(clip.scenes.reduce((sum, scene) => sum + scene.durationMs, 0)).toBe(10_000);
+		expect(clip.audioTracks.flatMap((track) => track.clips).every((entry) => entry.startMs + entry.durationMs <= 10_000)).toBe(true);
+		const cover = onlyScenes(demo, ['cover']);
+		expect(parseDocument(cover).ok).toBe(true);
+		expect(cover.scenes.map((scene) => scene.id)).toEqual(['cover']);
+		// No video, audio or 3D media left (nothing to transcode); pictures and fonts kept.
+		expect(Object.values(cover.assets).some((asset) => asset.kind === 'video' || asset.kind === 'audio' || asset.kind === 'model3d')).toBe(false);
+		expect(Object.values(cover.assets).some((asset) => asset.kind === 'image')).toBe(true);
+		expect(() => onlyScenes(demo, ['nope'])).toThrow(/missing scene/u);
+	});
+});

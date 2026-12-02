@@ -9,4 +9,4 @@ One note per spike (S1 to S6 in the [implementation plan](../implementation-plan
 | S3 | Video decode in headless Chrome (H.264, VP9) | Not run yet; the render pipeline transcodes to VP9 regardless |
 | S4 | Cloudflare Container render end to end | Not run yet; needs a Cloudflare account set up by the maintainer |
 | S5 | Text line-break parity, PixiJS vs SVG | [s5-text-parity.md](s5-text-parity.md) |
-| S6 | 500 nodes and two 1080p videos at 60 FPS | Not run yet; needs the video package (CF-303) |
+| S6 | 500 nodes and two 1080p videos at 60 FPS | [s6-performance-floor.md](s6-performance-floor.md): method and CI bench in place (CF-505); SwiftShader numbers recorded; the reference-machine runs (M1 Air, mid-range Windows laptop) are open |

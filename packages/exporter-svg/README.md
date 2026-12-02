@@ -66,7 +66,7 @@ The exporter uses the renderer's own maths (core `shapeVertices`, `linearGradien
   - Run backgrounds are drawn behind the text.
   - Tabs and other ASCII whitespace are spaces, as canvas text draws them.
   - With `textAsPaths`, each run is a `<path>` of glyph outlines instead. What the chosen face lacks is synthesised as Chromium does: italic as a quarter slant about the baseline, bold (requested 600 or more, face lighter than 600) as a fill plus a stroke of Skia's fake-bold width.
-- **Images:** fit (`fill`/`contain`/`cover`), crop and tint (an `feColorMatrix`). Assets are embedded as `data:` URLs, and their size is read from the PNG, JPEG, GIF or WebP header (`sniffImage`).
+- **Images:** fit (`fill`/`contain`/`cover`), crop and tint (an `feColorMatrix`). Each raster asset is embedded once, as an `<image>` with a `data:` URL in `<defs>` at the picture's own size (read from the PNG, JPEG, GIF or WebP header, `sniffImage`); every image node draws it with a `<use>` in its own frame, so a page that repeats a picture holds its bytes once (CF-505).
 - **SVG nodes:**
   - The markup is sanitised (core `sanitizeSvg`), recoloured and sanitised again, then nested as an `<svg>`.
   - Its ids and references (`href="#…"`, `url(#…)`, `#id` and `[id…]` selectors) are prefixed per node. A prefixed id that would equal an id the export already wrote gets another prefix, and every asset id is reserved, so generated ids never repeat one.
