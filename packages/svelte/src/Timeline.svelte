@@ -198,6 +198,7 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 	function nodeName(node: TimelineNodeRow['node']): string {
 		if (node.name) return node.name;
 		if (node.type === 'shape') return m.elementKinds[node.shape];
+		if (node.type === 'procedural') return m.proceduralPresets[node.preset] ?? capitalize(m.nodeTypes.procedural);
 		return capitalize(m.nodeTypes[node.type]);
 	}
 
@@ -230,6 +231,7 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 			const type = row.node.type === 'shape' ? m.elementKinds[row.node.shape].toLocaleLowerCase() : m.nodeTypes[row.node.type];
 			parts.push(formatMessage(m.timelineNodeRow, { name: nodeName(row.node), type, start: time(row.windowStartMs), end: time(row.windowEndMs) }));
 			if (row.keyframeTimes.length > 0) parts.push(formatMessage(m.timelineRowKeyframes, { count: row.keyframeTimes.length }));
+			for (const span of row.effects) parts.push(formatMessage(m.timelineEffect, { phase: m.effectPhases[span.phase], effect: m.effectPresets[span.preset], start: time(span.startMs), end: time(span.endMs) }));
 			const count = liveRefs.filter((ref) => ref.nodeId === row.id).length;
 			if (count > 0) parts.push(formatMessage(m.timelineRowSelected, { count }));
 			if (clipSelected === row.id) parts.push(m.timelineRowClipSelected);
@@ -1054,6 +1056,16 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 										<span class="cf-timeline__edge cf-timeline__edge--start" aria-hidden="true"></span>
 										<span class="cf-timeline__edge cf-timeline__edge--end" aria-hidden="true"></span>
 									</div>
+									<!-- Effect bands (CF-307): where each in / loop / out effect acts; the row's label reads them out. -->
+									{#each row.effects as span (span.index)}
+										<span
+											class="cf-timeline__effect cf-timeline__effect--{span.phase}"
+											style:left="{xOf(span.startMs)}px"
+											style:width="{Math.max(2, (span.endMs - span.startMs) * pxPerMs)}px"
+											aria-hidden="true"
+											data-cf-effect-band={`${span.phase}:${span.preset}`}
+										></span>
+									{/each}
 									{#if row.visibleStartMs > row.windowStartMs}
 										<span
 											class="cf-timeline__limited"
@@ -1420,6 +1432,24 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 	.cf-timeline__audio-clip--selected {
 		box-shadow: 0 0 0 2px var(--cf-focus, #1a5fd1);
 		touch-action: none;
+	}
+
+	/* Effect bands sit along the bottom of the clip bar; phase tells by hue and by position (in left, out right). */
+	.cf-timeline__effect {
+		position: absolute;
+		bottom: 2px;
+		height: 3px;
+		border-radius: 2px;
+		pointer-events: none;
+		background: var(--cf-accent, #3446c7);
+	}
+
+	.cf-timeline__effect--loop {
+		background: repeating-linear-gradient(90deg, var(--cf-accent, #3446c7) 0 4px, transparent 4px 7px);
+	}
+
+	.cf-timeline__effect--out {
+		background: var(--cf-muted, #575d6b);
 	}
 
 	.cf-timeline__limited {

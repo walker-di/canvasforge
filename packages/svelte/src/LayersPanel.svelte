@@ -112,6 +112,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	function nodeName(node: Node): string {
 		if (node.name) return node.name;
 		if (node.type === 'shape') return m.elementKinds[node.shape];
+		if (node.type === 'procedural') return m.proceduralPresets[node.preset] ?? capitalize(m.nodeTypes.procedural);
 		return capitalize(m.nodeTypes[node.type]);
 	}
 

@@ -10,12 +10,15 @@ export {
 	sceneFieldIssues,
 	type DocumentFields,
 	documentSchema,
+	effectIssues,
 	filterSchema,
 	isColor,
 	parseDocument,
 	MAX_VARIABLE_NAME_LENGTH,
 	VARIABLE_NAME_PATTERN,
 	MAX_CANVAS_SIDE,
+	MAX_EFFECTS,
+	MAX_EFFECT_MS,
 	MAX_FILTERS,
 	MAX_FILTER_BLUR,
 	MAX_FILTER_OFFSET,
@@ -137,3 +140,4 @@ export * from './text/index.js';
 export * from './bundle/index.js';
 export * from './templates/index.js';
 export * from './svg/index.js';
+export * from './procedural/index.js';

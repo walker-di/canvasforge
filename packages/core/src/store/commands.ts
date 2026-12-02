@@ -6,7 +6,9 @@ import {
 	MAX_SCENE_DURATION_MS,
 	MIN_SCENE_DURATION_MS,
 	documentFieldIssues,
+	effectIssues,
 	filterSchema,
+	MAX_EFFECTS,
 	isColor,
 	layerFieldIssues,
 	nodeIssues,
@@ -14,8 +16,9 @@ import {
 	type DocumentFields,
 	type ValidationIssue
 } from '../schema.js';
+import { proceduralParamIssues } from '../procedural/params.js';
 import { normalizeRecolorMap, normalizeSvgColor } from '../svg/colors.js';
-import type { Animatable, AssetRef, AudioClip, AudioNode, AudioTrack, CFDocument, Easing, Filter, GroupNode, ImageNode, Keyframe, Layer, Node, NodeTransform, Scene, SvgNode, VideoNode } from '../types.js';
+import type { Animatable, AssetRef, AudioClip, AudioNode, AudioTrack, CFDocument, Easing, EffectRef, Filter, GroupNode, ImageNode, Keyframe, Layer, Node, NodeTransform, Scene, SvgNode, VideoNode } from '../types.js';
 import { findLayer, findNode, findScene, iterateNodes, type NodeLocation } from './find.js';
 import { cloneJson, createId, remapNodeIds } from './ids.js';
 import type { CFDraft, DocumentStore } from './store.js';
@@ -164,6 +167,28 @@ function checkNodeFields(patch: AnyRecord): void {
 			if (!isAnimatableNumber(value)) fail('invalid', `transform "${key}" must be a number or { keyframes }`);
 		}
 	}
+}
+
+/**
+ * The strict procedural param check of the editing commands (CF-307): the
+ * params a patch writes must be documented for the node's preset, of their
+ * type and in range (`proceduralParamIssues`). Only what the patch writes is
+ * checked (every param when the preset changes), so a node loaded with an
+ * older, lenient param (the schema keeps accepting those) can still be
+ * moved or have its other params edited.
+ */
+function checkProceduralPatch(previous: AnyRecord, merged: AnyRecord, patch: AnyRecord, id: string): void {
+	if (merged['type'] !== 'procedural' || !('params' in patch || 'preset' in patch)) return;
+	const params = merged['params'];
+	if (!isPlainObject(params)) return; // The schema reports it.
+	const presetChanged = merged['preset'] !== previous['preset'];
+	const written = isPlainObject(patch['params']) ? patch['params'] : {};
+	const checked: AnyRecord = {};
+	for (const [key, value] of Object.entries(params)) {
+		if (presetChanged || !isPlainObject(patch['params'] ?? {}) || (Object.hasOwn(written, key) && written[key] !== undefined)) checked[key] = value;
+	}
+	const issue = proceduralParamIssues(String(merged['preset']), checked)[0];
+	if (issue) fail('invalid', `node "${id}" "params${issue.key === '' ? '' : `.${issue.key}`}": ${issue.message}`);
 }
 
 /** Every scene, layer, node and audio track id in the document. */
@@ -659,6 +684,7 @@ export function setNodeProps(
 	if (patch['mask'] !== undefined) checkMaskPatch(store.get(), id, current['mask'], patch['mask']);
 	const mergedNode = mergeNodePatch(current, patch);
 	const settled = settleColorVars(store.get(), mergedNode, patch, id);
+	checkProceduralPatch(current, settled, patch, id);
 	store.transact(
 		opts.label ?? 'set-props',
 		(draft) => {
@@ -1109,6 +1135,127 @@ export function removeFilter(store: DocumentStore, nodeId: string, index: number
 }
 
 // ---------------------------------------------------------------------------
+// Effects (CF-307)
+
+/**
+ * Validate an effect list (at most `MAX_EFFECTS`); `invalid` with the first
+ * issue otherwise. Returns a deep copy. Every effect is checked with
+ * {@link effectIssues} except those `kept` says the edit leaves as they
+ * were: `parseDocument` accepts effects the editing commands refuse (an
+ * amount outside the preset's range, a preset its phase does not draw), and
+ * one such loaded effect must not block adding, editing or reordering the
+ * others. `kept(effect, index)` may also return a set of issue paths to
+ * ignore (the fields of an edited effect its patch did not touch).
+ */
+function checkEffects(effects: unknown, kept: (effect: unknown, index: number) => boolean | ReadonlySet<string> = () => false): EffectRef[] {
+	if (!Array.isArray(effects)) fail('invalid', 'effects must be an array');
+	if (effects.length > MAX_EFFECTS) fail('invalid', `a node has at most ${MAX_EFFECTS} effects, got ${effects.length}`);
+	for (const [index, effect] of effects.entries()) {
+		const keep = kept(effect, index);
+		if (keep === true) continue;
+		const issue = effectIssues(effect).find((candidate) => keep === false || !keep.has(candidate.path));
+		if (issue) fail('invalid', `effect ${index}${issue.path === '' ? '' : `.${issue.path}`}: ${issue.message}`);
+	}
+	return cloneJson(effects as EffectRef[]);
+}
+
+/** Whether `effect` is the same (JSON-equal) as one of `existing`: an effect a list edit keeps as loaded. */
+function isExistingEffect(existing: readonly EffectRef[]): (effect: unknown) => boolean {
+	const known = new Set(existing.map((effect) => JSON.stringify(effect)));
+	return (effect) => known.has(JSON.stringify(effect));
+}
+
+function writeEffects(store: DocumentStore, location: NodeLocation, effects: EffectRef[], label: string, target: string | undefined): void {
+	store.transact(
+		label,
+		(draft) => {
+			const node = getAt(draft, location.path) as AnyRecord;
+			if (effects.length === 0) delete node['effects'];
+			else node['effects'] = effects;
+		},
+		{ target }
+	);
+}
+
+function checkEffectIndex(effects: readonly EffectRef[], index: number, nodeId: string): void {
+	if (!Number.isInteger(index) || index < 0 || index >= effects.length) {
+		fail('not_found', `node "${nodeId}" has no effect at index ${index} (it has ${effects.length})`);
+	}
+}
+
+/**
+ * Replace the preset effects of a node (`[]` removes the key; the order is
+ * the order `evalEffects` combines them in). Every new or changed effect is
+ * checked with `effectIssues` (a preset its phase draws, whole ms up to
+ * `MAX_EFFECT_MS`, the preset's amount range); an effect equal to one the
+ * node already has is kept as loaded (a reorder never fails on an older,
+ * leniently parsed effect). At most `MAX_EFFECTS`. Label `set-effects`,
+ * target the node id, so a quick series of reorders coalesces.
+ * @throws CommandError `not_found` or `invalid`.
+ */
+export function setEffects(store: DocumentStore, nodeId: string, effects: readonly EffectRef[]): void {
+	const location = requireNode(store.get(), nodeId);
+	writeEffects(store, location, checkEffects(effects, isExistingEffect(location.node.effects ?? [])), 'set-effects', `${nodeId}:effects`);
+}
+
+/**
+ * Insert an effect at `index` (`0..length`; default appends). Only the new
+ * effect is checked with `effectIssues`. Label `add-effect`, no target:
+ * every call is its own undo entry.
+ * @returns The index of the new effect.
+ * @throws CommandError `not_found` or `invalid` (bad effect or index, more than `MAX_EFFECTS`).
+ */
+export function addEffect(store: DocumentStore, nodeId: string, effect: EffectRef, index?: number): number {
+	const location = requireNode(store.get(), nodeId);
+	const effects = [...(location.node.effects ?? [])];
+	const at = index ?? effects.length;
+	checkIndex(at, effects.length, 'effect index');
+	effects.splice(at, 0, effect);
+	writeEffects(store, location, checkEffects(effects, (_, i) => i !== at), 'add-effect', undefined);
+	return at;
+}
+
+/**
+ * Merge `patch` into the effect at `index` (`undefined` removes an optional
+ * field: the default applies again). The patched fields are checked with
+ * `effectIssues`; changing the phase or preset is allowed and rechecks the
+ * pair and the amount. Other effects of the node are not checked. Label `update-effect`, target
+ * `"<nodeId>:effects.<index>.<patch keys, sorted, comma-joined>"`, so typing
+ * or stepping one field coalesces and editing another field is its own step.
+ * @throws CommandError `not_found` (node or index) or `invalid`.
+ */
+export function updateEffect(store: DocumentStore, nodeId: string, index: number, patch: Partial<Record<keyof EffectRef, unknown>>): void {
+	const location = requireNode(store.get(), nodeId);
+	const effects = [...(location.node.effects ?? [])];
+	checkEffectIndex(effects, index, nodeId);
+	const merged: AnyRecord = { ...(effects[index] as unknown as AnyRecord) };
+	for (const [key, value] of Object.entries(patch)) {
+		if (value === undefined) delete merged[key];
+		else merged[key] = value;
+	}
+	effects[index] = merged as unknown as EffectRef;
+	// The patched fields are checked; a field the patch leaves alone is not (a leniently loaded
+	// amount stays editable around). A new phase or preset rechecks the pair and the amount.
+	const touched = new Set(Object.keys(patch));
+	if (touched.has('phase') || touched.has('preset')) touched.add('preset').add('amount');
+	const untouched = new Set(['phase', 'preset', 'durationMs', 'delayMs', 'amount'].filter((key) => !touched.has(key)));
+	writeEffects(store, location, checkEffects(effects, (_, i) => (i === index ? untouched : true)), 'update-effect', `${nodeId}:effects.${index}.${Object.keys(patch).sort().join(',')}`);
+}
+
+/**
+ * Remove the effect at `index`; removing the last one removes the `effects`
+ * key. Label `remove-effect`, no target.
+ * @throws CommandError `not_found` (node or index).
+ */
+export function removeEffect(store: DocumentStore, nodeId: string, index: number): void {
+	const location = requireNode(store.get(), nodeId);
+	const effects = [...(location.node.effects ?? [])];
+	checkEffectIndex(effects, index, nodeId);
+	effects.splice(index, 1);
+	writeEffects(store, location, cloneJson(effects), 'remove-effect', undefined);
+}
+
+// ---------------------------------------------------------------------------
 // Masks (CF-205, RF-09)
 
 /**
@@ -1511,7 +1658,9 @@ export function planNodesProps(doc: CFDocument, edits: readonly NodePropsEdit[])
 		checkNodeFields(patch as AnyRecord);
 		if (patch['filters'] !== undefined) checkFilters(patch['filters']);
 		if (patch['mask'] !== undefined) checkMaskPatch(doc, id, previous['mask'], patch['mask']);
-		results.set(id, { location, value: settleColorVars(doc, mergeNodePatch(previous, patch), patch, id) });
+		const merged = settleColorVars(doc, mergeNodePatch(previous, patch), patch, id);
+		checkProceduralPatch(previous, merged, patch, id);
+		results.set(id, { location, value: merged });
 	}
 	for (const [id, { value }] of results) checkIssues(nodeIssues(value), `node "${id}"`);
 	// Only changed keys are written (copied, so the caller's objects are never frozen); untouched

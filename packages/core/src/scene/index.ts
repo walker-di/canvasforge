@@ -1,10 +1,17 @@
 // Barrel for the scene module: per-node evaluated state, preset effects, 2D geometry and SVG path data.
 export {
+	EFFECT_AMOUNT_RANGES,
+	EFFECT_DEFAULT_AMOUNTS,
 	EFFECT_DEFAULT_LOOP_PERIOD_MS,
 	EFFECT_DEFAULT_TRANSITION_MS,
+	EFFECT_PHASE_PRESETS,
+	effectAmount,
+	effectDuration,
+	effectSpans,
 	evalEffects,
 	typewriterCount,
-	type EffectDelta
+	type EffectDelta,
+	type EffectSpan
 } from './effects.js';
 export { isInsideClipWindow, resolveNodeState, type NodeState } from './node-state.js';
 export {

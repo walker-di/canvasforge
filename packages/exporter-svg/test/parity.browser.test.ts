@@ -2,7 +2,7 @@
 // Chromium from the SVG that toSVG exports (an Image of a Blob URL drawn on a canvas, as a
 // standalone .svg file is shown), compared with mean SSIM (8 x 8 windows, luma over white) and the
 // fraction of pixels differing by more than 48 levels in some channel.
-import { type CFDocument } from '@canvasforge/core';
+import { type CFDocument, type Node, type ProceduralNode } from '@canvasforge/core';
 import { createNodeRasterizer, type Renderer } from '@canvasforge/renderer-pixi';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BLUR_SIGMA_PER_STRENGTH, DROP_SHADOW_SIGMA_BASE_PX, DROP_SHADOW_SIGMA_PER_BLUR, toSVGDetailed, type ToSvgOptions } from '../src/index.js';
@@ -43,6 +43,34 @@ describe('toSVG vs Pixi renderer (vector fixtures)', () => {
 	for (const fixture of VECTOR_FIXTURES) {
 		it(`${fixture.id}`, async () => {
 			const result = await compare(fixture.id, fixture.doc, fixture.localMs ?? 0);
+			expect(result.ssim).toBeGreaterThanOrEqual(MIN_SSIM);
+			expect(result.differing).toBeLessThanOrEqual(MAX_DIFFERING);
+		});
+	}
+});
+
+/** CF-307: procedural nodes are drawn as vectors from the same core primitives the renderer draws. */
+function procedural(id: string, preset: ProceduralNode['preset'], params: ProceduralNode['params'], x: number, y: number, width: number, height: number, extra: Partial<ProceduralNode> = {}): Node {
+	return { id, type: 'procedural', visible: true, locked: false, opacity: 1, transform: { x, y, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 }, width, height, preset, seed: 11, params, ...extra };
+}
+
+describe('toSVG vs Pixi renderer (procedural nodes, CF-307)', () => {
+	const cases: { id: string; nodes: Node[]; ms: number }[] = [
+		{ id: 'procedural-chart', ms: 600, nodes: [procedural('c', 'bar-chart', { values: '3, -1, 5, 2, 4', growMs: 1000, staggerMs: 80 }, 10, 10, 140, 100)] },
+		{ id: 'procedural-particles', ms: 1400, nodes: [procedural('p', 'particles', { count: 300, size: 4, emitter: 'point', speed: 80 }, 20, 10, 120, 100)] },
+		{
+			id: 'procedural-spectrum',
+			ms: 900,
+			nodes: [
+				procedural('s', 'spectrum', { bars: 16, shape: 'mirror' }, 10, 10, 140, 50),
+				procedural('w', 'spectrum', { bars: 16, shape: 'wave', lineWidth: 4 }, 10, 65, 140, 50, { opacity: 0.7 })
+			]
+		}
+	];
+	for (const item of cases) {
+		it(item.id, async () => {
+			const document = single(item.nodes, {}, { durationMs: 3000 });
+			const result = await compare(item.id, document, item.ms);
 			expect(result.ssim).toBeGreaterThanOrEqual(MIN_SSIM);
 			expect(result.differing).toBeLessThanOrEqual(MAX_DIFFERING);
 		});

@@ -68,6 +68,7 @@ to undo/redo (always with `history: 'external'`).
 		type EditorState,
 		type FontLoader,
 		type KeyCommand,
+		type Node,
 		type SvgNode,
 		type TextStylePatch,
 		type TextToggle
@@ -260,6 +261,12 @@ to undo/redo (always with `history: 'external'`).
 	const uid = $props.id();
 	const cropHintId = `${uid}-crop-hint`;
 
+	/** What an unnamed element is called in the status line: the kind of a procedural element, else its type. */
+	function typeName(node: Node): string {
+		if (node.type === 'procedural') return m.proceduralPresets[node.preset] ?? m.nodeTypes.procedural;
+		return m.nodeTypes[node.type];
+	}
+
 	/** The interaction's strings (overlay label, announcements, type names, new group name) from the Studio's. */
 	function interactionStrings(strings: Messages) {
 		return {
@@ -373,7 +380,7 @@ to undo/redo (always with `history: 'external'`).
 		describedText = textId;
 		const name = (id: string): string => {
 			const node = findNode(current.document, id)?.node;
-			return node?.name || (node ? m.nodeTypes[node.type] : id);
+			return node?.name || (node ? typeName(node) : id);
 		};
 		const selectionChanged = !(next === describedSelection || (next.length === 0 && describedSelection.length === 0));
 		describedSelection = next;
@@ -639,7 +646,7 @@ to undo/redo (always with `history: 'external'`).
 			const differing = [...new Set(warnings.filter((warning) => warning.reason !== 'path_invalid').map(({ nodeId }) => nodeId))];
 			const names = differing.map((nodeId) => {
 				const node = findNode(exported, nodeId)?.node;
-				return node?.name || (node ? m.nodeTypes[node.type] : nodeId);
+				return node?.name || (node ? typeName(node) : nodeId);
 			});
 			status = differing.length === 0 ? '' : formatMessage(m.exportSvgWarnings, { count: differing.length, names: names.join(', ') });
 		} catch (error) {

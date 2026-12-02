@@ -14,8 +14,10 @@ import {
 	type CFDocument,
 	type Filter,
 	type Layer,
+	type EffectRef,
 	type Node
 } from './types.js';
+import { EFFECT_AMOUNT_RANGES, EFFECT_PHASE_PRESETS } from './scene/effects.js';
 
 export const MIN_SCENE_DURATION_MS = 200;
 export const MAX_SCENE_DURATION_MS = 600_000;
@@ -113,7 +115,7 @@ export const filterSchema: z.ZodType<Filter> = z.discriminatedUnion('type', [
 	z.object({ type: z.literal('chroma_key'), color, similarity: unit, smoothness: unit, spill: unit })
 ]);
 
-const effect = z.object({
+const effectSchema = z.object({
 	phase: z.enum(['in', 'loop', 'out']),
 	preset: z.enum(EFFECT_PRESETS),
 	durationMs: ms.optional(),
@@ -142,7 +144,7 @@ const nodeBase = {
 	filters: z.array(filterSchema).max(MAX_FILTERS).optional(),
 	mask: z.object({ nodeId: id, inverse: z.boolean().optional() }).optional(),
 	clip: z.object({ startMs: ms, durationMs: ms.min(1) }).optional(),
-	effects: z.array(effect).max(8).optional()
+	effects: z.array(effectSchema).max(8).optional()
 };
 
 const textStyle = z.object({
@@ -314,6 +316,9 @@ const proceduralNode = z.object({
 	height: size,
 	preset: z.enum(['bar-chart', 'particles', 'spectrum']),
 	seed: z.number().int(),
+	// Lenient, as before CF-307, so older documents keep loading: unknown or out-of-range params are
+	// ignored or clamped when drawing (core `proceduralParam`). The editing commands check the params
+	// they write with `proceduralParamIssues`.
 	params: z.record(z.string(), z.union([finite, z.string().max(500)]))
 });
 
@@ -462,6 +467,38 @@ function issuesOf(result: { success: boolean; error?: { issues: readonly { path:
  */
 export function nodeIssues(node: unknown): ValidationIssue[] {
 	return issuesOf(nodeSchema.safeParse(node));
+}
+
+/** Most effects one node may carry (the schema's limit). */
+export const MAX_EFFECTS = 8;
+/** Longest `durationMs` / `delayMs` of an effect the editing commands accept (the longest scene). */
+export const MAX_EFFECT_MS = MAX_SCENE_DURATION_MS;
+
+/**
+ * Issues of one effect for the editing commands (CF-307): the schema's
+ * fields (phase, preset, whole ms >= 0, finite amount, no other keys), a
+ * preset the phase draws (`EFFECT_PHASE_PRESETS`), `durationMs` and
+ * `delayMs` at most {@link MAX_EFFECT_MS}, and `amount` inside the preset's
+ * `EFFECT_AMOUNT_RANGES` (no amount for `typewriter`). Empty when valid.
+ * `parseDocument` stays lenient (only the schema's fields), so older
+ * documents keep loading; the commands then check only the effects (and
+ * fields) an edit adds or changes.
+ */
+export function effectIssues(effect: unknown): ValidationIssue[] {
+	const issues = issuesOf(effectSchema.strict().safeParse(effect));
+	if (issues.length > 0) return issues;
+	const value = effect as EffectRef;
+	if (!EFFECT_PHASE_PRESETS[value.phase].includes(value.preset)) issues.push({ path: 'preset', message: `"${value.preset}" does not draw in phase "${value.phase}"` });
+	for (const key of ['durationMs', 'delayMs'] as const) {
+		const ms = value[key];
+		if (ms !== undefined && ms > MAX_EFFECT_MS) issues.push({ path: key, message: `must be at most ${MAX_EFFECT_MS}` });
+	}
+	if (value.amount !== undefined) {
+		const range = EFFECT_AMOUNT_RANGES[value.preset];
+		if (range === null) issues.push({ path: 'amount', message: `"${value.preset}" takes no amount` });
+		else if (value.amount < range[0] || value.amount > range[1]) issues.push({ path: 'amount', message: `must be between ${range[0]} and ${range[1]}` });
+	}
+	return issues;
 }
 
 /** Field-level issues of a scene's own fields (its layers are not checked). Empty when valid. */

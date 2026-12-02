@@ -19,7 +19,8 @@
  *   `{ inline: true }`, which writes the default into every use first.
  */
 import { MAX_VARIABLE_NAME_LENGTH, VARIABLE_NAME_PATTERN, isColor } from '../schema.js';
-import { replacePlaceholders, templatePlaceholder, templateVariableUses, variableValueIssue, type VariableUses } from '../templates/templates.js';
+import { proceduralParamIssues } from '../procedural/params.js';
+import { replaceParamPlaceholders, replacePlaceholders, templatePlaceholder, templateVariableUses, variableValueIssue, type VariableUses } from '../templates/templates.js';
 import type { AssetRef, CFDocument, ColorVarSlot, ColorVars, Node, VariableDef, VariableType } from '../types.js';
 import { VARIABLE_TYPES } from '../types.js';
 import { CommandError } from './commands.js';
@@ -188,6 +189,7 @@ export function renameVariable(store: DocumentStore, from: string, to: string): 
 		if (replaced.text.length > MAX_TEXT_LENGTH) fail('invalid', `text of node "${node.id}" would be longer than ${MAX_TEXT_LENGTH} characters`);
 		texts.push({ location, text: replaced.text, runs: replaced.runs });
 	}
+	const params = proceduralParamEdits(doc, (name, raw) => (name === from ? raw.replace(from, to) : undefined));
 	store.transact('rename-variable', (draft) => {
 		const root = draft as unknown as CFDocument;
 		if (isDeclared(root, from)) root.variables = renameKey(JSON.parse(JSON.stringify(root.variables)) as CFDocument['variables'], from, to);
@@ -196,6 +198,7 @@ export function renameVariable(store: DocumentStore, from: string, to: string): 
 			node['text'] = text;
 			node['runs'] = runs;
 		}
+		writeParams(root, params);
 		for (const { node } of iterateNodes(root)) {
 			if (node.type === 'image' && typeof node.assetId !== 'string' && node.assetId.var === from) node.assetId = { var: to };
 			if ((node.type === 'shape' || node.type === 'path' || node.type === 'text') && node.colorVars) {
@@ -232,6 +235,7 @@ export function removeVariable(store: DocumentStore, name: string, options: { in
 			texts.push({ location, text: replaced.text, runs: replaced.runs });
 		}
 	}
+	const params = uses.text > 0 ? proceduralParamEdits(doc, (found) => (found === name ? def.default : undefined)) : [];
 	if (uses.image > 0 && !Object.hasOwn(doc.assets, def.default)) fail('invalid', `image variable "${name}" has no default image to put in its place`);
 	if (uses.color > 0 && !isColor(def.default)) fail('invalid', `color variable "${name}" has no valid default to put in its place`);
 	store.transact('remove-variable', (draft) => {
@@ -242,6 +246,7 @@ export function removeVariable(store: DocumentStore, name: string, options: { in
 			node['text'] = text;
 			node['runs'] = runs;
 		}
+		writeParams(root, params);
 		for (const { node } of iterateNodes(root)) {
 			if (node.type === 'image' && typeof node.assetId !== 'string' && node.assetId.var === name) node.assetId = def.default;
 			if ((node.type === 'shape' || node.type === 'path' || node.type === 'text') && node.colorVars) {
@@ -253,6 +258,35 @@ export function removeVariable(store: DocumentStore, name: string, options: { in
 			}
 		}
 	});
+}
+
+/**
+ * New `params` of every procedural node whose string parameters hold a
+ * placeholder `replace` rewrites (CF-307), each rewritten parameter checked
+ * with `proceduralParamIssues` (`invalid` when one would get too long or stop parsing, e.g. a
+ * bar chart's values inlined from a default that is not a number list).
+ */
+function proceduralParamEdits(doc: CFDocument, replace: (name: string, raw: string) => string | undefined): { location: NodeLocation; params: Record<string, number | string> }[] {
+	const out: { location: NodeLocation; params: Record<string, number | string> }[] = [];
+	for (const location of iterateNodes(doc)) {
+		const node = location.node;
+		if (node.type !== 'procedural') continue;
+		const params = replaceParamPlaceholders(node.params, replace);
+		if (!params) continue;
+		// Only the rewritten params are checked: another param loaded leniently stays as it is.
+		const changed = Object.fromEntries(Object.entries(params).filter(([key, value]) => value !== node.params[key]));
+		const issue = proceduralParamIssues(node.preset, changed)[0];
+		if (issue) fail('invalid', `parameter "${issue.key}" of node "${node.id}" would be invalid: ${issue.message}`);
+		out.push({ location, params });
+	}
+	return out;
+}
+
+function writeParams(root: CFDocument, edits: readonly { location: NodeLocation; params: Record<string, number | string> }[]): void {
+	for (const { location, params } of edits) {
+		const node = getAt(root, location.path) as Record<string, unknown>;
+		node['params'] = { ...params };
+	}
 }
 
 function requireNodeOf(doc: CFDocument, nodeId: string): NodeLocation {

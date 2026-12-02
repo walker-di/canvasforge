@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { REPO_ROOT } from './fixture.ts';
 
@@ -18,6 +18,20 @@ describe('changesets config', () => {
 		const config = await json('.changeset/config.json');
 		expect(config.ignore).toEqual(['@canvasforge/exporter-svg']);
 		expect((await json('packages/exporter-svg/package.json')).version).toBe('0.0.0');
+	});
+
+	test('no changeset mixes an ignored package with released ones (changeset version refuses such a file)', async () => {
+		const ignored = new Set((await json('.changeset/config.json')).ignore as string[]);
+		const files = (await readdir(join(REPO_ROOT, '.changeset'))).filter((name) => name.endsWith('.md') && name !== 'README.md');
+		expect(files.length).toBeGreaterThan(0);
+		for (const name of files) {
+			const text = await readFile(join(REPO_ROOT, '.changeset', name), 'utf8');
+			const front = /^---\n([\s\S]*?)\n---/u.exec(text)?.[1] ?? '';
+			const packages = [...front.matchAll(/^['"]?(@[^'":]+)['"]?\s*:/gmu)].map((match) => match[1]!);
+			expect(packages.length, name).toBeGreaterThan(0);
+			const mixed = packages.some((pkg) => ignored.has(pkg)) && packages.some((pkg) => !ignored.has(pkg));
+			expect(mixed, `${name}: ${packages.join(', ')}`).toBe(false);
+		}
 	});
 
 	test('core and renderer-pixi are at 0.1.0', async () => {

@@ -4,7 +4,7 @@
  * scenes whose backgrounds differ visibly, so the edge is seen even where no
  * content crosses it.
  */
-import { parseDocument, resolveAudioSchedule } from '@canvasforge/editor';
+import { effectIssues, parseDocument, resolveAudioSchedule } from '@canvasforge/editor';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEMO_AUDIO_ASSET, DEMO_VIDEO_ASSET, demoDocument } from './demo.js';
@@ -97,5 +97,22 @@ describe('Studio demo timeline (CF-306)', () => {
 		const animated = nodes.filter((node) => JSON.stringify(node).includes('"keyframes"'));
 		expect(animated.map((node) => node.id).sort()).toEqual(['timeline-clip-a', 'timeline-clip-b', 'timeline-clip-c']);
 		expect(nodes.filter((node) => node.clip !== undefined).map((node) => node.id)).toEqual(['timeline-clip-b', 'timeline-clip-c']);
+	});
+});
+
+describe('Studio demo data (CF-307)', () => {
+	const document = demoDocument({ regular: 'inter-400.woff2', bold: 'inter-700.woff2' });
+
+	it('has a chart, particles and a spectrum with in, loop and out effects in a valid document', () => {
+		expect(() => parseDocument(JSON.parse(JSON.stringify(document)))).not.toThrow();
+		const scene = document.scenes.find((item) => item.id === 'data')!;
+		const nodes = scene.layers.flatMap((layer) => layer.children);
+		const procedural = nodes.filter((node) => node.type === 'procedural');
+		expect(procedural.map((node) => node.type === 'procedural' && node.preset)).toEqual(['bar-chart', 'particles', 'spectrum']);
+		expect(procedural.find((node) => node.type === 'procedural' && node.preset === 'particles')).toMatchObject({ params: { count: 300 } });
+		const phases = new Set(procedural.flatMap((node) => (node.effects ?? []).map((effect) => effect.phase)));
+		expect(phases).toEqual(new Set(['in', 'loop', 'out']));
+		for (const node of procedural) for (const effect of node.effects ?? []) expect(effectIssues(effect), `${node.id} ${effect.preset}`).toEqual([]);
+		expect(document.scenes.reduce((total, item) => total + item.durationMs, 0)).toBe(24000);
 	});
 });

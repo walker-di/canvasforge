@@ -1,7 +1,8 @@
 <!--
 @component
 Elements panel (CF-208): buttons that insert a rectangle, ellipse, polygon,
-star, line, arrow (lines and arrows are path nodes), text, an image from a
+star, line, arrow (lines and arrows are path nodes), text, a bar chart,
+particles or a spectrum (procedural nodes, CF-307), an image from a
 file, or an SVG file into the active scene. Each insert is centred in the
 visible part of the stage, goes on top of the layer of the selection (or the
 top-most visible, unlocked content layer), is ONE undo step and is selected.
@@ -59,7 +60,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	let audioInput: HTMLInputElement | undefined = $state();
 	const uid = $props.id();
 
-	const shapes: readonly EditorElementKind[] = ['rect', 'ellipse', 'polygon', 'star', 'line', 'arrow', 'text'];
+	const shapes: readonly EditorElementKind[] = ['rect', 'ellipse', 'polygon', 'star', 'line', 'arrow', 'text', 'chart', 'particles', 'spectrum'];
 
 	function nameOf(id: string, kind: ElementKind): string {
 		const node = findNode(editor.getState().document, id)?.node;
@@ -159,6 +160,9 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		{:else if kind === 'line'}<line x1="4" y1="18" x2="20" y2="6" class="cf-elements__stroke" />
 		{:else if kind === 'arrow'}<path d="M4 18 L20 6 M13 6 H20 V13" class="cf-elements__stroke" />
 		{:else if kind === 'text'}<path d="M5 6 H19 M12 6 V19" class="cf-elements__stroke" />
+		{:else if kind === 'chart'}<rect x="4" y="12" width="4" height="8" /><rect x="10" y="6" width="4" height="14" /><rect x="16" y="9" width="4" height="11" />
+		{:else if kind === 'particles'}<circle cx="6" cy="16" r="2" /><circle cx="11" cy="8" r="1.5" /><circle cx="17" cy="13" r="2.5" /><circle cx="15" cy="5" r="1" /><circle cx="8" cy="20" r="1" /><circle cx="19" cy="19" r="1.5" />
+		{:else if kind === 'spectrum'}<path d="M4 14 V10 M8 17 V7 M12 19 V5 M16 15 V9 M20 13 V11" class="cf-elements__stroke" />
 		{:else if kind === 'video'}<rect x="3" y="5" width="18" height="14" rx="2" class="cf-elements__stroke" /><path d="M10 9 L15 12 L10 15 Z" />
 		{:else if kind === 'audio'}<path d="M4 9 H8 L13 5 V19 L8 15 H4 Z" /><path d="M16 9 C17.5 10.5 17.5 13.5 16 15 M18.5 6.5 C21.5 9.5 21.5 14.5 18.5 17.5" class="cf-elements__stroke" />
 		{:else if kind === 'image'}<rect x="3" y="5" width="18" height="14" rx="2" class="cf-elements__stroke" /><path d="M5 17 L10 11 L14 15 L16 13 L19 17 Z" />

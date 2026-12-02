@@ -7,6 +7,7 @@ import {
 	createTemplateResolver,
 	isInsideClipWindow,
 	parseHexColor,
+	proceduralFontFamily,
 	resolveFrame,
 	sampleNormRect,
 	type CFDocument,
@@ -911,6 +912,14 @@ class PixiRenderer implements Renderer {
 					const styles = [node.base, ...node.runs.map((run) => ({ ...node.base, ...run.style }))];
 					for (const style of styles) {
 						const request: FontRequest = { family: style.fontFamily, weight: style.fontWeight, style: style.italic ? 'italic' : 'normal' };
+						const key = fontRequestKey(request);
+						if (!this.ensuredFonts.has(key)) fonts.set(key, request);
+					}
+				} else if (node.type === 'procedural') {
+					// CF-307: a bar chart's labels draw in their `font` family, weight 400.
+					const family = proceduralFontFamily(node);
+					if (family !== undefined) {
+						const request: FontRequest = { family, weight: 400, style: 'normal' };
 						const key = fontRequestKey(request);
 						if (!this.ensuredFonts.has(key)) fonts.set(key, request);
 					}

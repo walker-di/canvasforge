@@ -348,6 +348,24 @@ const fixtures: Fixture[] = [
 	{ name: 'crossfade-0.5', width: 64, height: 64, ms: 900, document: transitionDoc('crossfade') },
 	{ name: 'fade-color-0.25', width: 64, height: 64, ms: 850, document: transitionDoc('fade_color') },
 	{ name: 'fade-color-0.75', width: 64, height: 64, ms: 950, document: transitionDoc('fade_color') },
+	// CF-307: procedural nodes, drawn from their seed and the node time (no text, so one golden for every platform).
+	{
+		name: 'procedural',
+		width: 160,
+		height: 64,
+		ms: 700,
+		document: single(
+			[
+				{ ...base, id: 'chart', type: 'procedural', width: 48, height: 56, preset: 'bar-chart', seed: 1, params: { values: '3, -1, 5, 2', growMs: 1000, staggerMs: 100 }, transform: { ...identity, x: 4, y: 4 } },
+				{ ...base, id: 'dots', type: 'procedural', width: 48, height: 56, preset: 'particles', seed: 5, params: { count: 80, size: 2.5, speed: 30 }, transform: { ...identity, x: 56, y: 4 } },
+				{ ...base, id: 'bars', type: 'procedural', width: 48, height: 26, preset: 'spectrum', seed: 9, params: { bars: 12, shape: 'mirror' }, transform: { ...identity, x: 108, y: 4 } },
+				{ ...base, id: 'wave', type: 'procedural', width: 48, height: 26, preset: 'spectrum', seed: 9, params: { bars: 12, shape: 'wave', lineWidth: 2 }, opacity: 0.6, transform: { ...identity, x: 108, y: 34 } }
+			],
+			160,
+			64,
+			{ durationMs: 3000 }
+		)
+	},
 	{
 		name: 'placeholders',
 		width: 128,
@@ -369,7 +387,8 @@ const fixtures: Fixture[] = [
 					environment: 'none',
 					transform: { ...identity, x: 34, y: 2 }
 				},
-				{ ...base, id: 'pr', type: 'procedural', width: 28, height: 28, preset: 'particles', seed: 1, params: {}, transform: { ...identity, x: 66, y: 2 } },
+				// CF-307 draws procedural nodes; another failed image keeps this golden's pixels at x 66.
+				image('missing-a', 66, { assetId: 'gone' }),
 				image('missing', 98, { assetId: 'gone' })
 			],
 			128,

@@ -1,9 +1,9 @@
-import { decodeDataUrl, encodeBase64, type AssetRef, type CFDocument, type Node } from '@canvasforge/core';
+import { decodeDataUrl, encodeBase64, proceduralFontFamily, type AssetRef, type CFDocument, type Node } from '@canvasforge/core';
 import { fontFaceProblem, type SvgFontFace } from './to-svg.js';
 
 /** Options of {@link documentFontFaces}. */
 export interface DocumentFontFacesOptions {
-	/** Only the fonts whose family a text node of this scene uses (base style or a run). Default: every document font. */
+	/** Only the fonts whose family a text node of this scene uses (base style or a run) or a procedural node's labels draw with. Default: every document font. */
 	sceneId?: string;
 	/** Bytes of a font asset whose `src` is not a `data:` URL (as `ToSvgOptions.loadAsset`). Without it such fonts are skipped. */
 	loadAsset?: (asset: AssetRef) => Promise<Uint8Array | string>;
@@ -24,6 +24,10 @@ function sceneFamilies(nodes: readonly Node[], out: Set<string>): Set<string> {
 		if (node.type === 'text') {
 			out.add(node.base.fontFamily);
 			for (const run of node.runs) if (run.style.fontFamily !== undefined) out.add(run.style.fontFamily);
+		} else if (node.type === 'procedural') {
+			// A bar chart's labels (CF-307): the renderer loads this family too.
+			const family = proceduralFontFamily(node);
+			if (family !== undefined) out.add(family);
 		} else if (node.type === 'group') sceneFamilies(node.children, out);
 	}
 	return out;

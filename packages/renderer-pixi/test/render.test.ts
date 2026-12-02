@@ -350,17 +350,16 @@ describe('renderer: images and svg', () => {
 		expect(renderer.getErrors()).toEqual([{ assetId: 'img', message: 'no bytes for img' }]);
 	});
 
-	it('draws video, model3d and procedural nodes as placeholders and audio as nothing', async () => {
+	it('draws video nodes as placeholders and audio as nothing', async () => {
 		const base = { visible: true, locked: false, transform: { ...identity }, opacity: 1 };
 		const nodes: Node[] = [
 			{ ...base, id: 'v', type: 'video', assetId: 'a', width: 32, height: 32, trimInMs: 0, playbackRate: 1, loop: false, volume: 1, muted: false },
-			{ ...base, id: 'p', type: 'procedural', width: 32, height: 32, preset: 'particles', seed: 1, params: {}, transform: { ...identity, x: 32 } },
 			{ ...base, id: 'au', type: 'audio', assetId: 'a', trimInMs: 0, volume: 1 }
 		];
 		const { pixels } = await draw(nodes);
 		const fill: [number, number, number, number] = [Math.round(0x64 * 0.35), Math.round(0x74 * 0.35), Math.round(0x8b * 0.35), 255];
 		expectPixel(pixels, 16, 16, fill);
-		expectPixel(pixels, 48, 16, fill);
+		expectPixel(pixels, 48, 16, [0, 0, 0, 255]);
 		expectPixel(pixels, 16, 48, [0, 0, 0, 255]);
 	});
 

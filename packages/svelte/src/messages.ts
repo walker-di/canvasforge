@@ -1,4 +1,4 @@
-import type { AnimatableProperty, BLEND_MODES, FILTER_TYPES, Node, Transition, VariableType } from '@canvasforge/editor';
+import type { AnimatableProperty, BLEND_MODES, EffectRef, FILTER_TYPES, Node, ProceduralPreset, Transition, VariableType } from '@canvasforge/editor';
 
 /** Every transition kind of the document schema (`Scene.transitionIn.kind`). */
 export type TransitionKind = Transition['kind'];
@@ -7,7 +7,44 @@ export type TransitionKind = Transition['kind'];
 export type NodeKind = Node['type'];
 
 /** Kinds of the Elements panel's buttons (the editor's `ElementKind` plus `svg`). */
-export type ElementKind = 'rect' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'svg';
+export type ElementKind = 'rect' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'chart' | 'particles' | 'spectrum' | 'svg';
+
+/** Every documented procedural parameter name (core `PROCEDURAL_PARAMS`, all presets; CF-307). */
+export type ProceduralParamName =
+	| 'values'
+	| 'labels'
+	| 'colors'
+	| 'gap'
+	| 'radius'
+	| 'max'
+	| 'growMs'
+	| 'staggerMs'
+	| 'axis'
+	| 'axisColor'
+	| 'labelColor'
+	| 'labelSize'
+	| 'font'
+	| 'count'
+	| 'emitter'
+	| 'direction'
+	| 'spread'
+	| 'speed'
+	| 'gravity'
+	| 'lifetimeMs'
+	| 'size'
+	| 'sizeJitter'
+	| 'fade'
+	| 'shape'
+	| 'bars'
+	| 'minLevel'
+	| 'lineWidth';
+
+/** Every option of the procedural `choice` parameters (CF-307). */
+export type ProceduralOptionName = 'baseline' | 'none' | 'area' | 'point' | 'line' | 'ring' | 'circle' | 'square' | 'bars' | 'mirror' | 'wave';
+
+/** Effect phases and presets of the schema (CF-307). */
+export type EffectPhase = EffectRef['phase'];
+export type EffectPreset = EffectRef['preset'];
 
 /** Every blend mode of the schema. */
 export type BlendMode = (typeof BLEND_MODES)[number];
@@ -19,7 +56,20 @@ export type FilterType = (typeof FILTER_TYPES)[number];
 export type KeyframePropertyName = AnimatableProperty | 'blur';
 
 /** Keys of {@link Messages} whose values are records (merged key by key by {@link resolveMessages}). */
-const NESTED = ['transitions', 'nodeTypes', 'elementKinds', 'blendModes', 'filterNames', 'variableTypes', 'keyframeProperties'] as const;
+const NESTED = [
+	'transitions',
+	'nodeTypes',
+	'elementKinds',
+	'blendModes',
+	'filterNames',
+	'variableTypes',
+	'keyframeProperties',
+	'proceduralPresets',
+	'proceduralParams',
+	'proceduralOptions',
+	'effectPhases',
+	'effectPresets'
+] as const;
 type NestedKey = (typeof NESTED)[number];
 
 /**
@@ -857,9 +907,79 @@ export interface Messages {
 	keyframeNext: string;
 	/** The add / remove keyframe toggle (`aria-pressed` when a keyframe is at the playhead). Placeholder: `{label}`. */
 	keyframeToggle: string;
+	/** Inspector Procedural section (CF-307): title. */
+	proceduralSection: string;
+	/** Shown when several elements are selected. */
+	proceduralOneOnly: string;
+	/** Preset select label. */
+	fieldProceduralPreset: string;
+	/** Seed field label. */
+	fieldSeed: string;
+	/** Reseed button text. */
+	reseed: string;
+	/** Reseed button `aria-label`. */
+	reseedLabel: string;
+	/** Note under a spectrum: its levels are synthetic. */
+	spectrumSynthetic: string;
+	/** Hint of a values list (a bar chart's `values`). */
+	valuesHint: string;
+	/** Hint of a colours list. */
+	colorsHint: string;
+	/** Hint of a labels list. */
+	labelsHint: string;
+	/** Error of a numbers list. Placeholder: `{label}`. */
+	invalidValues: string;
+	/** Error of a colours list. Placeholder: `{label}`. */
+	invalidColors: string;
+	/** Error of a list with too many items. Placeholders: `{label}`, `{count}` (the limit). */
+	tooManyItems: string;
+	/** Error of a text that is too long. Placeholders: `{label}`, `{count}` (the limit). */
+	textTooLong: string;
+	/** Procedural preset names (core `PROCEDURAL_PRESETS`). */
+	proceduralPresets: Record<ProceduralPreset, string>;
+	/** Procedural parameter labels. */
+	proceduralParams: Record<ProceduralParamName, string>;
+	/** Labels of the procedural choice options. */
+	proceduralOptions: Record<ProceduralOptionName, string>;
+	/** Inspector Effects section (CF-307): title. */
+	effectsSection: string;
+	/** Shown when several elements are selected. */
+	effectsOneOnly: string;
+	/** Shown without effects. */
+	noEffects: string;
+	/** An effect's list item name. Placeholders: `{number}` (1-based), `{phase}`, `{effect}`. */
+	effectItem: string;
+	/** Phase select label. */
+	fieldEffectPhase: string;
+	/** Preset select label. */
+	fieldEffectPreset: string;
+	/** Duration of an `in` / `out` effect (ms). */
+	fieldEffectDuration: string;
+	/** Period of a `loop` effect (ms). */
+	fieldEffectPeriod: string;
+	/** Delay (ms). */
+	fieldEffectDelay: string;
+	/** Amount (preset-dependent). */
+	fieldEffectAmount: string;
+	/** Add effect button. */
+	addEffect: string;
+	/** Placeholders: `{effect}` (the item name). */
+	removeEffect: string;
+	moveEffectUp: string;
+	moveEffectDown: string;
+	/** Placeholder: `{count}` (the limit). */
+	effectsFull: string;
+	/** Note under a typewriter effect of an element that is not text. */
+	typewriterTextOnly: string;
+	/** Effect phase names. */
+	effectPhases: Record<EffectPhase, string>;
+	/** Effect preset names. */
+	effectPresets: Record<EffectPreset, string>;
+	/** Timeline effect band title (CF-307). Placeholders: `{phase}`, `{effect}`, `{start}`, `{end}`. */
+	timelineEffect: string;
 }
 
-/** Partial overrides accepted by every component; the records (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`) are merged key by key. */
+/** Partial overrides accepted by every component; the records (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`, `proceduralPresets`, `proceduralParams`, `proceduralOptions`, `effectPhases`, `effectPresets`) are merged key by key. */
 export type MessageOverrides = Partial<Omit<Messages, NestedKey>> & { [K in NestedKey]?: Partial<Messages[K]> };
 
 /** English messages (the default). */
@@ -1240,7 +1360,7 @@ export const en: Messages = Object.freeze({
 	variableOpacity: '{label}: opacity (%)',
 	placeholderField: 'Placeholder',
 	variableTypes: Object.freeze({ text: 'Text', image: 'Image', color: 'Colour' }),
-	elementKinds: Object.freeze({ rect: 'Rectangle', ellipse: 'Ellipse', polygon: 'Polygon', star: 'Star', line: 'Line', arrow: 'Arrow', text: 'Text', svg: 'SVG' }),
+	elementKinds: Object.freeze({ rect: 'Rectangle', ellipse: 'Ellipse', polygon: 'Polygon', star: 'Star', line: 'Line', arrow: 'Arrow', text: 'Text', chart: 'Chart', particles: 'Particles', spectrum: 'Spectrum', svg: 'SVG' }),
 	blendModes: Object.freeze({ normal: 'Normal', multiply: 'Multiply', screen: 'Screen', add: 'Add', overlay: 'Overlay' }),
 	filterNames: Object.freeze({ blur: 'Blur', color: 'Colour adjustment', color_matrix: 'Colour matrix', drop_shadow: 'Drop shadow', chroma_key: 'Chroma key' }),
 	timeline: 'Timeline',
@@ -1321,7 +1441,93 @@ export const en: Messages = Object.freeze({
 	easingClose: 'Close',
 	keyframePrevious: 'Previous keyframe of {label}',
 	keyframeNext: 'Next keyframe of {label}',
-	keyframeToggle: 'Keyframe of {label} at the playhead'
+	keyframeToggle: 'Keyframe of {label} at the playhead',
+	proceduralSection: 'Procedural',
+	proceduralOneOnly: 'Select one procedural element to edit its parameters.',
+	fieldProceduralPreset: 'Kind',
+	fieldSeed: 'Seed',
+	reseed: 'Reseed',
+	reseedLabel: 'New random seed',
+	spectrumSynthetic: 'The bars follow a seeded synthetic animation; they do not react to audio.',
+	valuesHint: 'Numbers separated by commas, or {{name}} of a text variable.',
+	colorsHint: 'Colours such as #4f6bed, separated by commas.',
+	labelsHint: 'Texts separated by commas.',
+	invalidValues: '{label} must be numbers separated by commas.',
+	invalidColors: '{label} must be colours such as #4f6bed separated by commas.',
+	tooManyItems: '{label} can have at most {count} items.',
+	textTooLong: '{label} can be at most {count} characters.',
+	proceduralPresets: Object.freeze({ 'bar-chart': 'Bar chart', particles: 'Particles', spectrum: 'Spectrum' }),
+	proceduralParams: Object.freeze({
+		values: 'Values',
+		labels: 'Labels',
+		colors: 'Colours',
+		gap: 'Gap (%)',
+		radius: 'Corner radius',
+		max: 'Scale top (0 = auto)',
+		growMs: 'Grow in (ms)',
+		staggerMs: 'Stagger (ms)',
+		axis: 'Axis',
+		axisColor: 'Axis colour',
+		labelColor: 'Label colour',
+		labelSize: 'Label size',
+		font: 'Label font',
+		count: 'Count',
+		emitter: 'Emitter',
+		direction: 'Direction (°)',
+		spread: 'Spread (°)',
+		speed: 'Speed',
+		gravity: 'Gravity',
+		lifetimeMs: 'Lifetime (ms)',
+		size: 'Size',
+		sizeJitter: 'Size variation (%)',
+		fade: 'Fade (%)',
+		shape: 'Shape',
+		bars: 'Bars',
+		minLevel: 'Lowest level (%)',
+		lineWidth: 'Line width'
+	}),
+	proceduralOptions: Object.freeze({
+		baseline: 'Baseline',
+		none: 'None',
+		area: 'Area',
+		point: 'Point',
+		line: 'Bottom edge',
+		ring: 'Ring',
+		circle: 'Circle',
+		square: 'Square',
+		bars: 'Bars',
+		mirror: 'Mirrored',
+		wave: 'Wave'
+	}),
+	effectsSection: 'Effects',
+	effectsOneOnly: 'Select one element to edit its effects.',
+	noEffects: 'No effects.',
+	effectItem: 'Effect {number}: {phase} {effect}',
+	fieldEffectPhase: 'Phase',
+	fieldEffectPreset: 'Effect',
+	fieldEffectDuration: 'Duration (ms)',
+	fieldEffectPeriod: 'Period (ms)',
+	fieldEffectDelay: 'Delay (ms)',
+	fieldEffectAmount: 'Amount',
+	addEffect: 'Add effect',
+	removeEffect: 'Remove {effect}',
+	moveEffectUp: 'Move {effect} earlier',
+	moveEffectDown: 'Move {effect} later',
+	effectsFull: 'An element can have at most {count} effects.',
+	typewriterTextOnly: 'Typewriter reveals text elements only.',
+	effectPhases: Object.freeze({ in: 'In', loop: 'Loop', out: 'Out' }),
+	effectPresets: Object.freeze({
+		fade: 'Fade',
+		slide_up: 'Slide up',
+		zoom: 'Zoom',
+		spin: 'Spin',
+		typewriter: 'Typewriter',
+		float: 'Float',
+		pulse: 'Pulse',
+		orbit: 'Orbit',
+		bounce: 'Bounce'
+	}),
+	timelineEffect: '{phase} {effect}: {start} to {end}'
 });
 
 /** Japanese messages. */
@@ -1702,7 +1908,7 @@ export const ja: Messages = Object.freeze({
 	variableOpacity: '{label}：不透明度（%）',
 	placeholderField: 'プレースホルダー',
 	variableTypes: Object.freeze({ text: 'テキスト', image: '画像', color: '色' }),
-	elementKinds: Object.freeze({ rect: '長方形', ellipse: '楕円', polygon: '多角形', star: '星', line: '線', arrow: '矢印', text: 'テキスト', svg: 'SVG' }),
+	elementKinds: Object.freeze({ rect: '長方形', ellipse: '楕円', polygon: '多角形', star: '星', line: '線', arrow: '矢印', text: 'テキスト', chart: 'グラフ', particles: 'パーティクル', spectrum: 'スペクトラム', svg: 'SVG' }),
 	blendModes: Object.freeze({ normal: '通常', multiply: '乗算', screen: 'スクリーン', add: '加算', overlay: 'オーバーレイ' }),
 	filterNames: Object.freeze({ blur: 'ぼかし', color: '色調補正', color_matrix: 'カラーマトリクス', drop_shadow: 'ドロップシャドウ', chroma_key: 'クロマキー' }),
 	timeline: 'タイムライン',
@@ -1783,7 +1989,93 @@ export const ja: Messages = Object.freeze({
 	easingClose: '閉じる',
 	keyframePrevious: '{label} の前のキーフレーム',
 	keyframeNext: '{label} の次のキーフレーム',
-	keyframeToggle: '再生位置の {label} のキーフレーム'
+	keyframeToggle: '再生位置の {label} のキーフレーム',
+	proceduralSection: 'プロシージャル',
+	proceduralOneOnly: 'パラメーターを編集するにはプロシージャル要素を 1 つ選択してください。',
+	fieldProceduralPreset: '種類',
+	fieldSeed: 'シード',
+	reseed: '再シード',
+	reseedLabel: '新しいランダムなシード',
+	spectrumSynthetic: 'バーはシード付きの合成アニメーションで動きます。音声には反応しません。',
+	valuesHint: 'カンマ区切りの数値、またはテキスト変数の {{name}}。',
+	colorsHint: '#4f6bed のような色をカンマ区切りで。',
+	labelsHint: 'カンマ区切りのテキスト。',
+	invalidValues: '{label} はカンマ区切りの数値にしてください。',
+	invalidColors: '{label} は #4f6bed のような色をカンマ区切りで入力してください。',
+	tooManyItems: '{label} の項目は最大 {count} 個です。',
+	textTooLong: '{label} は最大 {count} 文字です。',
+	proceduralPresets: Object.freeze({ 'bar-chart': '棒グラフ', particles: 'パーティクル', spectrum: 'スペクトラム' }),
+	proceduralParams: Object.freeze({
+		values: '値',
+		labels: 'ラベル',
+		colors: '色',
+		gap: '間隔 (%)',
+		radius: '角の半径',
+		max: '目盛りの上限（0 = 自動）',
+		growMs: '伸びる時間 (ms)',
+		staggerMs: 'ずらし (ms)',
+		axis: '軸',
+		axisColor: '軸の色',
+		labelColor: 'ラベルの色',
+		labelSize: 'ラベルのサイズ',
+		font: 'ラベルのフォント',
+		count: '数',
+		emitter: '発生源',
+		direction: '方向 (°)',
+		spread: '広がり (°)',
+		speed: '速度',
+		gravity: '重力',
+		lifetimeMs: '寿命 (ms)',
+		size: 'サイズ',
+		sizeJitter: 'サイズのばらつき (%)',
+		fade: 'フェード (%)',
+		shape: '形',
+		bars: 'バーの数',
+		minLevel: '最小レベル (%)',
+		lineWidth: '線の太さ'
+	}),
+	proceduralOptions: Object.freeze({
+		baseline: '基準線',
+		none: 'なし',
+		area: '範囲全体',
+		point: '中心点',
+		line: '下端',
+		ring: 'リング',
+		circle: '円',
+		square: '四角',
+		bars: 'バー',
+		mirror: '上下対称',
+		wave: '波形'
+	}),
+	effectsSection: 'エフェクト',
+	effectsOneOnly: 'エフェクトを編集するには要素を 1 つ選択してください。',
+	noEffects: 'エフェクトはありません。',
+	effectItem: 'エフェクト {number}: {phase} {effect}',
+	fieldEffectPhase: 'フェーズ',
+	fieldEffectPreset: 'エフェクト',
+	fieldEffectDuration: '長さ (ms)',
+	fieldEffectPeriod: '周期 (ms)',
+	fieldEffectDelay: '遅延 (ms)',
+	fieldEffectAmount: '量',
+	addEffect: 'エフェクトを追加',
+	removeEffect: '{effect} を削除',
+	moveEffectUp: '{effect} を前へ',
+	moveEffectDown: '{effect} を後へ',
+	effectsFull: '1 つの要素に付けられるエフェクトは最大 {count} 個です。',
+	typewriterTextOnly: 'タイプライターはテキスト要素にのみ表示されます。',
+	effectPhases: Object.freeze({ in: 'イン', loop: 'ループ', out: 'アウト' }),
+	effectPresets: Object.freeze({
+		fade: 'フェード',
+		slide_up: 'スライドアップ',
+		zoom: 'ズーム',
+		spin: '回転',
+		typewriter: 'タイプライター',
+		float: '浮遊',
+		pulse: 'パルス',
+		orbit: '周回',
+		bounce: 'バウンド'
+	}),
+	timelineEffect: '{phase} {effect}: {start} から {end}'
 });
 
 /** Brazilian Portuguese messages. */
@@ -2164,7 +2456,7 @@ export const ptBR: Messages = Object.freeze({
 	variableOpacity: '{label}: opacidade (%)',
 	placeholderField: 'Marcador',
 	variableTypes: Object.freeze({ text: 'Texto', image: 'Imagem', color: 'Cor' }),
-	elementKinds: Object.freeze({ rect: 'Retângulo', ellipse: 'Elipse', polygon: 'Polígono', star: 'Estrela', line: 'Linha', arrow: 'Seta', text: 'Texto', svg: 'SVG' }),
+	elementKinds: Object.freeze({ rect: 'Retângulo', ellipse: 'Elipse', polygon: 'Polígono', star: 'Estrela', line: 'Linha', arrow: 'Seta', text: 'Texto', chart: 'Gráfico', particles: 'Partículas', spectrum: 'Espectro', svg: 'SVG' }),
 	blendModes: Object.freeze({ normal: 'Normal', multiply: 'Multiplicação', screen: 'Tela', add: 'Adição', overlay: 'Sobreposição' }),
 	filterNames: Object.freeze({ blur: 'Desfoque', color: 'Ajuste de cor', color_matrix: 'Matriz de cor', drop_shadow: 'Sombra projetada', chroma_key: 'Chroma key' }),
 	timeline: 'Linha do tempo',
@@ -2245,7 +2537,93 @@ export const ptBR: Messages = Object.freeze({
 	easingClose: 'Fechar',
 	keyframePrevious: 'Quadro-chave anterior de {label}',
 	keyframeNext: 'Próximo quadro-chave de {label}',
-	keyframeToggle: 'Quadro-chave de {label} na posição de reprodução'
+	keyframeToggle: 'Quadro-chave de {label} na posição de reprodução',
+	proceduralSection: 'Procedural',
+	proceduralOneOnly: 'Selecione um elemento procedural para editar os parâmetros.',
+	fieldProceduralPreset: 'Tipo',
+	fieldSeed: 'Semente',
+	reseed: 'Nova semente',
+	reseedLabel: 'Nova semente aleatória',
+	spectrumSynthetic: 'As barras seguem uma animação sintética com semente; não reagem ao áudio.',
+	valuesHint: 'Números separados por vírgulas, ou {{name}} de uma variável de texto.',
+	colorsHint: 'Cores como #4f6bed, separadas por vírgulas.',
+	labelsHint: 'Textos separados por vírgulas.',
+	invalidValues: '{label} deve ter números separados por vírgulas.',
+	invalidColors: '{label} deve ter cores como #4f6bed separadas por vírgulas.',
+	tooManyItems: '{label} pode ter no máximo {count} itens.',
+	textTooLong: '{label} pode ter no máximo {count} caracteres.',
+	proceduralPresets: Object.freeze({ 'bar-chart': 'Gráfico de barras', particles: 'Partículas', spectrum: 'Espectro' }),
+	proceduralParams: Object.freeze({
+		values: 'Valores',
+		labels: 'Rótulos',
+		colors: 'Cores',
+		gap: 'Espaço (%)',
+		radius: 'Raio dos cantos',
+		max: 'Topo da escala (0 = automático)',
+		growMs: 'Crescer (ms)',
+		staggerMs: 'Defasagem (ms)',
+		axis: 'Eixo',
+		axisColor: 'Cor do eixo',
+		labelColor: 'Cor dos rótulos',
+		labelSize: 'Tamanho dos rótulos',
+		font: 'Fonte dos rótulos',
+		count: 'Quantidade',
+		emitter: 'Emissor',
+		direction: 'Direção (°)',
+		spread: 'Abertura (°)',
+		speed: 'Velocidade',
+		gravity: 'Gravidade',
+		lifetimeMs: 'Duração de vida (ms)',
+		size: 'Tamanho',
+		sizeJitter: 'Variação de tamanho (%)',
+		fade: 'Esmaecer (%)',
+		shape: 'Forma',
+		bars: 'Barras',
+		minLevel: 'Nível mínimo (%)',
+		lineWidth: 'Espessura da linha'
+	}),
+	proceduralOptions: Object.freeze({
+		baseline: 'Linha de base',
+		none: 'Nenhum',
+		area: 'Área',
+		point: 'Ponto',
+		line: 'Borda inferior',
+		ring: 'Anel',
+		circle: 'Círculo',
+		square: 'Quadrado',
+		bars: 'Barras',
+		mirror: 'Espelhado',
+		wave: 'Onda'
+	}),
+	effectsSection: 'Efeitos',
+	effectsOneOnly: 'Selecione um elemento para editar os efeitos.',
+	noEffects: 'Nenhum efeito.',
+	effectItem: 'Efeito {number}: {phase} {effect}',
+	fieldEffectPhase: 'Fase',
+	fieldEffectPreset: 'Efeito',
+	fieldEffectDuration: 'Duração (ms)',
+	fieldEffectPeriod: 'Período (ms)',
+	fieldEffectDelay: 'Atraso (ms)',
+	fieldEffectAmount: 'Intensidade',
+	addEffect: 'Adicionar efeito',
+	removeEffect: 'Remover {effect}',
+	moveEffectUp: 'Mover {effect} para antes',
+	moveEffectDown: 'Mover {effect} para depois',
+	effectsFull: 'Um elemento pode ter no máximo {count} efeitos.',
+	typewriterTextOnly: 'A máquina de escrever revela apenas elementos de texto.',
+	effectPhases: Object.freeze({ in: 'Entrada', loop: 'Repetição', out: 'Saída' }),
+	effectPresets: Object.freeze({
+		fade: 'Esmaecer',
+		slide_up: 'Deslizar para cima',
+		zoom: 'Zoom',
+		spin: 'Girar',
+		typewriter: 'Máquina de escrever',
+		float: 'Flutuar',
+		pulse: 'Pulsar',
+		orbit: 'Órbita',
+		bounce: 'Quicar'
+	}),
+	timelineEffect: '{phase} {effect}: {start} a {end}'
 });
 
 /** The shipped dictionaries by BCP 47 tag. */
@@ -2253,7 +2631,7 @@ export const locales: Readonly<Record<'en' | 'ja' | 'pt-BR', Messages>> = Object
 
 /**
  * Merge overrides onto a base dictionary (default {@link en}). The records
- * (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`) are merged key by key; `undefined` values are ignored.
+ * (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`, `proceduralPresets`, `proceduralParams`, `proceduralOptions`, `effectPhases`, `effectPresets`) are merged key by key; `undefined` values are ignored.
  */
 export function resolveMessages(overrides?: MessageOverrides, base: Messages = en): Messages {
 	if (!overrides) return base;

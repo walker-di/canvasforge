@@ -16,5 +16,5 @@ export { default as Studio } from './Studio.svelte';
 export { default as TemplatesPanel } from './TemplatesPanel.svelte';
 export { default as Timeline } from './Timeline.svelte';
 export { editorState, setEditorContext, useEditor } from './context.js';
-export { en, formatMessage, ja, locales, ptBR, resolveMessages, type BlendMode, type ElementKind, type FilterType, type KeyframePropertyName, type MessageOverrides, type Messages, type NodeKind, type TransitionKind } from './messages.js';
+export { en, formatMessage, ja, locales, ptBR, resolveMessages, type BlendMode, type EffectPhase, type EffectPreset, type ElementKind, type FilterType, type ProceduralOptionName, type ProceduralParamName, type KeyframePropertyName, type MessageOverrides, type Messages, type NodeKind, type TransitionKind } from './messages.js';
 export type { StudioEditorOptions, StudioTheme } from './types.js';

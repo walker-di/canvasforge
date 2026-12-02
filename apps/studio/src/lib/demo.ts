@@ -1,4 +1,4 @@
-import type { CFDocument, Node, Scene, TextRun } from '@canvasforge/editor';
+import type { CFDocument, EffectRef, Node, ProceduralNode, Scene, TextRun } from '@canvasforge/editor';
 import { DEMO_GREEN_SCREEN_HEIGHT, DEMO_GREEN_SCREEN_KEY, DEMO_GREEN_SCREEN_WIDTH } from './demo-greenscreen.js';
 import { DEMO_PHOTO_HEIGHT, DEMO_PHOTO_WIDTH } from './demo-photo.js';
 
@@ -16,7 +16,7 @@ export const DEMO_VIDEO_DURATION_MS = 3000;
 
 /** Asset id of the demo music bed (CF-304): `demo-audio.webm` (Opus), made by `scripts/gen-demo-audio.ts`; the page gives its URL to the asset loader. */
 export const DEMO_AUDIO_ASSET = 'demo-audio';
-/** Duration of the demo music bed: the whole demo (eight 3-second scenes). */
+/** Duration of the demo music bed: the whole demo (six 3-second scenes and three 2-second ones). */
 export const DEMO_AUDIO_DURATION_MS = 24000;
 
 /** Asset id of the vector SVG icon (inline markup, drawn as vector shapes). */
@@ -108,12 +108,17 @@ function group(id: string, name: string, children: Node[]): Node {
 	return { id, type: 'group', name, visible: true, locked: false, transform: at(0, 0), opacity: 1, children };
 }
 
+/** A procedural node (CF-307): a chart, particles or a spectrum drawn per frame from its seed and the scene time. */
+function procedural(id: string, preset: ProceduralNode['preset'], x: number, y: number, w: number, h: number, seed: number, params: ProceduralNode['params'], effects: EffectRef[]): Node {
+	return { id, name: label(id), type: 'procedural', visible: true, locked: false, transform: at(x, y), opacity: 1, width: w, height: h, preset, seed, params, effects };
+}
+
 function scene(id: string, name: string, background: string, children: Node[], extra: Partial<Scene> = {}): Scene {
 	return { id, name, background, durationMs: 3000, layers: [{ id: `${id}-content`, name: 'Content', visible: true, locked: false, opacity: 1, children }], ...extra };
 }
 
 /**
- * The Studio demo: eight 1280×720 scenes of shapes and text, joined by the
+ * The Studio demo: nine 1280×720 scenes of shapes and text, joined by the
  * 2D transitions (CF-301: a slide from the right, an iris, a diagonal wipe
  * and a glitch), then the 3D transitions (CF-302: a cube, a flip and a door),
  * all with default easings. Text uses Inter (OFL) from `fonts`. Scenes 1 and 2
@@ -134,6 +139,10 @@ function scene(id: string, name: string, background: string, children: Node[], e
  * `<video>` element while playing; the clip itself is silent. A quiet
  * synthetic pad (CF-304, `demo-audio.webm` from `scripts/gen-demo-audio.ts`)
  * plays under the whole demo as a document audio track, fading in and out.
+ * Scene 6 (Data, CF-307) holds procedural nodes: a bar chart that grows in,
+ * 300 particles and a synthetic spectrum, with in, loop and out effects (seen
+ * as bands on their timeline rows). The last three scenes last 2 s each, so
+ * the demo stays 24 s long.
  * Scene 1 is also a
  * template (CF-209): `{{headline}}` text, the sun bound to the `accent` colour
  * variable and a picture from the `photo` image variable.
@@ -378,6 +387,30 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 				],
 				{ transitionIn: { kind: 'glitch', durationMs: 500 } }
 			),
+			// CF-307: procedural nodes with in / loop / out effects (a hard cut in, so the chart grows from the scene start).
+			scene('data', 'Data', '#14213d', [
+				text('data-title', 'Charts, particles and a spectrum', 140, 90, 1000, 56, 700, '#ffffff'),
+				procedural(
+					'data-chart',
+					'bar-chart',
+					140,
+					200,
+					560,
+					380,
+					7,
+					{ values: '3, 5, 4, 7, 6, 9', labels: 'Jan, Feb, Mar, Apr, May, Jun', growMs: 1200, staggerMs: 120, font: 'Inter', labelColor: '#c9d1e6', labelSize: 20 },
+					[{ phase: 'out', preset: 'fade', durationMs: 400 }]
+				),
+				procedural('data-particles', 'particles', 780, 180, 360, 260, 42, { count: 300, emitter: 'point', direction: -90, spread: 70, speed: 140, gravity: 120, lifetimeMs: 2000, size: 5 }, [
+					{ phase: 'in', preset: 'zoom', durationMs: 500 },
+					{ phase: 'loop', preset: 'pulse', durationMs: 1000, amount: 0.04 }
+				]),
+				procedural('data-spectrum', 'spectrum', 780, 470, 360, 110, 3, { bars: 24, shape: 'mirror', speed: 1.5 }, [
+					{ phase: 'in', preset: 'slide_up', durationMs: 600, delayMs: 300 },
+					{ phase: 'out', preset: 'fade', durationMs: 500 }
+				]),
+				text('data-hint', 'Select one to edit its data, seed and effects in the Inspector', 140, 620, 1000, 26, 400, '#c9d1e6')
+			]),
 			scene(
 				'transitions',
 				'Transitions',
@@ -397,7 +430,7 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 						'#e4d8f5'
 					)
 				],
-				{ transitionIn: { kind: 'cube3d', durationMs: 900 } }
+				{ durationMs: 2000, transitionIn: { kind: 'cube3d', durationMs: 900 } }
 			),
 			scene(
 				'depth',
@@ -410,7 +443,7 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 					text('depth-title', '3D transitions', 140, 200, 600, 72, 700, '#ffffff'),
 					text('depth-list', 'Cube, flip and door: two scenes as cards in perspective, no 3D library', 140, 320, 560, 30, 400, '#f2e3bd')
 				],
-				{ transitionIn: { kind: 'flip3d', durationMs: 900 } }
+				{ durationMs: 2000, transitionIn: { kind: 'flip3d', durationMs: 900 } }
 			),
 			scene(
 				'end',
@@ -421,7 +454,7 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 					text('end-title', 'Made with CanvasForge', 140, 340, 1000, 64, 700, '#ffffff', 'center'),
 					text('end-hint', 'Select a scene and change its Transition in, direction and easing in the Inspector', 140, 440, 1000, 28, 400, '#c9d1e6', 'center')
 				],
-				{ transitionIn: { kind: 'door3d', durationMs: 1000 } }
+				{ durationMs: 2000, transitionIn: { kind: 'door3d', durationMs: 1000 } }
 			)
 		],
 		// CF-304: a soft music bed under the whole demo, fading in over 2 s and out over the last 3 s.

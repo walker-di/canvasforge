@@ -1,7 +1,7 @@
 // createNodeRasterizer (CF-207): one node drawn alone so that a node-local box fills a PNG, the
 // renderer reused across calls without keeping textures alive, and a clean `destroy` that leaves
 // other live renderers drawing.
-import type { CFDocument, ImageNode } from '@canvasforge/core';
+import type { CFDocument, ImageNode, ProceduralNode } from '@canvasforge/core';
 import { GlobalResourceRegistry } from 'pixi.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createNodeRasterizer, createRenderer, type NodeRasterizer, type PixelData } from '../src/index.js';
@@ -65,6 +65,32 @@ describe('createNodeRasterizer', () => {
 		const padded = await decode(await rasterizer.rasterize(twoTone(), 's', 'g', 0, { x: -5, y: -5, width: 30, height: 20 }));
 		expectPixel(padded, 4, 4, [0, 0, 0, 0]);
 		expectPixel(padded, 14, 20, [255, 0, 0, 255]);
+	});
+
+	it('keeps a procedural node clip window, so its animation starts at the window start as on the stage (CF-307 review)', async () => {
+		const chart: ProceduralNode = {
+			id: 'chart',
+			type: 'procedural',
+			visible: true,
+			locked: false,
+			opacity: 1,
+			transform: { ...identity },
+			width: 20,
+			height: 20,
+			preset: 'bar-chart',
+			seed: 1,
+			params: { values: '1', colors: '#ff0000', gap: 0, radius: 0, axis: 'none', growMs: 1000, staggerMs: 0 },
+			clip: { startMs: 1000, durationMs: 3000 }
+		};
+		const document = doc([scene('s', [chart], { durationMs: 5000 })]);
+		const rasterizer = make();
+		const box = { x: 0, y: 0, width: 20, height: 20 };
+		// Scene time 1000 is the window start: node time 0, so the bar has not grown yet.
+		const start = await decode(await rasterizer.rasterize(document, 's', 'chart', 1000, box));
+		expectPixel(start, 10, 2, [0, 0, 0, 0]);
+		// Scene time 3000 is node time 2000: fully grown.
+		const grown = await decode(await rasterizer.rasterize(document, 's', 'chart', 3000, box));
+		expectPixel(grown, 10, 2, [255, 0, 0, 255]);
 	});
 
 	it('keeps texture counts flat across calls and releases everything on destroy', async () => {

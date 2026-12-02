@@ -14,7 +14,7 @@ for (const warning of warnings) console.warn(warning.nodeId, warning.reason, war
 
 `toSVG` resolves with the markup. `toSVGDetailed` resolves with `{ svg, warnings }`, where `warnings` lists the nodes drawn differently from the document, in document order. Each warning is `{ nodeId, type, reason, message }`, with `reason` one of:
 
-- `not_expressible`: a video, 3D, procedural or chroma-keyed node without `rasterize`, drawn as a placeholder.
+- `not_expressible`: a video, 3D or chroma-keyed node without `rasterize`, drawn as a placeholder.
 - `rasterize_failed`: the callback rejected or did not return a raster `data:` URL, so a placeholder was drawn.
 - `asset_missing`, `asset_unavailable` or `asset_invalid`: a placeholder was drawn. `asset_invalid` also covers an SVG asset that, nested in the export, would go deeper than the 64 levels core `parseXml` reads.
 - `asset_style_dropped`: an SVG asset's `<style>` selector on an id suffix or substring (`[id$=…]`, `[id*=…]`) that could match into the per-node prefix was left out.
@@ -27,7 +27,7 @@ A warning never fails the export. Errors reject with `SvgExportError`, whose `co
 
 - `unknown_scene`.
 - `measurer_required`: the exported layers have text and no `measurer` was passed.
-- `outlines_required`: `textAsPaths` was set and the measurer has no `outline`.
+- `outlines_required`: `textAsPaths` was set, the scene has text (a text node or a bar chart's labels) and the measurer has no `outline`.
 - `invalid_option`: a non-finite `localMs`, a bad `width`/`height`, or a font face that is not a valid `data:` font.
 
 | Option | Default | |
@@ -81,7 +81,8 @@ The exporter uses the renderer's own maths (core `shapeVertices`, `linearGradien
   - `drop_shadow` is a blurred, offset and tinted copy under the source.
   - The filter region is the content bounds padded by 3 sigma per blur plus the shadow offsets and a margin, in user space, so nothing is clipped.
   - The renderer blurs along the output axes (`strength × |(a, c)|` horizontally, `× |(b, d)|` vertically). That is the node's own px for a similarity (rotation and uniform scale). Otherwise the filter runs in scene px: the node's `<g>` undoes its groups' transforms, an inner `<g>` carries its world matrix, `stdDeviation` has one value per axis and a drop shadow's offset is turned like the renderer turns it.
-- **Not expressible:** video, 3D and procedural nodes, and any node with a chroma key, are rasterised through `rasterize`, or drawn as the renderer's placeholder (`<g data-canvasforge-placeholder="…">` with a `<title>`) and reported. Audio nodes draw nothing.
+- **Procedural nodes (CF-307):** drawn as vectors from core `proceduralPrimitives(node, localMs)`, the primitives the renderer draws: `<rect>` (with `rx`/`ry`), `<circle>`, `<polyline>` (round caps and joins) and centred `<text>` labels (outlined paths with `textAsPaths`, which then needs an outline measurer and reports missing glyphs as `glyph_missing`), each with its colour's alpha times the node's. Particles and chart labels are clipped to the node box with a `<clipPath>`, as the renderer masks them. `documentFontFaces({ sceneId })` includes the labels' font. Parity with the renderer is tested with SSIM.
+- **Not expressible:** video and 3D nodes, and any node with a chroma key, are rasterised through `rasterize`, or drawn as the renderer's placeholder (`<g data-canvasforge-placeholder="…">` with a `<title>`) and reported. Audio nodes draw nothing.
 
 ### Blur sigma
 

@@ -1,9 +1,29 @@
 // Default elements of the Elements panel (CF-208): pure node factories, sized and coloured for the
 // scene they go into. The editor inserts them (`Editor.insertElement`) as one undoable step.
-import { parseHexColor, type AudioNode, type CFDocument, type ImageNode, type Node, type VideoNode, type NodeTransform, type PathNode, type ShapeNode, type TextNode } from '@canvasforge/core';
+import {
+	defaultProceduralParams,
+	parseHexColor,
+	seedFromString,
+	type AudioNode,
+	type CFDocument,
+	type ImageNode,
+	type Node,
+	type VideoNode,
+	type NodeTransform,
+	type PathNode,
+	type ProceduralNode,
+	type ShapeNode,
+	type TextNode
+} from '@canvasforge/core';
 
-/** Element kinds the Elements panel inserts without a file. Lines and arrows are `path` nodes. */
-export const ELEMENT_KINDS = ['rect', 'ellipse', 'polygon', 'star', 'line', 'arrow', 'text'] as const;
+/**
+ * Element kinds the Elements panel inserts without a file. Lines and arrows
+ * are `path` nodes; `chart`, `particles` and `spectrum` are procedural nodes
+ * (CF-307: presets `bar-chart`, `particles`, `spectrum`).
+ */
+export const ELEMENT_KINDS = ['rect', 'ellipse', 'polygon', 'star', 'line', 'arrow', 'text', 'chart', 'particles', 'spectrum'] as const;
+/** The procedural element kinds and the preset each inserts. */
+export const PROCEDURAL_ELEMENT_PRESETS = Object.freeze({ chart: 'bar-chart', particles: 'particles', spectrum: 'spectrum' } as const);
 /** See {@link ELEMENT_KINDS}. */
 export type ElementKind = (typeof ELEMENT_KINDS)[number];
 
@@ -55,7 +75,11 @@ export function inkFor(background: string): string {
  * the scene: shapes are a quarter of the shorter side (rectangles 1.5 times
  * as wide), lines and arrows a third of the width, text half the width with a
  * size of one twelfth of the height (16..96 px). Every value is valid for the
- * document schema. Pure.
+ * document schema. Procedural kinds (CF-307) get their preset's documented
+ * defaults, a seed derived from `id` and colours that show on the
+ * background: a chart (two thirds of the shorter side tall, 1.4 times as
+ * wide) with five labelled bars in the document's first font, particles in a
+ * square of the same height, a spectrum 1.6 times as wide and 0.6 times as tall. Pure.
  */
 export function createElement(
 	kind: ElementKind,
@@ -122,6 +146,26 @@ export function createElement(
 				}
 			};
 			return text;
+		}
+		case 'chart':
+		case 'particles':
+		case 'spectrum': {
+			const preset = PROCEDURAL_ELEMENT_PRESETS[kind];
+			const side = Math.max(16, Math.round((Math.min(scene.width, scene.height) * 2) / 3));
+			const width = kind === 'particles' ? side : Math.round(side * (kind === 'chart' ? 1.4 : 1.6));
+			const height = kind === 'spectrum' ? Math.max(16, Math.round(side * 0.6)) : side;
+			const params = defaultProceduralParams(preset);
+			const light = inkFor(scene.background) === DARK_INK;
+			if (kind === 'chart') {
+				params['labels'] = 'A, B, C, D, E';
+				params['font'] = defaults.fontFamily ?? scene.fonts?.[0]?.family ?? 'sans-serif';
+				params['labelColor'] = defaults.textFill ?? ink;
+				params['labelSize'] = Math.min(200, Math.max(10, Math.round(side / 16)));
+			} else if (kind === 'particles' && light) {
+				params['colors'] = '#4f6bed, #22b8a7, #f2a93b';
+			}
+			const node: ProceduralNode = { ...base, type: 'procedural', transform: at(width, height), width, height, preset, seed: seedFromString(id), params };
+			return node;
 		}
 	}
 }

@@ -91,7 +91,7 @@ describe('toSVG snapshots (one per node type and feature)', () => {
 		expect(await toSVG(document, 's1', { measurer, localMs: 0 })).not.toContain('<text');
 	});
 
-	it('placeholders: labelled, titled and reported for video, 3D, procedural and chroma-keyed nodes; audio skipped', async () => {
+	it('placeholders: labelled, titled and reported for video and chroma-keyed nodes; audio skipped', async () => {
 		const base = { visible: true, locked: false, opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 } };
 		const nodes = [
 			{ ...base, id: 'vid', type: 'video', assetId: 'v', width: 40, height: 30, trimInMs: 0, playbackRate: 1, loop: false, volume: 1, muted: true },
@@ -108,6 +108,46 @@ describe('toSVG snapshots (one per node type and feature)', () => {
 		expect(svg).not.toContain('snd');
 		expectSafe(svg);
 		expect(svg).toMatchSnapshot();
+	});
+
+	it('procedural nodes (CF-307): vector shapes from the shared primitives, deterministic, particles clipped to the box', async () => {
+		const base = { visible: true, locked: false, opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 } };
+		const nodes = [
+			{ ...base, id: 'chart', type: 'procedural', width: 120, height: 80, preset: 'bar-chart', seed: 1, params: { values: '1, 3, 2', labels: 'a, b, c', growMs: 0 } },
+			{ ...base, id: 'dots', type: 'procedural', width: 60, height: 60, preset: 'particles', seed: 2, params: { count: 12 }, opacity: 0.5 },
+			{ ...base, id: 'bars', type: 'procedural', width: 80, height: 40, preset: 'spectrum', seed: 3, params: { bars: 4, shape: 'bars' } },
+			{ ...base, id: 'wave', type: 'procedural', width: 80, height: 40, preset: 'spectrum', seed: 3, params: { bars: 4, shape: 'wave' } }
+		] as unknown as Node[];
+		const document = single(nodes, {}, { durationMs: 3000 });
+		const { svg, warnings } = await toSVGDetailed(document, 's1', { measurer, localMs: 1500 });
+		expect(warnings).toEqual([]);
+		expect(svg).not.toContain('data-canvasforge-placeholder');
+		expect(svg.match(/<rect /gu)!.length).toBeGreaterThanOrEqual(3 + 1 + 4);
+		expect(svg).toContain('<circle ');
+		expect(svg).toContain('<polyline ');
+		expect(svg).toMatch(/<text [^>]*text-anchor="middle"[^>]*>a<\/text>/u);
+		expect(svg).toMatch(/<clipPath id="[^"]+" clipPathUnits="userSpaceOnUse"><rect width="60" height="60"\/><\/clipPath>/u);
+		// The labelled chart is clipped too (a label wider than its slot stays in the box), the spectra are not.
+		expect(svg).toMatch(/<clipPath id="[^"]+" clipPathUnits="userSpaceOnUse"><rect width="120" height="80"\/><\/clipPath>/u);
+		expect(svg.match(/<clipPath /gu)).toHaveLength(2);
+		expect(svg).toMatch(/clip-path="url\(#[^)]+\)"/u);
+		expectSafe(svg);
+		expect(await toSVG(document, 's1', { measurer, localMs: 1500 })).toBe(svg);
+		expect(await toSVG(document, 's1', { measurer, localMs: 400 })).not.toBe(svg);
+		expect(svg).toMatchSnapshot();
+	});
+
+	it('procedural nodes: empty or zero-size nodes draw nothing', async () => {
+		const base = { visible: true, locked: false, opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 } };
+		const nodes = [
+			{ ...base, id: 'empty', type: 'procedural', width: 120, height: 80, preset: 'bar-chart', seed: 1, params: { values: '' } },
+			{ ...base, id: 'flat', type: 'procedural', width: 0, height: 60, preset: 'particles', seed: 2, params: {} }
+		] as unknown as Node[];
+		const { svg, warnings } = await toSVGDetailed(single(nodes), 's1', { measurer });
+		expect(warnings).toEqual([]);
+		// Only the scene background is drawn.
+		expect(svg.match(/<(rect|circle|polyline|text) /gu)).toHaveLength(1);
+		expectSafe(svg);
 	});
 
 	it('rasterize: the callback draws non-expressible nodes over their box; failures fall back to placeholders', async () => {
@@ -450,6 +490,19 @@ describe('documentFontFaces', () => {
 		const svg = await toSVG(document, 's1', { measurer, fontFaces: all });
 		expect(svg.match(/@font-face/gu)).toHaveLength(2);
 	});
+
+	it('includes the label font of a scene bar chart (CF-307 review), as the renderer loads it', async () => {
+		const chart = (labels: string): Node =>
+			({ id: 'c', type: 'procedural', visible: true, locked: false, opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 }, width: 120, height: 80, preset: 'bar-chart', seed: 1, params: { values: '1, 2', labels, font: 'Mono', growMs: 0 } }) as Node;
+		const document = single([chart('A, B')], fonts);
+		const faces = await documentFontFaces(document, { sceneId: 's1', loadAsset: async () => woff2 });
+		expect(faces.map((face) => face.family)).toEqual(['Mono']);
+		// No labels drawn: the font is not needed.
+		expect(await documentFontFaces(single([chart('')], fonts), { sceneId: 's1', loadAsset: async () => woff2 })).toEqual([]);
+		const svg = await toSVG(document, 's1', { fontFaces: faces });
+		expect(svg).toContain('@font-face');
+		expect(svg).toContain('font-family="&quot;Mono&quot;, sans-serif"');
+	});
 });
 
 describe('compositing as the renderer does it (CF-207 review)', () => {
@@ -568,6 +621,25 @@ describe('textAsPaths with the OpenType measurer', () => {
 		const emoji = await toSVGDetailed(single([textNode('t', 'Hi 😀👍🏽 ok', { fontSize: 32 }, { width: 300 })]), 's1', { measurer: outlineMeasurer, textAsPaths: true });
 		expect(emoji.warnings.map((warning) => [warning.nodeId, warning.reason])).toEqual([['t', 'glyph_missing']]);
 		expect(emoji.warnings[0]?.message).toContain('U+1F600, U+1F44D, U+1F3FD');
+		expectSafe(emoji.svg);
+	});
+
+	it('outlines bar-chart labels too: an outline measurer is required and missing glyphs are reported (CF-307 review)', async () => {
+		const chart = (labels: string): Node =>
+			({ id: 'c', type: 'procedural', visible: true, locked: false, opacity: 1, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 }, width: 120, height: 80, preset: 'bar-chart', seed: 1, params: { values: '1, 2', labels, font: 'Inter', growMs: 0 } }) as Node;
+		const labelled = single([chart('a, b')]);
+		await expect(toSVGDetailed(labelled, 's1', { textAsPaths: true })).rejects.toMatchObject({ code: 'outlines_required' });
+		await expect(toSVGDetailed(labelled, 's1', { textAsPaths: true, measurer })).rejects.toMatchObject({ code: 'outlines_required' });
+		// Without textAsPaths labels are <text> and need no measurer; without labels nothing is required.
+		expect((await toSVGDetailed(labelled, 's1')).svg).toContain('<text ');
+		expect((await toSVGDetailed(single([chart('')]), 's1', { textAsPaths: true })).warnings).toEqual([]);
+		const outlined = await toSVGDetailed(labelled, 's1', { textAsPaths: true, measurer: outlineMeasurer });
+		expect(outlined.warnings).toEqual([]);
+		expect(outlined.svg).not.toContain('<text');
+		expect(outlined.svg).toMatch(/<path d="M/u);
+		const emoji = await toSVGDetailed(single([chart('a, 😀')]), 's1', { textAsPaths: true, measurer: outlineMeasurer });
+		expect(emoji.warnings.map((warning) => [warning.nodeId, warning.reason])).toEqual([['c', 'glyph_missing']]);
+		expect(emoji.warnings[0]?.message).toContain('U+1F600');
 		expectSafe(emoji.svg);
 	});
 

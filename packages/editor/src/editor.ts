@@ -16,6 +16,12 @@ import {
 	type ColorVarSlot,
 	type VariableDef,
 	addFilter as coreAddFilter,
+	addEffect as coreAddEffect,
+	setEffects as coreSetEffects,
+	updateEffect as coreUpdateEffect,
+	removeEffect as coreRemoveEffect,
+	type EffectRef,
+	type ProceduralNode,
 	addImage as coreAddImage,
 	addVideo as coreAddVideo,
 	addAudio as coreAddAudio,
@@ -389,7 +395,7 @@ export interface SvgExportInput {
 	measurer: TextMeasurer;
 	/** Asset bytes through the editor's loader (`data:` URLs decoded locally); the exporter fetches nothing itself. */
 	loadAsset: (asset: AssetRef) => Promise<Uint8Array>;
-	/** Draws a node SVG cannot express (video, 3D, procedural, chroma key) as a PNG `data:` URL, with renderer-pixi `createNodeRasterizer`. */
+	/** Draws a node SVG cannot express (video, 3D, chroma key, a chroma-keyed procedural node included) as a PNG `data:` URL, with renderer-pixi `createNodeRasterizer`. */
 	rasterize: (nodeId: string, request: { sceneId: string; localMs: number; box: RasterBox }) => Promise<string>;
 }
 
@@ -585,6 +591,37 @@ export interface EditorCommands extends SceneCommands {
 	updateFilter(nodeId: string, index: number, patch: Record<string, unknown>): void;
 	/** Remove filter `index` (core `removeFilter`, label `remove-filter`). @throws CommandError `not_found`. */
 	removeFilter(nodeId: string, index: number): void;
+	/** Replace a node's preset effects (core `setEffects`, label `set-effects`; `[]` removes the key; used to reorder). @throws CommandError `not_found` / `invalid` (core `effectIssues`). */
+	setEffects(nodeId: string, effects: readonly EffectRef[]): void;
+	/** Insert an effect (core `addEffect`, label `add-effect`; default at the end). @returns Its index. @throws CommandError `not_found` / `invalid`. */
+	addEffect(nodeId: string, effect: EffectRef, index?: number): number;
+	/** Merge fields into effect `index` (core `updateEffect`, label `update-effect`, coalescing per effect; `undefined` restores a default). @throws CommandError `not_found` / `invalid`. */
+	updateEffect(nodeId: string, index: number, patch: Partial<Record<keyof EffectRef, unknown>>): void;
+	/** Remove effect `index` (core `removeEffect`, label `remove-effect`). @throws CommandError `not_found`. */
+	removeEffect(nodeId: string, index: number): void;
+	/**
+	 * Set procedural parameters (CF-307) on a procedural node: `patch` keys are
+	 * merged into `params` (`undefined` removes one, so its default applies),
+	 * the written keys checked with core `proceduralParamIssues` (older params
+	 * the node was loaded with are kept as they are). Label
+	 * `set-procedural`, target `"<nodeId>:params.<keys>"`, so repeated edits of
+	 * one field (a colour drag, typing) coalesce into one undo step.
+	 * @throws CommandError `not_found` / `invalid` (not a procedural node, or a bad value).
+	 */
+	setProceduralParams(nodeId: string, patch: Readonly<Record<string, number | string | undefined>>): void;
+	/**
+	 * Change a procedural node's preset (CF-307): its params are reset to the
+	 * new preset's defaults (an empty record). Label `set-procedural-preset`.
+	 * @throws CommandError `not_found` / `invalid`.
+	 */
+	setProceduralPreset(nodeId: string, preset: ProceduralNode['preset']): void;
+	/**
+	 * Set a procedural node's `seed` (an integer; label `set-procedural-seed`).
+	 * Edits coalesce per node (typing, stepping) unless `coalesce` is false, as
+	 * for a Reseed button, which is always its own undo step.
+	 * @throws CommandError `not_found` / `invalid`.
+	 */
+	setProceduralSeed(nodeId: string, seed: number, options?: { coalesce?: boolean }): void;
 	/** Mask nodes with a shape or path of the same scene (core `setMask`, label `set-mask`). @throws CommandError `not_found` / `invalid` (core `maskBlocker`). */
 	setMask(nodeIds: string | readonly string[], targetId: string, options?: { inverse?: boolean }): void;
 	/** Remove the masks of nodes (core `clearMask`, label `clear-mask`). @throws CommandError `not_found`. */
@@ -2177,6 +2214,13 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		}
 	};
 
+	function requireProcedural(nodeId: string): ProceduralNode {
+		const node = findNode(store.get(), nodeId)?.node;
+		if (!node) throw new CommandError('not_found', `node "${nodeId}" not found`);
+		if (node.type !== 'procedural') throw new CommandError('invalid', `node "${nodeId}" is not a procedural node`);
+		return node;
+	}
+
 	const commands: EditorCommands = {
 		addScene() {
 			assertAlive();
@@ -2240,6 +2284,50 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			assertAlive();
 			cancelDrag();
 			coreRemoveFilter(store, nodeId, index);
+		},
+		setEffects(nodeId, effects) {
+			assertAlive();
+			cancelDrag();
+			coreSetEffects(store, nodeId, effects);
+		},
+		addEffect(nodeId, effect, index) {
+			assertAlive();
+			cancelDrag();
+			return coreAddEffect(store, nodeId, effect, index);
+		},
+		updateEffect(nodeId, index, patch) {
+			assertAlive();
+			cancelDrag();
+			coreUpdateEffect(store, nodeId, index, patch);
+		},
+		removeEffect(nodeId, index) {
+			assertAlive();
+			cancelDrag();
+			coreRemoveEffect(store, nodeId, index);
+		},
+		setProceduralParams(nodeId, patch) {
+			assertAlive();
+			cancelDrag();
+			requireProcedural(nodeId);
+			const keys = Object.keys(patch).sort();
+			if (keys.length === 0) return;
+			coreSetNodesProps(store, [{ id: nodeId, patch: { params: { ...patch } } }], { label: 'set-procedural', target: `${nodeId}:params.${keys.join(',')}` });
+		},
+		setProceduralPreset(nodeId, preset) {
+			assertAlive();
+			cancelDrag();
+			const node = requireProcedural(nodeId);
+			if (node.preset === preset) return;
+			// Every old key removed: setNodesProps merges records one level deep.
+			const params: Record<string, undefined> = {};
+			for (const key of Object.keys(node.params)) params[key] = undefined;
+			coreSetNodesProps(store, [{ id: nodeId, patch: { preset, params } }], { label: 'set-procedural-preset' });
+		},
+		setProceduralSeed(nodeId, seed, options = {}) {
+			assertAlive();
+			cancelDrag();
+			requireProcedural(nodeId);
+			coreSetNodesProps(store, [{ id: nodeId, patch: { seed } }], options.coalesce === false ? { label: 'set-procedural-seed' } : { label: 'set-procedural-seed', target: `${nodeId}:seed` });
 		},
 		setMask(nodeIds, targetId, options = {}) {
 			assertAlive();

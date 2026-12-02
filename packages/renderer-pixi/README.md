@@ -57,7 +57,7 @@ An `svg` node draws its asset's markup after core's `sanitizeSvg` (allow-list; s
 `@canvasforge/exporter-svg`'s `toSVG` draws a scene as SVG markup with the renderer's own maths. The geometry and colour helpers (`shapeVertices`, `clampCornerRadius`, `linearGradientLine`, `cameraTransform`, `parseHexColor`, `sanitizeFontFamily`) now live in `@canvasforge/core` and are re-exported here under their old names. In a browser, two pieces of this package complete the exporter:
 
 - `createCanvasMeasurer()` is the text measurer to pass as `toSVG`'s `measurer`. It is the renderer's default measurer, so lines break as on the stage. Pass the same instance the renderer uses.
-- `createNodeRasterizer({ assets, fonts?, measurer?, resolution? })` is the `rasterize` callback for nodes SVG cannot express (video, 3D and procedural nodes, any chroma key). `rasterize(doc, sceneId, nodeId, localMs, box)` draws the node alone over a transparent background, without its transform, opacity, blend mode, mask, clip window and effects (the SVG applies those) but with its filters, so that the node-local `box` fills the image. It resolves with a PNG `data:` URL at `resolution` (default 2) device px per node px, capped at 4096 px per side. One renderer is created on the first call and reused, resized per node. Between calls it holds no texture, and `stats()` shows its counters. `destroy()` releases it, and later calls reject. Calls are serialised.
+- `createNodeRasterizer({ assets, fonts?, measurer?, resolution? })` is the `rasterize` callback for nodes SVG cannot express (video and 3D nodes, any chroma key). `rasterize(doc, sceneId, nodeId, localMs, box)` draws the node alone over a transparent background, without its transform, opacity, blend mode, mask, clip window and effects (the SVG applies those) but with its filters, so that the node-local `box` fills the image. It resolves with a PNG `data:` URL at `resolution` (default 2) device px per node px, capped at 4096 px per side. One renderer is created on the first call and reused, resized per node. Between calls it holds no texture, and `stats()` shows its counters. `destroy()` releases it, and later calls reject. Calls are serialised.
 
 ```ts
 const rasterizer = createNodeRasterizer({ assets, measurer });
@@ -70,6 +70,10 @@ try {
 	rasterizer.destroy();
 }
 ```
+
+## Procedural nodes (CF-307)
+
+A procedural node is one `Graphics` (plus pooled label `Text`s for a bar chart), cleared and refilled from core `proceduralPrimitives(node, localMs)` whenever the node's time changes, so seeking backwards or out of order draws exactly what a cold render of that time draws. Opacity, blend mode, filters, masks, clip windows and effects apply as on any node. Particles and a labelled chart (a label can be wider than its bar) are masked to the node box (core `proceduralClipsToBox`). `createNodeRasterizer` keeps a procedural node's clip window, so a rasterised node (a chroma-keyed one in an SVG export) animates from the window start as on the stage. A chart's label font is requested from the font loader on `prepare`. The 3D placeholder still applies to `model3d` nodes.
 
 ## Video (CF-303)
 

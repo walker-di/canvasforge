@@ -7,6 +7,7 @@ import {
 	CommandError,
 	EASING_PRESETS,
 	MAX_FILTER_BLUR,
+	effectSpans,
 	isAnimated,
 	sampleNumber,
 	type AnimatableProperty,
@@ -15,6 +16,7 @@ import {
 	type AudioTrack,
 	type CFDocument,
 	type Easing,
+	type EffectSpan,
 	type Filter,
 	type Keyframe,
 	type Node,
@@ -98,6 +100,13 @@ export interface TimelineNodeRow {
 	readonly keyframeTimes: readonly number[];
 	/** Whether the property rows are listed (only meaningful with `properties`). */
 	readonly expanded: boolean;
+	/**
+	 * Where the node's preset effects act (CF-307, core `effectSpans`): one
+	 * span per effect, scene-local ms inside the window, for the thin bands
+	 * the timeline draws under a clip bar. Empty without effects; the same
+	 * array for the same node and scene duration.
+	 */
+	readonly effects: readonly EffectSpan[];
 	/** Locked itself or by its layer or a group above it: not editable. */
 	readonly locked: boolean;
 	/** Hidden itself or by its layer or a group above it. */
@@ -256,6 +265,19 @@ function sameRow(a: TimelineRow, b: TimelineRow): boolean {
 	return true;
 }
 
+const NO_EFFECTS: readonly EffectSpan[] = Object.freeze([]);
+const spanCache = new WeakMap<Node, { duration: number; spans: readonly EffectSpan[] }>();
+
+/** core `effectSpans`, memoised per node and scene duration (so unchanged rows keep their identity). */
+function effectSpansOf(node: Node, duration: number): readonly EffectSpan[] {
+	if (!node.effects || node.effects.length === 0) return NO_EFFECTS;
+	const hit = spanCache.get(node);
+	if (hit && hit.duration === duration) return hit.spans;
+	const spans = Object.freeze(effectSpans(node, duration));
+	spanCache.set(node, { duration, spans });
+	return spans;
+}
+
 /**
  * The rows of the tracks view for scene `sceneId`, top to bottom: every node
  * in layer order (the top-most layer first, each layer's and group's
@@ -315,6 +337,7 @@ export function timelineRows(doc: CFDocument, sceneId: string, expanded: Readonl
 				properties: info.properties,
 				keyframeTimes: info.times,
 				expanded: open,
+				effects: effectSpansOf(node, duration),
 				locked: nodeLocked,
 				hidden: nodeHidden,
 				guide,

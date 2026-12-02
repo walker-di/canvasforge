@@ -13,7 +13,7 @@
  * node through the same code, so the stage, `toSVG` and the server agree.
  */
 import { isColor } from '../schema.js';
-import type { CFDocument, Layer, Node, Scene, TextNode, TextRun, VariableDef } from '../types.js';
+import type { CFDocument, Layer, Node, ProceduralNode, Scene, TextNode, TextRun, VariableDef } from '../types.js';
 
 /**
  * Deep copy of JSON-like document data (plain objects, arrays, primitives).
@@ -74,6 +74,45 @@ export function placeholderNames(text: string): string[] {
 	return [...text.matchAll(PLACEHOLDER)].map((match) => match[1]!);
 }
 
+/** Longest string parameter of a procedural node (the schema's limit). */
+const MAX_PARAM_LENGTH = 500;
+
+/**
+ * Replace `{{ name }}` placeholders in the string parameters of a procedural
+ * node (CF-307: a bar chart's `values` or `labels` may name a text
+ * variable). `replace(name, raw)` returns the new text of one placeholder or
+ * `undefined` to keep it. Returns the new params, or `undefined` when nothing
+ * changed; the input is not modified. Results may be longer than the schema
+ * allows: callers check.
+ */
+export function replaceParamPlaceholders(
+	params: ProceduralNode['params'],
+	replace: (name: string, raw: string) => string | undefined
+): Record<string, number | string> | undefined {
+	let out: Record<string, number | string> | undefined;
+	for (const [key, value] of Object.entries(params)) {
+		if (typeof value !== 'string' || !value.includes('{{')) continue;
+		let changed = false;
+		const next = value.replace(PLACEHOLDER, (raw: string, name: string) => {
+			const replacement = replace(name, raw);
+			if (replacement === undefined) return raw;
+			changed = true;
+			return replacement;
+		});
+		if (!changed) continue;
+		out ??= { ...params };
+		Object.defineProperty(out, key, { value: next, enumerable: true, writable: true, configurable: true });
+	}
+	return out;
+}
+
+/** Names of the `{{ name }}` placeholders in the string parameters of a procedural node, in key order. */
+export function paramPlaceholderNames(params: ProceduralNode['params']): string[] {
+	const out: string[] = [];
+	for (const value of Object.values(params)) if (typeof value === 'string') out.push(...placeholderNames(value));
+	return out;
+}
+
 function* walk(nodes: readonly Node[]): Generator<Node> {
 	for (const node of nodes) {
 		yield node;
@@ -89,7 +128,7 @@ function* allNodes(doc: CFDocument): Generator<Node> {
 
 /** How often a document uses one variable name, per kind of use. */
 export interface VariableUses {
-	/** `{{ name }}` placeholders in text nodes (each occurrence counts). */
+	/** `{{ name }}` placeholders in text nodes and in procedural string parameters (CF-307) (each occurrence counts). */
 	text: number;
 	/** Image nodes whose `assetId` is `{ var: name }`. */
 	image: number;
@@ -116,6 +155,8 @@ export function templateVariableUses(doc: CFDocument): Map<string, VariableUses>
 			for (const name of placeholderNames(node.text)) entry(name).text++;
 		} else if (node.type === 'image' && typeof node.assetId !== 'string') {
 			entry(node.assetId.var).image++;
+		} else if (node.type === 'procedural') {
+			for (const name of paramPlaceholderNames(node.params)) entry(name).text++;
 		}
 		if ((node.type === 'shape' || node.type === 'path' || node.type === 'text') && node.colorVars) {
 			for (const name of Object.values(node.colorVars)) if (typeof name === 'string') entry(name).color++;
@@ -233,6 +274,17 @@ function textValue(context: ResolveContext, name: string): string | undefined {
 	return given(context.values, name) ?? def?.default;
 }
 
+/**
+ * Text of a placeholder in a procedural parameter: like {@link textValue},
+ * but the template view (`values === null`) uses the default too, since a
+ * chart cannot draw a placeholder. `undefined` keeps it verbatim.
+ */
+function paramValue(context: ResolveContext, name: string): string | undefined {
+	const def = declared(context.doc, name);
+	if (def && def.type !== 'text') return undefined;
+	return given(context.values, name) ?? def?.default;
+}
+
 function colorValue(context: ResolveContext, name: string, nodeId: string): string | undefined {
 	const def = declared(context.doc, name);
 	if (!def || def.type !== 'color') {
@@ -293,6 +345,14 @@ function resolveOwn(node: Node, context: ResolveContext): Node {
 	} else if (node.type === 'image' && typeof node.assetId !== 'string') {
 		const assetId = imageValue(context, node.assetId.var, node.id);
 		if (assetId !== undefined) out = { ...node, assetId };
+	} else if (node.type === 'procedural') {
+		const params = replaceParamPlaceholders(node.params, (name) => paramValue(context, name));
+		if (params) {
+			const long = Object.entries(params).find(([, value]) => typeof value === 'string' && value.length > MAX_PARAM_LENGTH);
+			if (long) {
+				if (context.strict) throw new TemplateError('bad_value', `parameter "${long[0]}" of node "${node.id}" would be ${String(long[1]).length} characters (max ${MAX_PARAM_LENGTH})`);
+			} else out = { ...node, params };
+		}
 	} else if ((node.type === 'shape' || node.type === 'path') && node.colorVars) {
 		const fillName = node.colorVars.fill;
 		const strokeName = node.colorVars.stroke;

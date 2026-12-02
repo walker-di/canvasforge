@@ -40,8 +40,17 @@ scene and the document when nothing is selected.
   volume and fade in/out (a selection of audio and video nodes shows the
   Video section, whose shared fields edit both).
 
-3D and animation (keyframe list, effects) sections are not part of this
-release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
+- Procedural elements (CF-307), one at a time: kind (bar chart, particles,
+  spectrum; another kind starts from its defaults), seed with Reseed, and
+  every documented parameter of the kind (numbers within their ranges,
+  colours, choices, the label font, and comma lists of values, labels or
+  colours that are checked before they are written). One undo step per edit.
+- Effects (CF-307), one element at a time: add, remove, reorder and edit
+  preset effects (phase, effect (only those the phase draws), duration or
+  loop period, delay, amount within the effect's range); one undo step per
+  edit, shown on the stage at the playhead.
+
+The 3D section is not part of this release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 -->
 <script lang="ts">
 	import {
@@ -49,6 +58,22 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		COLOR_FILTER_RANGES,
 		DIRECTIONAL_TRANSITION_KINDS,
 		EASING_PRESETS,
+		EFFECT_AMOUNT_RANGES,
+		EFFECT_PHASE_PRESETS,
+		MAX_EFFECTS,
+		MAX_EFFECT_MS,
+		MAX_PROCEDURAL_STRING,
+		PROCEDURAL_PARAMS,
+		PROCEDURAL_PRESETS,
+		effectAmount,
+		effectDuration,
+		nextSeed,
+		proceduralParam,
+		proceduralParamIssue,
+		splitProceduralList,
+		type EffectRef,
+		type ProceduralNode,
+		type ProceduralParamSpec,
 		FILTER_TYPES,
 		FPS_VALUES,
 		MAX_CANVAS_SIDE,
@@ -108,7 +133,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	import NumberField from './NumberField.svelte';
 	import SvgColors from './SvgColors.svelte';
 	import { useEditor } from './context.js';
-	import { formatMessage, resolveMessages, type MessageOverrides, type TransitionKind } from './messages.js';
+	import { formatMessage, resolveMessages, type MessageOverrides, type ProceduralOptionName, type ProceduralParamName, type TransitionKind } from './messages.js';
 
 	interface Props {
 		/** The editor; default the one from `useEditor()`. */
@@ -186,7 +211,8 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			/** Only audio selected: nothing is drawn, so the visual parts (opacity, blend, transform, filters, mask) are left out. */
 			onlyAudio: types.size === 1 && types.has('audio'),
 			svg: types.has('svg'),
-			text: types.has('text')
+			text: types.has('text'),
+			procedural: types.has('procedural')
 		};
 	});
 
@@ -250,6 +276,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	function nodeName(node: Node | undefined): string {
 		if (!node) return '';
 		if (node.name) return node.name;
+		if (node.type === 'procedural') return m.proceduralPresets[node.preset] ?? m.nodeTypes.procedural;
 		return node.type === 'shape' ? m.elementKinds[node.shape] : m.nodeTypes[node.type];
 	}
 
@@ -261,13 +288,14 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		return formatMessage(m.invalidNumber, { label });
 	}
 
-	/** Commit a text field on change; Escape puts the document's value back. */
-	function textKeydown(event: KeyboardEvent, current: string): void {
+	/** Commit a text field on change; Escape puts the document's value back (and `reverted` clears the field's error). */
+	function textKeydown(event: KeyboardEvent, current: string, reverted?: () => void): void {
 		const input = event.currentTarget as HTMLInputElement;
 		if (event.key === 'Escape' && input.value !== current) {
 			event.preventDefault();
 			event.stopPropagation();
 			input.value = current;
+			reverted?.();
 		} else if (event.key === 'Enter') {
 			input.blur();
 		}
@@ -465,6 +493,11 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	const filtersLocked = $derived(single ? isLocked(single.id) : true);
 	let newFilter: Filter['type'] = $state('blur');
 	let matrixInvalid: number | null = $state(null);
+	/** Per procedural list field (CF-307) whose last entry was rejected: its localised message (the rejected text stays in the field). */
+	let listInvalid: Record<string, string> = $state({});
+	/** The phase and preset of the next effect Add effect makes (CF-307); back to In / Fade for another selection. */
+	let newEffectPhase: EffectRef['phase'] = $state('in');
+	let newEffectPreset: EffectRef['preset'] = $state('fade');
 
 	// Drop invalid entries of the dash and matrix fields when the inspected selection changes.
 	$effect.pre(() => {
@@ -472,6 +505,9 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		untrack(() => {
 			dashInvalid = false;
 			matrixInvalid = null;
+			listInvalid = {};
+			newEffectPhase = 'in';
+			newEffectPreset = 'fade';
 		});
 	});
 
@@ -553,6 +589,115 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 
 	function filterNumbersOf(filter: Filter): readonly FilterNumber[] {
 		return filter.type === 'color' || filter.type === 'drop_shadow' || filter.type === 'chroma_key' ? filterNumbers[filter.type] : [];
+	}
+
+	// Procedural (CF-307) ------------------------------------------------------
+
+	/** Parameters shown in percent (stored as 0..1 shares). */
+	const PERCENT_PARAMS = new Set(['gap', 'sizeJitter', 'fade', 'minLevel']);
+
+	function paramLabel(key: string): string {
+		return m.proceduralParams[key as ProceduralParamName] ?? key;
+	}
+
+	function optionLabel(option: string): string {
+		return m.proceduralOptions[option as ProceduralOptionName] ?? option;
+	}
+
+	function setParam(node: ProceduralNode, key: string, value: number | string | undefined): void {
+		run(() => editor.commands.setProceduralParams(node.id, { [key]: value }));
+	}
+
+	/** Check a comma list before writing it; a bad one is marked invalid with a localised message and never written. */
+	function setList(node: ProceduralNode, key: string, spec: ProceduralParamSpec, text: string): void {
+		const issue = proceduralParamIssue(spec, text);
+		if (issue !== undefined && spec.type !== 'number' && spec.type !== 'color' && spec.type !== 'choice') {
+			const label = paramLabel(key);
+			const items = splitProceduralList(text).length;
+			const message =
+				text.length > MAX_PROCEDURAL_STRING
+					? formatMessage(m.textTooLong, { label, count: MAX_PROCEDURAL_STRING })
+					: spec.type !== 'text' && items > spec.maxItems
+						? formatMessage(m.tooManyItems, { label, count: spec.maxItems })
+						: spec.type === 'colors'
+							? formatMessage(m.invalidColors, { label })
+							: formatMessage(m.invalidValues, { label });
+			listInvalid = { ...listInvalid, [key]: message };
+			return;
+		}
+		clearListInvalid(key);
+		setParam(node, key, text);
+	}
+
+	/** Drop the error of one list field (an accepted entry, or Escape back to the stored value); the others keep theirs. */
+	function clearListInvalid(key: string): void {
+		if (!Object.hasOwn(listInvalid, key)) return;
+		const next = { ...listInvalid };
+		delete next[key];
+		listInvalid = next;
+	}
+
+	function listHint(spec: ProceduralParamSpec): string {
+		return spec.type === 'colors' ? m.colorsHint : spec.type === 'numbers' ? m.valuesHint : m.labelsHint;
+	}
+
+	/** Families the label font select offers: the document's fonts, the current one and generic families. */
+	function labelFonts(current: string): string[] {
+		return [...new Set([...document.fonts.map((font) => font.family), current, 'sans-serif', 'serif'])];
+	}
+
+	// Effects (CF-307) ---------------------------------------------------------
+
+	const newEffectPresets = $derived(EFFECT_PHASE_PRESETS[newEffectPhase]);
+
+	function effectLabel(effect: EffectRef, index: number): string {
+		return formatMessage(m.effectItem, { number: index + 1, phase: m.effectPhases[effect.phase], effect: m.effectPresets[effect.preset] });
+	}
+
+	function withEffects(action: (id: string) => void): void {
+		const id = single?.id;
+		if (id !== undefined) run(() => action(id));
+	}
+
+	function moveEffect(effects: readonly EffectRef[], index: number, delta: -1 | 1): void {
+		const list = [...effects];
+		const target = index + delta;
+		if (target < 0 || target >= list.length) return;
+		[list[index], list[target]] = [list[target]!, list[index]!];
+		withEffects((id) => editor.commands.setEffects(id, list));
+	}
+
+	function updateEffect(index: number, patch: Partial<Record<keyof EffectRef, unknown>>): void {
+		withEffects((id) => editor.commands.updateEffect(id, index, patch));
+	}
+
+	/** Another phase keeps the preset when that phase draws it (else its first preset) and drops an amount the new preset cannot take. */
+	function setEffectPhase(effect: EffectRef, index: number, phase: EffectRef['phase']): void {
+		const presets = EFFECT_PHASE_PRESETS[phase];
+		const preset = presets.includes(effect.preset) ? effect.preset : presets[0]!;
+		const patch: Partial<Record<keyof EffectRef, unknown>> = { phase, preset };
+		if (preset !== effect.preset) patch.amount = undefined;
+		updateEffect(index, patch);
+	}
+
+	/** Another phase for the next effect: its preset stays when that phase draws it, else the phase's first, so the Effect select never shows a blank. */
+	function setNewEffectPhase(phase: EffectRef['phase']): void {
+		newEffectPhase = phase;
+		const presets = EFFECT_PHASE_PRESETS[phase];
+		if (!presets.includes(newEffectPreset)) newEffectPreset = presets[0]!;
+	}
+
+	function addEffect(): void {
+		const preset = newEffectPresets.includes(newEffectPreset) ? newEffectPreset : newEffectPresets[0]!;
+		withEffects((id) => editor.commands.addEffect(id, { phase: newEffectPhase, preset }));
+	}
+
+	/** Amount field display factor and step per preset. */
+	function amountSpec(preset: EffectRef['preset']): { display: number; step: number } {
+		if (preset === 'fade' || preset === 'zoom') return { display: 100, step: 0.05 };
+		if (preset === 'pulse') return { display: 100, step: 0.01 };
+		if (preset === 'spin') return { display: 1, step: 5 };
+		return { display: 1, step: 1 };
 	}
 
 	// Mask -------------------------------------------------------------------
@@ -1008,7 +1153,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 								aria-invalid={dashInvalid ? 'true' : undefined}
 								aria-errormessage={dashInvalid ? `${uid}-dash-error` : undefined}
 								aria-describedby="{uid}-dash-hint"
-								onkeydown={(event) => textKeydown(event, dash?.value === MIXED ? '' : (dash?.value ?? ''))}
+								onkeydown={(event) => textKeydown(event, dash?.value === MIXED ? '' : (dash?.value ?? ''), () => (dashInvalid = false))}
 								onchange={(event) => setDash(event.currentTarget as HTMLInputElement)}
 							/>
 							<span id="{uid}-dash-hint" class="cf-inspector__hint">{m.dashHint}</span>
@@ -1216,6 +1361,97 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			</section>
 		{/if}
 
+		{#if has.procedural}
+			<section class="cf-inspector__section" aria-labelledby="{uid}-procedural" data-cf-section="procedural">
+				{@render section(m.proceduralSection, 'procedural')}
+				{#if single?.type === 'procedural'}
+					{@const proc = single}
+					{@const locked = playing || isLocked(proc.id)}
+					<div class="cf-inspector__grid">
+						{@render select(
+							m.fieldProceduralPreset,
+							proc.preset,
+							PROCEDURAL_PRESETS.map((preset) => ({ value: preset, label: m.proceduralPresets[preset] })),
+							locked,
+							(preset) => run(() => editor.commands.setProceduralPreset(proc.id, preset))
+						)}
+						<div class="cf-inspector__animatable">
+							<NumberField
+								label={m.fieldSeed}
+								value={proc.seed}
+								min={-2147483648}
+								max={2147483647}
+								step={1}
+								integer
+								disabled={locked}
+								mixedText={m.mixed}
+								invalidText={invalidText(m.fieldSeed)}
+								oncommit={(seed) => run(() => editor.commands.setProceduralSeed(proc.id, seed))}
+							/>
+							<button
+								type="button"
+								class="cf-inspector__button"
+								aria-label={m.reseedLabel}
+								disabled={locked}
+								data-cf-reseed=""
+								onclick={() => run(() => editor.commands.setProceduralSeed(proc.id, nextSeed(proc.seed), { coalesce: false }))}>{m.reseed}</button
+							>
+						</div>
+						{#each Object.entries(PROCEDURAL_PARAMS[proc.preset]) as [key, spec] (`${proc.preset}:${key}`)}
+							{@const label = paramLabel(key)}
+							{@const value = proceduralParam(proc, key)}
+							{#if spec.type === 'number'}
+								<NumberField
+									{label}
+									value={Number(value)}
+									min={spec.min}
+									max={spec.max}
+									step={spec.step}
+									integer={spec.integer ?? false}
+									display={PERCENT_PARAMS.has(key) ? 100 : 1}
+									disabled={locked}
+									mixedText={m.mixed}
+									invalidText={invalidText(label)}
+									oncommit={(next) => setParam(proc, key, next)}
+								/>
+							{:else if spec.type === 'color'}
+								<ColorField {label} value={String(value)} mixedLabel={label} disabled={locked} oninput={(color) => setParam(proc, key, color)} />
+							{:else if spec.type === 'choice'}
+								{@render select(label, String(value), spec.options.map((option) => ({ value: option, label: optionLabel(option) })), locked, (option) => setParam(proc, key, option))}
+							{:else if spec.type === 'text'}
+								{@render select(label, String(value), labelFonts(String(value)).map((family) => ({ value: family, label: family })), locked, (family) => setParam(proc, key, family))}
+							{:else}
+								{@const current = String(value)}
+								{@const invalid = Object.hasOwn(listInvalid, key) ? listInvalid[key] : undefined}
+								<div class="cf-inspector__field cf-inspector__field--wide">
+									<label class="cf-inspector__label" for="{uid}-param-{key}">{label}</label>
+									<input
+										id="{uid}-param-{key}"
+										type="text"
+										class="cf-inspector__text"
+										value={current}
+										disabled={locked}
+										maxlength={MAX_PROCEDURAL_STRING + 100}
+										data-cf-param={key}
+										aria-invalid={invalid !== undefined ? 'true' : undefined}
+										aria-errormessage={invalid !== undefined ? `${uid}-param-${key}-error` : undefined}
+										aria-describedby="{uid}-param-{key}-hint"
+										onkeydown={(event) => textKeydown(event, current, () => clearListInvalid(key))}
+										onchange={(event) => setList(proc, key, spec, (event.currentTarget as HTMLInputElement).value)}
+									/>
+									<span id="{uid}-param-{key}-hint" class="cf-inspector__hint">{listHint(spec)}</span>
+									{#if invalid !== undefined}<span id="{uid}-param-{key}-error" class="cf-inspector__error">{invalid}</span>{/if}
+								</div>
+							{/if}
+						{/each}
+						{#if proc.preset === 'spectrum'}<p class="cf-inspector__note cf-inspector__field--wide">{m.spectrumSynthetic}</p>{/if}
+					</div>
+				{:else}
+					<p class="cf-inspector__note">{m.proceduralOneOnly}</p>
+				{/if}
+			</section>
+		{/if}
+
 		{#if !has.onlyAudio}
 		<section class="cf-inspector__section" aria-labelledby="{uid}-filters" data-cf-section="filters">
 			{@render section(m.filtersSection, 'filters')}
@@ -1319,6 +1555,134 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 					>
 				</div>
 				{#if filters.length >= MAX_FILTERS}<p id="{uid}-filters-full" class="cf-inspector__note">{formatMessage(m.filtersFull, { count: MAX_FILTERS })}</p>{/if}
+			{/if}
+		</section>
+
+		<section class="cf-inspector__section" aria-labelledby="{uid}-effects" data-cf-section="effects">
+			{@render section(m.effectsSection, 'effects')}
+			{#if !single}
+				<p class="cf-inspector__note">{m.effectsOneOnly}</p>
+			{:else}
+				{@const effects = single.effects ?? []}
+				{@const locked = playing || isLocked(single.id)}
+				{@const isText = single.type === 'text'}
+				{#if effects.length === 0}<p class="cf-inspector__note">{m.noEffects}</p>{/if}
+				<ol class="cf-inspector__filters">
+					{#each effects as effect, index (index)}
+						{@const label = effectLabel(effect, index)}
+						{@const range = EFFECT_AMOUNT_RANGES[effect.preset]}
+						{@const amount = amountSpec(effect.preset)}
+						{@const durationLabel = effect.phase === 'loop' ? m.fieldEffectPeriod : m.fieldEffectDuration}
+						<li class="cf-inspector__filter" aria-label={label} data-cf-effect={`${effect.phase}:${effect.preset}`}>
+							<div class="cf-inspector__filter-head">
+								<span class="cf-inspector__filter-name" aria-hidden="true">{label}</span>
+								<button type="button" class="cf-inspector__icon-button" aria-label={formatMessage(m.moveEffectUp, { effect: label })} disabled={locked || index === 0} onclick={() => moveEffect(effects, index, -1)}>↑</button>
+								<button
+									type="button"
+									class="cf-inspector__icon-button"
+									aria-label={formatMessage(m.moveEffectDown, { effect: label })}
+									disabled={locked || index === effects.length - 1}
+									onclick={() => moveEffect(effects, index, 1)}>↓</button
+								>
+								<button
+									type="button"
+									class="cf-inspector__icon-button"
+									aria-label={formatMessage(m.removeEffect, { effect: label })}
+									disabled={locked}
+									onclick={(event) => {
+										withEffects((id) => editor.commands.removeEffect(id, index));
+										void keepFocus(event, () => root?.querySelector<HTMLElement>('[data-cf-new-effect-phase]'));
+									}}>✕</button
+								>
+							</div>
+							<div class="cf-inspector__grid">
+								{@render select(
+									m.fieldEffectPhase,
+									effect.phase,
+									(['in', 'loop', 'out'] as const).map((phase) => ({ value: phase, label: m.effectPhases[phase] })),
+									locked,
+									(phase) => setEffectPhase(effect, index, phase)
+								)}
+								{@render select(
+									m.fieldEffectPreset,
+									effect.preset,
+									EFFECT_PHASE_PRESETS[effect.phase].map((preset) => ({ value: preset, label: m.effectPresets[preset] })),
+									locked,
+									(preset) => updateEffect(index, { preset, amount: undefined })
+								)}
+								<NumberField
+									label={durationLabel}
+									value={effectDuration(effect)}
+									min={0}
+									max={MAX_EFFECT_MS}
+									step={100}
+									integer
+									disabled={locked}
+									mixedText={m.mixed}
+									invalidText={invalidText(durationLabel)}
+									oncommit={(durationMs) => updateEffect(index, { durationMs })}
+								/>
+								<NumberField
+									label={m.fieldEffectDelay}
+									value={effect.delayMs ?? 0}
+									min={0}
+									max={MAX_EFFECT_MS}
+									step={100}
+									integer
+									disabled={locked}
+									mixedText={m.mixed}
+									invalidText={invalidText(m.fieldEffectDelay)}
+									oncommit={(delayMs) => updateEffect(index, { delayMs: delayMs === 0 ? undefined : delayMs })}
+								/>
+								{#if range}
+									<NumberField
+										label={m.fieldEffectAmount}
+										value={effectAmount(effect)}
+										min={range[0]}
+										max={range[1]}
+										step={amount.step}
+										display={amount.display}
+										disabled={locked}
+										mixedText={m.mixed}
+										invalidText={invalidText(m.fieldEffectAmount)}
+										oncommit={(value) => updateEffect(index, { amount: value })}
+									/>
+								{/if}
+								{#if effect.preset === 'typewriter' && !isText}<p class="cf-inspector__note cf-inspector__field--wide">{m.typewriterTextOnly}</p>{/if}
+							</div>
+						</li>
+					{/each}
+				</ol>
+				<div class="cf-inspector__actions">
+					<div class="cf-inspector__field">
+						<label class="cf-inspector__label" for="{uid}-new-effect-phase">{m.fieldEffectPhase}</label>
+						<select
+							id="{uid}-new-effect-phase"
+							class="cf-inspector__select"
+							value={newEffectPhase}
+							disabled={locked || effects.length >= MAX_EFFECTS}
+							data-cf-new-effect-phase=""
+							onchange={(event) => setNewEffectPhase((event.currentTarget as HTMLSelectElement).value as EffectRef['phase'])}
+						>
+							{#each ['in', 'loop', 'out'] as const as phase (phase)}<option value={phase}>{m.effectPhases[phase]}</option>{/each}
+						</select>
+					</div>
+					<div class="cf-inspector__field">
+						<label class="cf-inspector__label" for="{uid}-new-effect-preset">{m.fieldEffectPreset}</label>
+						<select id="{uid}-new-effect-preset" class="cf-inspector__select" bind:value={newEffectPreset} disabled={locked || effects.length >= MAX_EFFECTS} data-cf-new-effect-preset="">
+							{#each newEffectPresets as preset (preset)}<option value={preset}>{m.effectPresets[preset]}</option>{/each}
+						</select>
+					</div>
+					<button
+						type="button"
+						class="cf-inspector__button"
+						disabled={locked || effects.length >= MAX_EFFECTS}
+						aria-describedby={effects.length >= MAX_EFFECTS ? `${uid}-effects-full` : undefined}
+						data-cf-add-effect=""
+						onclick={addEffect}>{m.addEffect}</button
+					>
+				</div>
+				{#if effects.length >= MAX_EFFECTS}<p id="{uid}-effects-full" class="cf-inspector__note">{formatMessage(m.effectsFull, { count: MAX_EFFECTS })}</p>{/if}
 			{/if}
 		</section>
 

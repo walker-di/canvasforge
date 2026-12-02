@@ -42,8 +42,10 @@ export interface NodeRasterizer {
 	 * filters (a chroma key included) and its content as the renderer draws
 	 * it (a video node shows its frame at `localMs` when a `video` pipeline is
 	 * attached, see {@link NodeRasterizerOptions.video}; it keeps its clip
-	 * window, so outside it nothing is drawn; 3D and procedural nodes are the
-	 * renderer's placeholders until their pipelines exist). Calls are serialised.
+	 * window, so outside it nothing is drawn; a procedural node keeps it too,
+	 * so its animation runs from the window start as on the stage, and draws
+	 * its chart, particles or spectrum; 3D nodes are the renderer's
+	 * placeholders until their pipeline exists). Calls are serialised.
 	 * @throws Error (rejects) for an unknown scene or node, an empty box, or after `destroy`.
 	 */
 	rasterize(doc: CFDocument, sceneId: string, nodeId: string, localMs: number, box: RasterBox): Promise<string>;
@@ -135,7 +137,8 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 		delete isolated.mask;
 		delete isolated.blendMode;
 		// A video node keeps its clip window: playback starts at the window start (core videoMediaTime).
-		if (source.type !== 'video') delete isolated.clip;
+		// So does a procedural node: its animation time is relative to the window start (core proceduralTime).
+		if (source.type !== 'video' && source.type !== 'procedural') delete isolated.clip;
 		delete isolated.effects;
 		const isolatedScene: Scene = {
 			id: scene.id,

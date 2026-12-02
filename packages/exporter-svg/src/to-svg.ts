@@ -5,6 +5,8 @@
  * function of its inputs, byte-identical for the same input.
  */
 import {
+	proceduralFontFamily,
+	proceduralPrimitives,
 	PathDataError,
 	applyTemplateVariables,
 	resolveTemplate,
@@ -47,6 +49,7 @@ import {
 	type Paint,
 	type PathCommand,
 	type PathNode,
+	type ProceduralNode,
 	type Rect,
 	type Scene,
 	type ShapeNode,
@@ -89,7 +92,7 @@ export const DROP_SHADOW_SIGMA_BASE_PX = 1;
 
 /** Why a node was not drawn as the document describes it. */
 export type SvgExportWarningReason =
-	/** A video, 3D, procedural or chroma-keyed node without a `rasterize` callback: a placeholder was drawn. */
+	/** A video, 3D or chroma-keyed node without a `rasterize` callback: a placeholder was drawn. */
 	| 'not_expressible'
 	/** `rasterize` rejected or did not return a raster `data:` URL: a placeholder was drawn. */
 	| 'rasterize_failed'
@@ -167,7 +170,7 @@ export interface ToSvgOptions {
 	 */
 	textAsPaths?: boolean;
 	/**
-	 * Draws a node SVG cannot express (video, model3d, procedural, any node
+	 * Draws a node SVG cannot express (video, model3d, any node
 	 * with a chroma key) and resolves with a raster `data:image/(png|jpeg|gif|webp);base64,`
 	 * URL covering `request.box` (renderer-pixi `createNodeRasterizer` does
 	 * this in a browser). Without it such nodes are drawn as labelled
@@ -316,7 +319,7 @@ function imageAssetId(doc: CFDocument, node: ImageNode): string | undefined {
 
 /** A filter SVG cannot express: a chroma key that changes pixels. */
 function needsRaster(node: Node): boolean {
-	if (node.type === 'video' || node.type === 'model3d' || node.type === 'procedural') return true;
+	if (node.type === 'video' || node.type === 'model3d') return true;
 	return (node.filters ?? []).some((filter) => filter.type === 'chroma_key' && !isNeutralFilter(filter));
 }
 
@@ -883,7 +886,7 @@ class Exporter {
 			this.warn(node, reason, message);
 			return this.placeholder(node, content, alpha, message);
 		};
-		const what = node.type === 'video' || node.type === 'model3d' || node.type === 'procedural' ? `a ${node.type} node` : 'a chroma key';
+		const what = node.type === 'video' || node.type === 'model3d' ? `a ${node.type} node` : 'a chroma key';
 		if (!this.options.rasterize) return fallback('not_expressible', `SVG cannot express ${what}; pass a rasterize callback to embed a raster`);
 		let href: string;
 		try {
@@ -1115,6 +1118,97 @@ class Exporter {
 		return element('g', [['transform', `matrix(${node.width < 0 ? -1 : 1} 0 0 ${node.height < 0 ? -1 : 1} 0 0)`]], nested);
 	}
 
+	/**
+	 * A procedural node (CF-307) as vector SVG, drawn from the same core
+	 * `proceduralPrimitives` as the renderer: rects (`rx` for rounded bars),
+	 * circles, round-capped polylines and centred label `<text>` (outlined
+	 * with `textAsPaths`, missing glyphs reported as `glyph_missing`), each
+	 * carrying the node's effective alpha. Content that can leave the node
+	 * box (particles, chart labels) is clipped to it like the renderer's mask.
+	 */
+	private proceduralContent(node: ProceduralNode, alpha: number): string {
+		const frame = proceduralPrimitives(node, this.localMs);
+		const outlines = this.options.textAsPaths ? (this.options.measurer as OutlineMeasurer | undefined) : undefined;
+		const missing = new Set<string>();
+		let body = '';
+		for (const primitive of frame.primitives) {
+			const a = opacity(primitive.alpha * alpha);
+			switch (primitive.kind) {
+				case 'rect':
+					body += element('rect', [
+						['x', num(primitive.x)],
+						['y', num(primitive.y)],
+						['width', num(primitive.width)],
+						['height', num(primitive.height)],
+						['rx', primitive.radius > 0 ? num(primitive.radius) : undefined],
+						['ry', primitive.radius > 0 ? num(primitive.radius) : undefined],
+						['fill', primitive.color],
+						['fill-opacity', a]
+					]);
+					break;
+				case 'circle':
+					body += element('circle', [
+						['cx', num(primitive.x)],
+						['cy', num(primitive.y)],
+						['r', num(primitive.r)],
+						['fill', primitive.color],
+						['fill-opacity', a]
+					]);
+					break;
+				case 'polyline': {
+					const points: string[] = [];
+					for (let i = 0; i + 1 < primitive.points.length; i += 2) points.push(`${num(primitive.points[i]!)},${num(primitive.points[i + 1]!)}`);
+					if (points.length < 2) break;
+					body += element('polyline', [
+						['points', points.join(' ')],
+						['fill', 'none'],
+						['stroke', primitive.color],
+						['stroke-opacity', a],
+						['stroke-width', num(primitive.width)],
+						['stroke-linecap', 'round'],
+						['stroke-linejoin', 'round']
+					]);
+					break;
+				}
+				case 'text': {
+					if (outlines?.outline) {
+						const style: TextStyle = { fontFamily: primitive.fontFamily, fontSize: primitive.size, fontWeight: 400, italic: false, fill: primitive.color, letterSpacing: 0 };
+						if (outlines.hasGlyph) {
+							for (const char of primitive.text) if (!WHITESPACE_OR_IGNORABLE.test(char) && !outlines.hasGlyph(char, style)) missing.add(char);
+						}
+						const width = outlines.measure(primitive.text, style).width;
+						const d = outlines.outline(primitive.text, style, primitive.x - width / 2, primitive.y);
+						if (d !== '') body += element('path', [['d', d], ['fill', primitive.color], ['fill-opacity', a]]);
+						break;
+					}
+					body += element(
+						'text',
+						[
+							['x', num(primitive.x)],
+							['y', num(primitive.y)],
+							['text-anchor', 'middle'],
+							['xml:space', 'preserve'],
+							['font-family', fontFamily(primitive.fontFamily)],
+							['font-size', num(primitive.size)],
+							['fill', primitive.color],
+							['fill-opacity', a]
+						],
+						escapeText(primitive.text)
+					);
+					break;
+				}
+			}
+		}
+		if (missing.size > 0) {
+			const list = [...missing].map((char) => `U+${(char.codePointAt(0) as number).toString(16).toUpperCase().padStart(4, '0')}`).join(', ');
+			this.warn(node, 'glyph_missing', `the fonts have no glyph for ${list} in the labels: drawn as .notdef boxes (the preview uses system fonts for them)`);
+		}
+		if (!frame.clip || body === '') return body;
+		const id = this.ids.id(node.id, 'clip');
+		this.defs.push(element('clipPath', [['id', id], ['clipPathUnits', 'userSpaceOnUse']], element('rect', [['width', num(node.width)], ['height', num(node.height)]])));
+		return element('g', [['clip-path', `url(#${id})`]], body);
+	}
+
 	/** The drawn content of a leaf in its own px. */
 	private async leafContent(node: Node, alpha: number, state: NodeState, depth: number): Promise<string> {
 		switch (node.type) {
@@ -1134,6 +1228,8 @@ class Exporter {
 				return this.imageContent(node, alpha);
 			case 'svg':
 				return this.svgContent(node, alpha, depth);
+			case 'procedural':
+				return this.proceduralContent(node, alpha);
 			default:
 				return '';
 		}
@@ -1347,7 +1443,8 @@ export function fontFaceProblem(face: SvgFontFace): string | undefined {
  *
  * @throws SvgExportError (rejects) `unknown_scene`; `measurer_required` when
  *   the exported layers hold a text node and no measurer is given;
- *   `outlines_required` for `textAsPaths` without an outline measurer;
+ *   `outlines_required` for `textAsPaths` without an outline measurer when
+ *   the exported layers hold text (a text node, or a bar chart's labels);
  *   `invalid_option` for a non-finite `localMs`, a bad size or font face.
  */
 export async function toSVGDetailed(doc: CFDocument, sceneId: string, options: ToSvgOptions = {}): Promise<SvgExportResult> {
@@ -1357,9 +1454,16 @@ export async function toSVGDetailed(doc: CFDocument, sceneId: string, options: T
 	if (!scene) throw new SvgExportError('unknown_scene', `scene "${sceneId}" is not in the document`);
 	const exporter = new Exporter(source, scene, options.localMs ?? 0, options);
 	let hasText = false;
-	for (const layer of exporter.exportedLayers()) walk(layer.children, (node) => (hasText ||= node.type === 'text'));
+	// Procedural labels (a bar chart's) are centred `<text>` without a measurer, but `textAsPaths` outlines them too.
+	let hasLabels = false;
+	for (const layer of exporter.exportedLayers()) {
+		walk(layer.children, (node) => {
+			hasText ||= node.type === 'text';
+			hasLabels ||= node.type === 'procedural' && proceduralFontFamily(node) !== undefined;
+		});
+	}
 	if (hasText && !options.measurer) throw new SvgExportError('measurer_required', 'the scene has text: pass the measurer the preview used (or createOpenTypeMeasurer)');
-	if (hasText && options.textAsPaths && typeof (options.measurer as Partial<OutlineMeasurer>).outline !== 'function') {
+	if ((hasText || hasLabels) && options.textAsPaths && typeof (options.measurer as Partial<OutlineMeasurer> | undefined)?.outline !== 'function') {
 		throw new SvgExportError('outlines_required', 'textAsPaths needs a measurer that draws glyph outlines (createOpenTypeMeasurer)');
 	}
 	const svg = await exporter.run();

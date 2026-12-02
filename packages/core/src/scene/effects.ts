@@ -26,8 +26,8 @@ export const EFFECT_DEFAULT_LOOP_PERIOD_MS: Ms = 2000;
 
 const TWO_PI = 2 * Math.PI;
 
-/** Default `amount` per preset. `typewriter` has no amount. */
-const DEFAULT_AMOUNT: Readonly<Record<EffectRef['preset'], number>> = {
+/** Default `amount` per preset (`in` / `out`; a `loop` spin defaults to 360). `typewriter` has no amount. */
+export const EFFECT_DEFAULT_AMOUNTS: Readonly<Record<EffectRef['preset'], number>> = Object.freeze({
 	fade: 1,
 	slide_up: 40,
 	zoom: 0.6,
@@ -37,7 +37,94 @@ const DEFAULT_AMOUNT: Readonly<Record<EffectRef['preset'], number>> = {
 	pulse: 0.05,
 	orbit: 10,
 	bounce: 60
-};
+});
+const DEFAULT_AMOUNT = EFFECT_DEFAULT_AMOUNTS;
+
+/**
+ * The presets each phase draws (CF-307); other pairs are accepted by the
+ * schema but ignored by {@link evalEffects}, and the editing commands refuse
+ * them. `typewriter` draws only on text nodes.
+ */
+export const EFFECT_PHASE_PRESETS: Readonly<Record<EffectRef['phase'], readonly EffectRef['preset'][]>> = Object.freeze({
+	in: Object.freeze(['fade', 'slide_up', 'zoom', 'spin', 'typewriter', 'bounce'] as const),
+	loop: Object.freeze(['fade', 'spin', 'float', 'pulse', 'orbit'] as const),
+	out: Object.freeze(['fade', 'slide_up', 'zoom', 'spin'] as const)
+});
+
+/**
+ * Accepted `amount` range per preset (the editing commands' validation and
+ * the inspector's fields): `fade` 0..1 (depth of the fade), `zoom` 0..10
+ * (start or end scale), `pulse` -1..1 (scale swing), `spin` -3600..3600
+ * degrees, distances (`slide_up`, `float`, `orbit`, `bounce`) -10000..10000
+ * px. `typewriter` takes no amount.
+ */
+export const EFFECT_AMOUNT_RANGES: Readonly<Record<EffectRef['preset'], readonly [number, number] | null>> = Object.freeze({
+	fade: [0, 1],
+	slide_up: [-10_000, 10_000],
+	zoom: [0, 10],
+	spin: [-3600, 3600],
+	typewriter: null,
+	float: [-10_000, 10_000],
+	pulse: [-1, 1],
+	orbit: [-10_000, 10_000],
+	bounce: [-10_000, 10_000]
+});
+
+/** The `amount` an effect draws with: its own, else the preset's default (360 for a `loop` spin). */
+export function effectAmount(effect: EffectRef): number {
+	if (effect.amount !== undefined) return effect.amount;
+	return effect.phase === 'loop' && effect.preset === 'spin' ? 360 : DEFAULT_AMOUNT[effect.preset];
+}
+
+/** The `durationMs` an effect runs with: its own, else 500 ms (`in`, `out`) or a 2000 ms period (`loop`). */
+export function effectDuration(effect: EffectRef): Ms {
+	return effect.durationMs ?? (effect.phase === 'loop' ? EFFECT_DEFAULT_LOOP_PERIOD_MS : EFFECT_DEFAULT_TRANSITION_MS);
+}
+
+/** Where one effect of a node acts in its scene, for timeline bands (CF-307). */
+export interface EffectSpan {
+	/** Index in `node.effects`. */
+	index: number;
+	phase: EffectRef['phase'];
+	preset: EffectRef['preset'];
+	/** Scene-local ms, clamped into the node's window (its clip window, else the scene). `startMs <= endMs`. */
+	startMs: Ms;
+	endMs: Ms;
+}
+
+/**
+ * The scene-local spans the effects of `node` act in, with the timing of
+ * {@link evalEffects}: an `in` effect from the window start + `delayMs` for
+ * `durationMs`, an `out` effect ending at the window end - `delayMs`, a loop
+ * from the window start + `delayMs` to the window end. Clamped into the
+ * window and the scene. Pure.
+ */
+export function effectSpans(node: Node, sceneDurationMs: Ms): EffectSpan[] {
+	const effects = node.effects;
+	if (!effects || effects.length === 0) return [];
+	const clip = node.clip;
+	const windowStart = Math.min(clip?.startMs ?? 0, sceneDurationMs);
+	const windowEnd = Math.min(clip ? clip.startMs + clip.durationMs : sceneDurationMs, sceneDurationMs);
+	const clampMs = (ms: number): number => Math.min(windowEnd, Math.max(windowStart, ms));
+	return effects.map((effect, index) => {
+		const delay = effect.delayMs ?? 0;
+		const duration = Math.max(0, effectDuration(effect));
+		let start: number;
+		let end: number;
+		if (effect.phase === 'in') {
+			start = windowStart + delay;
+			end = start + duration;
+		} else if (effect.phase === 'out') {
+			end = windowEnd - delay;
+			start = end - duration;
+		} else {
+			start = windowStart + delay;
+			end = windowEnd;
+		}
+		const s = clampMs(start);
+		return { index, phase: effect.phase, preset: effect.preset, startMs: s, endMs: Math.max(s, clampMs(end)) };
+	});
+}
 
 /** The identity delta: what a node with no effects receives. */
 function identityDelta(): EffectDelta {
@@ -108,7 +195,7 @@ function applyEffect(
 	windowStart: Ms,
 	windowEnd: Ms
 ): void {
-	const amount = effect.amount ?? DEFAULT_AMOUNT[effect.preset];
+	const amount = effectAmount(effect);
 	const { phase, preset } = effect;
 
 	if (phase === 'loop') {
@@ -119,8 +206,8 @@ function applyEffect(
 				delta.opacityMul *= 1 - amount * (0.5 - 0.5 * Math.cos(angle));
 				return;
 			case 'spin':
-				// `amount` is degrees per period; the spec's loop default is a full turn.
-				delta.rotationAdd += (effect.amount ?? 360) * u;
+				// `amount` is degrees per period; the spec's loop default is a full turn (see effectAmount).
+				delta.rotationAdd += amount * u;
 				return;
 			case 'float':
 				delta.dy += amount * Math.sin(angle);

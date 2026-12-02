@@ -1,0 +1,42 @@
+// Barrel for the procedural module (CF-307): preset parameters, validation and drawable primitives.
+export {
+	MAX_CHART_VALUES,
+	MAX_PARTICLES,
+	MAX_PROCEDURAL_COLORS,
+	MAX_PROCEDURAL_STRING,
+	MAX_SPECTRUM_BARS,
+	PROCEDURAL_PARAMS,
+	PROCEDURAL_PRESETS,
+	SEED_RANGE,
+	defaultProceduralParams,
+	hashSeed,
+	isProceduralPreset,
+	nextSeed,
+	proceduralParam,
+	proceduralParamIssue,
+	proceduralParamIssues,
+	seedFromString,
+	splitProceduralList,
+	type ProceduralChoiceSpec,
+	type ProceduralColorSpec,
+	type ProceduralListSpec,
+	type ProceduralNumberSpec,
+	type ProceduralParamIssue,
+	type ProceduralParamSpec,
+	type ProceduralPreset,
+	type ProceduralTextSpec
+} from './params.js';
+export {
+	chartValues,
+	proceduralClipsToBox,
+	proceduralFontFamily,
+	proceduralPrimitives,
+	proceduralTime,
+	spectrumLevels,
+	type ProceduralCircle,
+	type ProceduralFrame,
+	type ProceduralPolyline,
+	type ProceduralPrimitive,
+	type ProceduralRect,
+	type ProceduralText
+} from './draw.js';

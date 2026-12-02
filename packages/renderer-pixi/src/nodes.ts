@@ -59,6 +59,7 @@ import { ChromaKeyFilter } from './chroma-key.js';
 import { explainSvgClassification, readSvgViewport, svgViewportTransform } from '@canvasforge/core';
 import { SVG_MAX_RASTER_SIDE, recolorSvgCached, vectorSvgMarkup } from './svg.js';
 import type { VideoFrame } from './video.js';
+import { buildProcedural, drawProcedural, type ProceduralDisplay } from './procedural.js';
 
 let overlayRegistered = false;
 
@@ -151,6 +152,8 @@ export interface NodeEntry {
 	rasterKey?: string;
 	/** Video node display (CF-303): the sprite over the provider's frame, or the placeholder. */
 	video?: VideoDisplay;
+	/** Procedural node display (CF-307): its Graphics, redrawn whenever the time changes. */
+	procedural?: ProceduralDisplay;
 }
 
 /**
@@ -715,8 +718,10 @@ function buildContent(node: Node, entry: NodeEntry, context: BuildContext): void
 		case 'video':
 			buildVideo(node, entry);
 			return;
-		case 'model3d':
 		case 'procedural':
+			buildProcedural(node, entry, context.textResolution);
+			return;
+		case 'model3d':
 			entry.container.addChild(placeholder(node.width, node.height));
 			return;
 		case 'audio':
@@ -733,8 +738,9 @@ function buildContent(node: Node, entry: NodeEntry, context: BuildContext): void
  * shared `layoutText`; image -> `Sprite` placed by `placeImage`; svg ->
  * `Graphics.svg()` (vector) or a rasterised texture; video -> a sprite over
  * the video provider's frame (`updateVideoDisplay`, per frame), the
- * placeholder rect without one; model3d and procedural -> a placeholder rect;
- * audio -> nothing. Missing or failed
+ * placeholder rect without one; procedural -> a `Graphics` redrawn from core
+ * `proceduralPrimitives` per frame (`drawProcedural`, CF-307); model3d -> a
+ * placeholder rect; audio -> nothing. Missing or failed
  * assets draw the placeholder. Masks are linked later by the renderer.
  */
 export function buildNode(node: Node, context: BuildContext, parent?: NodeEntry): NodeEntry {
@@ -810,6 +816,7 @@ export function applyNodeState(entry: NodeEntry, localMs: number, sceneDurationM
 	if (!state.visible) return;
 	scaleFilters(entry, localMs);
 	if (entry.text) updateText(entry, state.visibleChars);
+	if (entry.procedural) drawProcedural(entry, localMs);
 	for (const child of entry.children) applyNodeState(child, localMs, sceneDurationMs, entry.world);
 }
 
@@ -854,6 +861,7 @@ export function destroyDisplay(container: Container): void {
 export function setTextResolution(entry: NodeEntry, resolution: number): void {
 	for (const item of walkEntries(entry)) {
 		if (item.text) item.text.resolution = resolution;
+		if (item.procedural) item.procedural.resolution = resolution;
 		for (const text of item.texts) text.resolution = resolution;
 	}
 }
