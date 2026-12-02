@@ -139,7 +139,17 @@ export interface PreparedDocument {
 export async function prepareDocument(
 	doc: CFDocument,
 	assets: ExportAssetLoader,
-	options: { fonts?: 'require' | 'fallback'; signal?: ExportSignal; onProgress?: (progress: HyperFramesAssetProgress) => void } = {}
+	options: {
+		fonts?: 'require' | 'fallback';
+		signal?: ExportSignal;
+		onProgress?: (progress: HyperFramesAssetProgress) => void;
+		/**
+		 * Which referenced assets to load (default all). A skipped asset keeps
+		 * its entry in the document unchanged and gets no file (mode 2 skips
+		 * the assets of nodes it draws from rasters).
+		 */
+		load?: (assetId: string) => boolean;
+	} = {}
 ): Promise<PreparedDocument> {
 	const parsed = parseDocument(doc);
 	if (!parsed.ok) {
@@ -162,17 +172,20 @@ export async function prepareDocument(
 	}
 	const used = new Set(families);
 	const fonts = source.fonts.filter((font) => used.has(font.family));
-	const ids = referencedAssetIds(source, fonts);
-	const unknown = ids.filter((id) => source.assets[id] === undefined);
+	const referenced = referencedAssetIds(source, fonts);
+	const unknown = referenced.filter((id) => source.assets[id] === undefined);
 	if (unknown.length > 0) {
 		throw new HyperFramesExportError('missing_asset', `the document uses assets that are not in doc.assets: ${unknown.join(', ')}`, { assetIds: unknown });
 	}
 
+	const load = options.load;
+	const ids = load ? referenced.filter((id) => load(id)) : referenced;
 	let loadedCount = 0;
 	options.onProgress?.({ loaded: 0, total: ids.length });
 	const files = new Map<string, Uint8Array>();
 	const pathOf = new Map<string, string>();
 	const rewritten: Record<string, AssetRef> = {};
+	for (const id of referenced) if (!ids.includes(id)) rewritten[id] = { ...(source.assets[id] as AssetRef) };
 	const failed: string[] = [];
 	let firstError: unknown;
 	for (const id of ids) {

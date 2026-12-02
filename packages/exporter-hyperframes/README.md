@@ -2,7 +2,10 @@
 
 Exports a CanvasForge document as a [HyperFrames](https://www.npmjs.com/package/hyperframes) project (plan section 2.9). The project format targets HyperFrames **0.9.107**, and this package's tests and lint use that exact version.
 
-Mode 1 (GPU fidelity, CF-401) is implemented. HyperFrames captures a `<canvas>` that the CanvasForge renderer draws, frame by frame, through a **frame source**, so anything the editor can draw exports, including procedural elements, masks, filters, chroma key, frame-exact video and 3D. Mode 2 (an editable GSAP composition, CF-402) is not implemented yet.
+Two modes:
+
+- **Mode 1, exact** (GPU fidelity, CF-401, `exportFrameSourceProject`). HyperFrames captures a `<canvas>` that the CanvasForge renderer draws, frame by frame, through a **frame source**, so anything the editor can draw exports, including procedural elements, masks, filters, chroma key, frame-exact video and 3D.
+- **Mode 2, editable** (HTML + GSAP, CF-402, `exportGsapProject`). The document becomes positioned HTML and SVG animated by one paused GSAP timeline, with no CanvasForge runtime, so it can be edited in HyperFrames like any hand-written composition. What HTML cannot express is drawn from PNG rasters the caller supplies. See [Mode 2](#mode-2-exportgsapprojectdoc-options).
 
 ```ts
 import { exportFrameSourceProject, toZip } from '@canvasforge/exporter-hyperframes';
@@ -13,7 +16,7 @@ const project = await exportFrameSourceProject(doc, {
 const zip = toZip(project); // deterministic bytes
 ```
 
-In an app built on `@canvasforge/editor`, use `editor.export.hyperframes()`. It loads this package lazily and resolves the zip as a `Blob`. The Studio's **Export HyperFrames** button downloads it as `<title>.zip`.
+In an app built on `@canvasforge/editor`, use `editor.export.hyperframes({ mode })` (`'frame-source'`, the default, or `'gsap'`). It loads this package lazily and resolves the zip as a `Blob`. The Studio's **Export HyperFrames** button opens a dialog with the two modes ("Exact (canvas)" and "Editable (HTML + GSAP)") and downloads `<title>.zip`.
 
 The package has no DOM and reads no clock. It runs in a browser, in Bun or Node and in a Worker.
 
@@ -84,6 +87,82 @@ Errors reject with `HyperFramesExportError`. Its `code` is one of:
 
   HyperFrames mixes only `audio[id][src]`, so every element gets an id.
 
+## Mode 2: `exportGsapProject(doc, options)`
+
+```ts
+import { exportGsapProject, planGsapExport, toZip } from '@canvasforge/exporter-hyperframes';
+
+planGsapExport(doc); // { unsupported: [...], transitionFallbacks: [...] }, without exporting
+const project = await exportGsapProject(doc, {
+  assets,
+  measurer, // the editor renderer's text measurer: text is laid out by core layoutText
+  rasterize: async (request) => pngBytes // only needed when planGsapExport lists unsupported nodes
+});
+const zip = toZip(project);
+```
+
+Options: `assets`, `fps?`, `fonts?` (as mode 1), `measurer?` (required when the document draws text, else `measurer_required`), `rasterize?`, `rasterMaxFrames?` (default 900 per node), `signal?`, `onProgress?` (`{ phase: 'assets' | 'rasters', loaded, total }`), `onWarning?`.
+
+The project holds `index.html` and only the files it references (`assets/<sha256>.<ext>`: fonts, images, videos, audio, recoloured SVGs and rasters). There is no `document.json` and no runtime. The same document, assets and rasters always give the same files, and `toZip` gives the same bytes.
+
+### The composition
+
+- `#cf-root` carries the composition id `cf-<docId>`, `data-start="0"`, the total duration, size and fps. It has no `data-no-timeline`: one paused GSAP timeline is registered as `window.__timelines["cf-<docId>"]` and HyperFrames seeks it.
+- GSAP 3.15.0 is loaded from the jsDelivr URL HyperFrames 0.9.107 pins (`GSAP_CDN_URL`), plus its CustomEase plugin when a cubic-bezier or sampled ease is used, both blocking in `<head>`.
+- Scenes are sibling containers (`.cf-scene` > `.cf-scene-out` > `.cf-cam`, with the background inside the camera). They are **not** HyperFrames clips: a `<video data-start>` may not sit inside a timed element (`video_nested_in_timed_element`), so the timeline shows and hides scenes with `visibility`, like nodes with clip windows. Instant events sit half a millisecond before the whole ms they happen at, so seeking to any frame, forwards or backwards, gives the same state.
+- Every `fromTo` but the first of each element has `immediateRender: false`; initial hidden states are in CSS, not `tl.set` at 0; no CSS transform is written on an element GSAP animates; `gsap.config({ force3D: false })`. `hyperframes lint` reports no errors on the fixtures (see Verification).
+
+### What maps to what (supported subset)
+
+| CanvasForge | HTML / GSAP |
+| --- | --- |
+| Rect / ellipse with a solid fill and no stroke | `<div>` with `background`, `border-radius` (clamped corner radius, `50%` for an ellipse) |
+| Other shapes, polygons, stars, paths, gradients, strokes, dashes | inline `<svg>` in node px; linear gradients `userSpaceOnUse` on the same gradient line as exporter-svg, radial `objectBoundingBox`; miter limit 10 |
+| Text | one absolutely positioned `<span>` per laid-out run at core `layoutText` positions (top = baseline − ascent, line height = ascent + descent), `white-space: pre`; backgrounds, underline (baseline + 0.08 em) and strikethrough as divs; `@font-face` rules for the document's font files |
+| Image | `<img>` with `object-fit` (no crop), or the core `placeImage` frame in a clipping box (crop); tint as an `feColorMatrix` multiply |
+| SVG node | `<img>` of the asset sanitised again and recoloured (CF-206), stored as its own `.svg` file; both modes draw as vectors |
+| Video | muted `<video>` elements with `data-start`, `data-duration`, `data-media-start` and `data-playback-rate`, one per loop pass, cropped like an image; all sound comes from the `<audio>` elements of mode 1 |
+| Audio nodes and tracks | `<audio>` elements, exactly as mode 1 (volume, fades, automation lanes, `pitch_preserved`) |
+| Groups, layers | nested containers; layer and group opacity; a static group that only translates and holds a blended node is placed with `left` / `top` (no CSS transform, so no stacking context) |
+| Transform (x, y, scale, rotation, skew, anchor) | a static CSS `matrix()`; when animated, GSAP-driven elements in the renderer's order (position, effect offsets, effect rotations, effect scales, rotation, skew via `--cf-kx` / `--cf-ky`, scale), the content box at −pivot |
+| Keyframes | one `tl.fromTo` per segment at the scene start + keyframe time; `linear` → `none`, `ease_in` / `ease_out` / `ease_in_out` → `power1.in` / `.out` / `.inOut` (the same quadratics), `cubicBezier` → a CustomEase of the same curve |
+| Clip windows | `visibility` sets at the window edges (a window starting at 0 also covers the incoming transition) |
+| Effects (CF-307) | the same maths as core `evalEffects`: in / out tweens with `power1.out`, `bounce` along a 96-point custom ease, loops as finite repeats (`spin` linear, `fade` / `pulse` / `float` / `orbit` with `sine` eases that are exactly the core sine), `typewriter` as one span per grapheme shown when core's count reaches it, run backgrounds and underline / strike bars hidden until the run's first grapheme and then `width × kept / total` graphemes wide (core `truncateLayout`) |
+| Filters | `filter: url(#…)` with an SVG filter: blur (σ = 1.39 × strength, the exporter-svg calibration; keyframed strength tweens `stdDeviation`), colour adjustments and colour matrices (exact `feColorMatrix`), drop shadow (`feDropShadow`, σ = 1.33 × blur + 1); the filter region covers the content, for a group whose children move the union of their bounds over the whole scene (the browser crops filter output to the region) |
+| Blend modes | `mix-blend-mode` (`add` → `plus-lighter`); blends a group or layer isolates are listed (see below) |
+| Masks | `clip-path: path(…)` of the target's fill outline in the masked node's parent px (`evenodd` with a large outer box for inverse masks), when the target has a fill and no stroke, no clip window and does not move relative to the masked node's parent |
+| 2D transitions | CSS on the scene containers driven by `--cf-t<n>` (tweened with core `transitionEasing`): crossfade and zoom opacity / scale, fade to colour via an overlay painted over both scenes, slide translate, wipe `inset()` / diagonal `polygon()` and iris `circle()` placed at the renderer's 50 % soft-edge point |
+| 3D transitions | `cube3d`, `flip3d` and `door3d` as `perspective(1.5 × max(W, H))` + `rotateY` (cube faces about the frame centre; door: the outgoing scene written twice, each copy clipped to one half and hinged on its frame edge, above the still incoming scene through `z-index`) with the renderer's `1 − 0.3 (1 − cos θ)` shading as `brightness()`. The second copy has ids of its own (`cf-door-…`) and the same tweens, so the outgoing scene's DOM (and its videos) is doubled for the whole scene |
+| Scene camera | the core `cameraTransform` as a static matrix, or `--cf-cx/cy/cw/ch` tweened between camera keyframes |
+
+### Fallbacks
+
+`planGsapExport(doc)` lists what the composition cannot express. Hidden nodes, hidden and guide layers, mask targets and audio nodes are never listed, and the outermost unsupported node is listed for a subtree.
+
+| Reason | Nodes |
+| --- | --- |
+| `model3d` | 3D nodes |
+| `procedural` | charts, particles, spectrum |
+| `chroma_key` | nodes with a non-neutral chroma key filter |
+| `mask` | masks `clip-path` cannot follow (stroked or unfilled targets, targets with clip windows, targets or groups that move); one PNG when the target is only stroked or unfilled and nothing moves, else one per frame |
+| `media_size` | cropped videos whose asset has no width and height |
+
+With `rasterize`, each one is drawn from PNGs. `rasterize({ sceneId, nodeId, localMs, box, mask, reasons, doc })` (`doc` is the document passed in, template resolved, with its own asset sources, not the project's `assets/…` paths) must draw the node alone like renderer-pixi `NodeRasterizer.rasterize`: without its transform, opacity, blend mode, clip window and effects, with its filters, so that the image covers `box` (node px, grown by the filters' reach). The composition still applies the node's transform, opacity, effects and visibility around the image, so a rasterized node keeps moving with its keyframes. A node whose content does not change gets one PNG. A node whose content changes (3D with motion, procedural, video, a blur with keyframes, groups holding animation, masks whose target or groups move) gets one PNG per output frame of its visible span, consecutive identical scene times merged, at most `rasterMaxFrames` (then evenly strided), each shown by HyperFrames as a timed `<img class="clip">`. For `mask`, the request carries the target placed in the node's own px, so the raster includes the mask. PNG frames were chosen over a WebM per node because CF-305 encodes opaque video and VP9 alpha through HyperFrames' FFmpeg is unverified. Assets only rasterized or 3D nodes use are not loaded or written.
+
+Without `rasterize`, a document with unsupported nodes fails with `HyperFramesExportError` code `unsupported`; its `unsupported` field lists the nodes and reasons. `glitch` transitions are drawn as crossfades and reported in `transitionFallbacks` and as a `transition_fallback` warning; rasterized nodes are reported as a `rasterized` warning (`nodeIds`). Blended nodes inside a group or layer whose element is a CSS stacking context (a transform other than a static translation, animation, opacity below 1, a blend mode or mask `clip-path` of the group; a layer's opacity below 1) are listed in `blendIsolated` (`{ nodeId, sceneId, isolatedBy }`) and reported as a `blend_isolated` warning: CSS blends them only with that element's content, the renderer with everything behind (a rasterized image would blend the same way, so they are not rasterized; a filtered group isolates in both and is not listed).
+
+### Differences from the editor
+
+- CSS opacity on a group or layer isolates it (children composite first, then fade together); Pixi multiplies the alpha into each child. Overlapping children of a half-transparent group look different.
+- A blend mode inside a group or layer that is a CSS stacking context blends only with that element's content (listed in `blendIsolated`).
+- `door3d` doubles the outgoing scene's DOM (two copies, one per door).
+- Behind the scenes the root is opaque black, as in a mode 1 render (the canvas is opaque): it shows where a 3D transition leaves the frame uncovered. The editor stage shows that area as transparent.
+- Wipe and iris edges are hard (the renderer has a 3 px soft edge); the edge sits at the soft edge's midpoint.
+- A video is not shown during its scene's incoming transition (the scene's time-0 frame is drawn by the renderer); it starts with its scene.
+- Text is drawn by the browser's DOM text, positioned by the same layout: glyph rasterisation differs slightly from Pixi's canvas text, by platform.
+- Typewriter reveals whole graphemes; drop shadows assume an output scale of 1; an SVG node in `texture` mode is drawn as a vector.
+- Rasterized nodes are images: not editable as HTML, and drawn at 1 device px per node px by the editor.
+
 ## `toZip(project)`
 
 Zips a project. Entries are sorted by path and every entry has the same fixed timestamp, so the same project always gives the same bytes. Text files (`html`, `json`, `js`, `css`, `svg`, `obj`, `gltf`) are deflated; media files are stored uncompressed. The zip writer is core's `writeZip`.
@@ -144,9 +223,11 @@ The source is also checked before it is built: `scripts/check-determinism.ts` sc
 
 - `bunx vitest run --project core packages/exporter-hyperframes/test` checks the project files, the composition attributes, durations and audio against `resolveAudioSchedule`, asset naming, lane reduction against core `audioGainAt`, progress counts, the `pitch_preserved` warning, the bundled licences, the errors, byte-identical zips, and `validateHyperframeHtmlContract` of `@hyperframes/core@0.9.107` on the 2D, media and Studio demo fixtures.
 - `bunx vitest run --project exporter-hyperframes` runs in headless Chromium. Exported projects are served by a test service worker and opened in an iframe, with a stand-in for `registerFrameSource`. Frames 0, 37 and 90 drawn in order and in reverse give identical pixel hashes for the 2D, media (frame-exact video and three `<audio>`) and 3D fixtures. The guard throws for every guarded API called from library code, directly or handed to `Array.map`, and a source disposed before it is ready releases its project.
-- `bun run lint:hyperframes` exports the same fixtures and runs the pinned `hyperframes lint` (a devDependency, never downloaded at run time). It fails on any error.
+- `bunx vitest run --project core packages/exporter-hyperframes/test/gsap.test.ts` (mode 2) checks the DOM of every node type, replays the timeline with GSAP's own eases and compares each animated node's composed matrix and opacity with core `resolveNodeState` / `localMatrix` (keyframes, skew, in / out / loop effects incl. clip windows, bounce), CustomEase against core `cubicBezier`, clip-window, scene and transition timing, the fade-colour overlay order, door3d halves and stacking, typewriter bars against `truncateLayout`, filter regions of moving groups, blend isolation, unsupported detection and the typed error, the rasterize requests (static, per frame, masked, static masks once, the request document's own sources), video passes, determinism and `validateHyperframeHtmlContract` on the mode 2 fixtures.
+- `bunx vitest run --project exporter-hyperframes packages/exporter-hyperframes/test/gsap.browser.test.ts` serves a mode 2 project (GSAP from the pinned devDependency in place of the CDN), seeks its timeline, screenshots the iframe and compares it with the Pixi render of the same document time: SSIM at least 0.95 at six times of the supported-subset fixture (wipe and cube transitions, camera, typewriter, blend, mask; above 0.99 on macOS) for the 2D fixture with its chart drawn by `createNodeRasterizer`, inside every drawn transition kind (crossfade, fade to colour past its midpoint, slide left / up / diagonal, zoom, iris, wipe down, flip3d, door3d) and for a multiply node in a translated group over a lower layer. The threshold leaves room for per-platform text rasterisation.
+- `bun run lint:hyperframes` exports the same fixtures, and as mode 2 the supported-subset fixture, the media fixture and the Studio demo (with a stub `rasterize`), and runs the pinned `hyperframes lint` (a devDependency, never downloaded at run time). It fails on any error.
 - The S1 spike ([`docs/spikes/s1-hyperframes-frame-source.md`](../../docs/spikes/s1-hyperframes-frame-source.md)) captured frames with the real HyperFrames runtime (`hyperframes snapshot`). A full `hyperframes render` to MP4 is left to CF-404 (render pipeline and Docker image).
 
 ## Licence
 
-MIT. Each exported project contains the runtime bundle, which includes third-party code: pixi.js, pixi-filters, zod, colord, eventemitter3, ismobilejs and parse-svg-path (MIT), earcut (ISC), tiny-lru (BSD-3-Clause), mediabunny (MPL-2.0, unmodified) and, in the 3D variant, three (MIT, with meshoptimizer's MIT decoder). The build reads that list from its metafile (packages that are tree-shaken away, such as fflate and immer, are not included) and writes their licence texts with CanvasForge's own into `runtime/LICENSES.txt` of every project; minifying drops most licence comments, so the bundle starts with a comment that points to that file. HyperFrames is Apache-2.0 and none of its code is bundled; see the repository's [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
+MIT. Each exported project contains the runtime bundle, which includes third-party code: pixi.js, pixi-filters, zod, colord, eventemitter3, ismobilejs and parse-svg-path (MIT), earcut (ISC), tiny-lru (BSD-3-Clause), mediabunny (MPL-2.0, unmodified) and, in the 3D variant, three (MIT, with meshoptimizer's MIT decoder). The build reads that list from its metafile (packages that are tree-shaken away, such as fflate and immer, are not included) and writes their licence texts with CanvasForge's own into `runtime/LICENSES.txt` of every project; minifying drops most licence comments, so the bundle starts with a comment that points to that file. HyperFrames is Apache-2.0 and none of its code is bundled. Mode 2 projects contain no third-party code: they reference GSAP 3.15.0 (standard no-charge GSAP licence) from the jsDelivr CDN, as HyperFrames compositions do; `gsap` is a development dependency here, used unmodified in tests. Open point: that licence's Prohibited Uses (section I) cover GSAP used "in tools that allow users to build visual animations without code" when this competes with Webflow, and section III requires prior written consent for them; whether that applies to an editor that generates GSAP timelines has not been decided (owner / legal decision, tracked on CF-402). See the repository's [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).

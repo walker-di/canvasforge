@@ -1,0 +1,764 @@
+/**
+ * CF-402 mode 2 export (editable HTML + GSAP), in Node: the DOM written for each node type, the
+ * timeline (its tweens replayed with GSAP's own eases and compared with core sampling: keyframes,
+ * effects, clip windows, scenes and transitions), unsupported-node detection and its typed error,
+ * the rasterize wiring, zip determinism and HyperFrames' static validator.
+ */
+import { validateHyperframeHtmlContract } from '@hyperframes/core/compiler';
+import { gsap } from 'gsap';
+import { CustomEase } from 'gsap/CustomEase';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import {
+	createFixedMeasurer,
+	ease as coreEase,
+	frameToMs,
+	layoutText,
+	localMatrix,
+	multiplyMatrix,
+	nodeIntrinsicSize,
+	resolveNodeState,
+	resolveTimeline,
+	truncateLayout,
+	type CFDocument,
+	type Easing,
+	type Matrix,
+	type Node,
+	type TextNode
+} from '@canvasforge/core';
+import {
+	GSAP_CDN_URL,
+	GSAP_CUSTOM_EASE_URL,
+	GSAP_PRESET_EASES,
+	HyperFramesExportError,
+	exportGsapProject,
+	planGsapExport,
+	toZip,
+	type GsapRasterRequest,
+	type HyperFramesExportWarning,
+	type HyperFramesProject
+} from '../src/index.js';
+import { EaseRegistry } from '../src/gsap/ease.js';
+import { videoPasses } from '../src/gsap/build.js';
+import { EDITABLE_PHOTO_ASSET, EDITABLE_SVG_ASSET, FONT_ASSET, MEDIA_MUSIC_ASSET, MEDIA_VIDEO_ASSET, MEDIA_VOICE_ASSET, at, fixture2d, fixtureEditable, fixtureMedia, rect, scene, text } from './fixtures.js';
+import { editableFixtures, interFont, stubRasterizer, tableLoader } from './node-assets.js';
+import { demoPhotoPng } from '../../../apps/studio/src/lib/demo-photo.js';
+import { DEMO_MODEL_ASSET } from '../../../apps/studio/src/lib/demo.js';
+
+gsap.registerPlugin(CustomEase);
+
+const font = interFont('inter-latin-700-normal.woff2');
+const measurer = createFixedMeasurer();
+const editableAssets = () => tableLoader({ [FONT_ASSET]: font, [EDITABLE_PHOTO_ASSET]: demoPhotoPng() });
+const scratch = mkdtempSync(join(tmpdir(), 'cf-gsap-test-'));
+afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+
+function writeProject(project: HyperFramesProject, name: string): string {
+	const dir = join(scratch, name);
+	for (const [path, content] of project) {
+		mkdirSync(dirname(join(dir, path)), { recursive: true });
+		writeFileSync(join(dir, path), content);
+	}
+	return dir;
+}
+
+async function exportEditable(doc: CFDocument = fixtureEditable()): Promise<{ project: HyperFramesProject; html: string; warnings: HyperFramesExportWarning[] }> {
+	const warnings: HyperFramesExportWarning[] = [];
+	const project = await exportGsapProject(doc, { assets: editableAssets(), measurer, onWarning: (warning) => warnings.push(warning) });
+	return { project, html: project.get('index.html') as string, warnings };
+}
+
+/** Attributes of the element with `id` (its opening tag). */
+function element(html: string, id: string): { tag: string; attrs: Record<string, string>; markup: string } {
+	const match = new RegExp(`<([a-z]+)\\b[^>]*\\bid="${id}"[^>]*>`, 'u').exec(html);
+	if (!match) throw new Error(`no element #${id}`);
+	const attrs: Record<string, string> = {};
+	for (const [, name, value] of match[0].matchAll(/([a-z-]+)="([^"]*)"/gu)) attrs[name as string] = value as string;
+	return { tag: match[1] as string, attrs, markup: match[0] };
+}
+
+/** The markup inside the element with `id` (balanced `<div>`s). */
+function inner(html: string, id: string): string {
+	const start = html.indexOf(element(html, id).markup);
+	let depth = 0;
+	const re = /<(\/?)div\b[^>]*>/gu;
+	re.lastIndex = start;
+	for (let m = re.exec(html); m; m = re.exec(html)) {
+		depth += m[1] ? -1 : 1;
+		if (depth === 0) return html.slice(start, m.index + m[0].length);
+	}
+	throw new Error('unbalanced');
+}
+
+// ----------------------------------------------------------------- timeline replay
+
+interface Call {
+	method: 'set' | 'fromTo';
+	target: string;
+	from: Record<string, unknown>;
+	to: Record<string, unknown>;
+	at: number;
+}
+
+interface Replay {
+	initial: Map<string, Record<string, unknown>>;
+	calls: Call[];
+	timelines: Record<string, unknown>;
+	value(target: string, property: string, t: number): unknown;
+}
+
+/** Run the composition script with a recording stand-in for GSAP (eases stay GSAP's own). */
+function replay(html: string): Replay {
+	const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/gu)];
+	const source = scripts[scripts.length - 1]?.[1];
+	if (!source) throw new Error('no timeline script');
+	const initial = new Map<string, Record<string, unknown>>();
+	const calls: Call[] = [];
+	const tl = {
+		set(target: string, to: Record<string, unknown>, at: number) {
+			calls.push({ method: 'set', target, from: {}, to, at });
+			return tl;
+		},
+		fromTo(target: string, from: Record<string, unknown>, to: Record<string, unknown>, at: number) {
+			calls.push({ method: 'fromTo', target, from, to, at });
+			return tl;
+		}
+	};
+	const fake = {
+		config() {},
+		registerPlugin() {},
+		set(target: string, vars: Record<string, unknown>) {
+			initial.set(target, { ...initial.get(target), ...vars });
+		},
+		timeline(vars: { paused?: boolean }) {
+			expect(vars).toEqual({ paused: true });
+			return tl;
+		}
+	};
+	const win = { __timelines: {} as Record<string, unknown> };
+	new Function('gsap', 'CustomEase', 'window', source)(fake, CustomEase, win);
+	const value = (target: string, property: string, t: number): unknown => {
+		let v = initial.get(target)?.[property];
+		const relevant = calls.filter((call) => call.target === target && property in call.to).sort((a, b) => a.at - b.at);
+		for (const call of relevant) {
+			if (call.at > t) break;
+			if (call.method === 'set') {
+				v = call.to[property];
+				continue;
+			}
+			const duration = call.to.duration as number;
+			const repeat = (call.to.repeat as number | undefined) ?? 0;
+			const yoyo = call.to.yoyo === true;
+			const local = t - call.at;
+			let iteration = Math.floor(local / duration);
+			let p = (local - iteration * duration) / duration;
+			if (iteration > repeat) {
+				iteration = repeat;
+				p = 1;
+			}
+			const easeFn = gsap.parseEase(call.to.ease as string);
+			const eased = yoyo && iteration % 2 === 1 ? easeFn(1 - p) : easeFn(p);
+			const from = call.from[property] as number;
+			const to = call.to[property] as number;
+			v = from + (to - from) * eased;
+		}
+		return v;
+	};
+	return { initial, calls, timelines: win.__timelines, value };
+}
+
+type M = [number, number, number, number, number, number];
+const DEG = Math.PI / 180;
+
+/** GSAP's 2D matrix of an element: translate, rotate, scale (transformOrigin 0 0). */
+function gsapMatrix(r: Replay, id: string, t: number): M {
+	const n = (property: string, fallback: number): number => {
+		const value = r.value(`#${id}`, property, t);
+		return typeof value === 'number' ? value : fallback;
+	};
+	const scale = n('scale', 1);
+	const sx = n('scaleX', 1) * scale;
+	const sy = n('scaleY', 1) * scale;
+	const rot = n('rotation', 0) * DEG;
+	return [Math.cos(rot) * sx, Math.sin(rot) * sx, -Math.sin(rot) * sy, Math.cos(rot) * sy, n('x', 0), n('y', 0)];
+}
+
+/** The composed matrix and opacity of a node's transform chain (`cf-n-<id>`, `-2`, …) at `t` s. */
+function chainState(html: string, r: Replay, nodeId: string, t: number): { matrix: Matrix; opacity: number } {
+	let matrix: Matrix = [1, 0, 0, 1, 0, 0];
+	let opacity = 1;
+	let id = `cf-n-${nodeId}`;
+	for (let k = 2; ; k++) {
+		const el = element(html, id);
+		const style = el.attrs.style ?? '';
+		const staticMatrix = /transform:matrix\(([-\d.e, ]+)\)/u.exec(style);
+		const vars = /--cf-kx:([-\d.]+);--cf-ky:([-\d.]+)/u.exec(style);
+		if (vars) {
+			const kxValue = r.value(`#${id}`, '--cf-kx', t);
+			const kyValue = r.value(`#${id}`, '--cf-ky', t);
+			const kx = (typeof kxValue === 'number' ? kxValue : Number(vars[1])) * DEG;
+			const ky = (typeof kyValue === 'number' ? kyValue : Number(vars[2])) * DEG;
+			matrix = multiplyMatrix(matrix, [Math.cos(ky), Math.sin(ky), Math.sin(kx), Math.cos(kx), 0, 0]);
+		} else if (staticMatrix) {
+			matrix = multiplyMatrix(matrix, staticMatrix[1]!.split(',').map(Number) as M);
+			const o = /opacity:([\d.]+)/u.exec(style);
+			if (o) opacity *= Number(o[1]);
+		} else {
+			matrix = multiplyMatrix(matrix, gsapMatrix(r, id, t));
+			const o = r.value(`#${id}`, 'opacity', t);
+			if (typeof o === 'number') opacity *= o;
+		}
+		const next = `cf-n-${nodeId}-${k}`;
+		if (!html.includes(`id="${next}"`)) break;
+		id = next;
+	}
+	return { matrix, opacity };
+}
+
+function expectMatrixClose(actual: Matrix, expected: Matrix, label: string, tolerance = 1e-3): void {
+	for (let i = 0; i < 6; i++) {
+		const scale = i < 4 ? 1 : Math.max(1, Math.abs(expected[i] as number));
+		expect(Math.abs((actual[i] as number) - (expected[i] as number)) / scale, `${label}: matrix[${i}] ${actual[i]} vs ${expected[i]}`).toBeLessThan(tolerance);
+	}
+}
+
+/** Core's local matrix of the node without the pivot (the content box sits at -pivot) and its opacity. */
+function coreState(node: Node, localMs: number, sceneDurationMs: number, textHeight: (node: TextNode) => number): { matrix: Matrix; opacity: number } {
+	const state = resolveNodeState(node, localMs, sceneDurationMs);
+	const size = nodeIntrinsicSize(node, textHeight);
+	const m = localMatrix(state, size.width, size.height);
+	const px = state.anchorX * size.width;
+	const py = state.anchorY * size.height;
+	// localMatrix = L · T(-pivot): undo the pivot to compare with the chain.
+	return { matrix: [m[0], m[1], m[2], m[3], m[4] + px * m[0] + py * m[2], m[5] + px * m[1] + py * m[3]], opacity: state.opacity };
+}
+
+const textHeight = (node: TextNode): number => node.base.fontSize * 1.2 * Math.max(1, node.text.split('\n').length);
+
+// ----------------------------------------------------------------- tests
+
+describe('GSAP eases', () => {
+	it('match the core easing presets', () => {
+		for (const [name, gsapName] of Object.entries(GSAP_PRESET_EASES)) {
+			const fn = gsap.parseEase(gsapName);
+			for (let p = 0; p <= 1.0001; p += 0.05) expect(fn(p), `${name} at ${p}`).toBeCloseTo(coreEase(name as Easing, p), 6);
+		}
+	});
+
+	it('match core cubic-bezier easings through CustomEase', () => {
+		const registry = new EaseRegistry();
+		const curves: [number, number, number, number][] = [
+			[0.2, 0.8, 0.2, 1],
+			[0.42, 0, 0.58, 1],
+			[0.68, -0.55, 0.27, 1.55]
+		];
+		for (const curve of curves) {
+			const name = registry.name({ cubicBezier: curve });
+			expect(registry.name({ cubicBezier: curve })).toBe(name);
+			const path = /CustomEase\.create\("[^"]+", "([^"]+)"\)/u.exec(registry.definitions().find((line) => line.includes(`"${name}"`))!)![1]!;
+			CustomEase.create(`test-${name}`, path);
+			const fn = gsap.parseEase(`test-${name}`);
+			for (let p = 0; p <= 1.0001; p += 0.02) expect(Math.abs(fn(p) - coreEase({ cubicBezier: curve }, p)), `${curve.join(',')} at ${p}`).toBeLessThan(2e-3);
+		}
+		expect(registry.usesCustomEase).toBe(true);
+	});
+});
+
+describe('exportGsapProject (mode 2)', () => {
+	it('writes index.html and only the files it references, with no runtime', async () => {
+		const { project, html } = await exportEditable();
+		const paths = [...project.keys()];
+		expect(paths[0]).toBe('index.html');
+		expect(paths.some((path) => path.startsWith('runtime/') || path === 'document.json')).toBe(false);
+		for (const path of paths.slice(1)) {
+			expect(path).toMatch(/^assets\/[0-9a-f]{64}\.(woff2|png|svg)$/u);
+			expect(html).toContain(path);
+		}
+		expect(html).toContain(`<script src="${GSAP_CDN_URL}"></script>`);
+		expect(html).toContain(`<script src="${GSAP_CUSTOM_EASE_URL}"></script>`);
+		expect(html.indexOf(GSAP_CDN_URL)).toBeLessThan(html.indexOf('</head>'));
+		expect(html).not.toMatch(/canvasforge-runtime|registerFrameSource/u);
+		const root = element(html, 'cf-root');
+		expect(root.attrs).toMatchObject({ 'data-composition-id': 'cf-fixture-editable', 'data-start': '0', 'data-duration': '4', 'data-width': '640', 'data-height': '360', 'data-fps': '30' });
+		const r = replay(html);
+		expect(Object.keys(r.timelines)).toEqual(['cf-fixture-editable']);
+	});
+
+	it('maps each node type to DOM', async () => {
+		const { project, html } = await exportEditable();
+		// A static node: one element with its exact matrix.
+		expect(element(html, 'cf-n-bar').attrs.style).toBe('transform:matrix(1, 0, 0, 1, 0, 300)');
+		// Gradient fill: an inline SVG with a userSpaceOnUse linear gradient.
+		expect(inner(html, 'cf-n-bar')).toMatch(/<linearGradient id="[^"]+" gradientUnits="userSpaceOnUse" x1="320" y1="0" x2="320" y2="60">/u);
+		// Stroked star: an SVG polygon.
+		expect(inner(html, 'cf-n-star')).toMatch(/<polygon points="[^"]+" fill="#facc15" stroke="#78350f" stroke-width="4" stroke-miterlimit="10">/u);
+		// Blurred ellipse: an SVG filter with the exporter-svg calibration (sigma = 1.39 x strength).
+		expect(inner(html, 'cf-n-soft')).toContain('filter:url(#cf-f-soft)');
+		expect(html).toContain('<feGaussianBlur id="cf-f-soft-0" in="SourceGraphic" stdDeviation="4.17"');
+		// Path.
+		expect(inner(html, 'cf-n-wave')).toMatch(/<path d="M0 20C40 -10 80 50 120 20[^"]*" fill="none" stroke="#f97316" stroke-width="6" stroke-linecap="round"/u);
+		// Cropped image masked by an ellipse: a clip-path wrapper and a crop box.
+		const masked = inner(html, 'cf-m-photo-node');
+		expect(element(html, 'cf-m-photo-node').attrs.style).toMatch(/^clip-path:path\('M610 75C/u);
+		expect(masked).toMatch(/<div class="cf-crop" [^>]*><img class="cf-media" src="assets\/[0-9a-f]{64}\.png"/u);
+		// The mask target itself is never drawn.
+		expect(html).not.toContain('cf-n-photo-mask');
+		// Group opacity on the group, children nested.
+		expect(element(html, 'cf-n-pulse-group').attrs.style).toContain('opacity:0.5');
+		expect(inner(html, 'cf-n-pulse-group')).toContain('id="cf-n-pulse"');
+		// Text: positioned spans in the document font.
+		expect(inner(html, 'cf-n-headline')).toMatch(/<span class="cf-run" style="left:0px;top:[\d.]+px;font-family:&quot;Inter&quot;, sans-serif;font-size:30px;font-weight:700;line-height:[\d.]+px;color:#ffffff">Editable export<\/span>/u);
+		expect(html).toMatch(/@font-face \{ font-family: "Inter"; src: url\("assets\/[0-9a-f]{64}\.woff2"\) format\("woff2"\); font-weight: 700;/u);
+		// Typewriter: one span per grapheme, hidden until revealed.
+		expect(inner(html, 'cf-n-typed').match(/class="cf-run" id="cf-ch-typed/gu)).toHaveLength('Typed out'.length);
+		// SVG node: an <img> of the recoloured asset file.
+		const badge = /<img class="cf-media" src="(assets\/[0-9a-f]{64}\.svg)"/u.exec(inner(html, 'cf-n-badge'))![1]!;
+		const svg = new TextDecoder().decode(project.get(badge) as Uint8Array);
+		expect(svg).toContain('#10b981');
+		expect(svg).not.toContain('#ff0000');
+		// Blend mode on the outermost element.
+		expect(element(html, 'cf-n-multiply').attrs.style).toContain('mix-blend-mode:multiply');
+		// Drop shadow.
+		expect(html).toMatch(/<feDropShadow in="SourceGraphic" dx="6" dy="8" stdDeviation="6.32" flood-color="#000000" flood-opacity="0.5"/u);
+		// Every scene is a sibling container; scenes after the first start hidden.
+		expect(element(html, 'cf-scene-e1').attrs.style ?? '').not.toContain('visibility:hidden');
+		expect(element(html, 'cf-scene-e2').attrs.style).toContain('visibility:hidden');
+		expect(element(html, 'cf-scene-e3').attrs.style).toContain('visibility:hidden');
+		void EDITABLE_SVG_ASSET;
+	});
+
+	it('animates keyframes and effects like core sampling', async () => {
+		const doc = fixtureEditable();
+		const { html } = await exportEditable(doc);
+		const r = replay(html);
+		const segments = resolveTimeline(doc);
+		const nodes: [string, number][] = [
+			['mover', 0],
+			['pulse', 0],
+			['headline', 0],
+			['badge', 1],
+			['spinner', 2]
+		];
+		for (const [id, sceneIndex] of nodes) {
+			const segment = segments[sceneIndex]!;
+			const find = (list: readonly Node[]): Node | undefined => {
+				for (const node of list) {
+					if (node.id === id) return node;
+					if (node.type === 'group') {
+						const found = find(node.children);
+						if (found) return found;
+					}
+				}
+				return undefined;
+			};
+			const node = find(segment.scene.layers[0]!.children)!;
+			for (let local = 0; local < segment.scene.durationMs; local += 70) {
+				const t = (segment.startMs + local) / 1000;
+				const dom = chainState(html, r, id, t);
+				const core = coreState(node, local, segment.scene.durationMs, textHeight);
+				expectMatrixClose(dom.matrix, core.matrix, `${id} at ${local} ms`);
+				expect(dom.opacity, `${id} opacity at ${local} ms`).toBeCloseTo(core.opacity, 3);
+			}
+		}
+		// The bounce in-effect follows its sampled curve to within a fraction of a pixel.
+		const third = segments[2]!;
+		const bounced = third.scene.layers[0]!.children.find((node) => node.id === 'bounced')!;
+		for (let local = 0; local <= 700; local += 13) {
+			const dom = chainState(html, r, 'bounced', (third.startMs + local) / 1000);
+			const core = coreState(bounced, local, third.scene.durationMs, textHeight);
+			expect(Math.abs((dom.matrix[5] as number) - (core.matrix[5] as number)), `bounce at ${local} ms`).toBeLessThan(0.5);
+		}
+	});
+
+	it('writes skew, scale and rotation keyframes in the renderer order', async () => {
+		const skewed = rect('skewed', 0, 0, 120, 60, '#ff8800', {
+			transform: {
+				...at(200, 120, { anchorX: 0.25, anchorY: 0.75 }),
+				rotation: { keyframes: [{ atMs: 0, value: -20, easing: 'ease_out' }, { atMs: 800, value: 35 }] },
+				skewX: { keyframes: [{ atMs: 0, value: 0 }, { atMs: 1000, value: 25, easing: 'ease_in' }] },
+				skewY: 10,
+				scaleX: { keyframes: [{ atMs: 100, value: 1, easing: { cubicBezier: [0.3, 0.1, 0.3, 1] } }, { atMs: 900, value: 1.8 }] },
+				scaleY: 0.6
+			},
+			opacity: { keyframes: [{ atMs: 0, value: 0.2 }, { atMs: 600, value: 1 }] },
+			effects: [{ phase: 'loop', preset: 'orbit', durationMs: 700, amount: 12 }]
+		});
+		const statics = rect('static-skew', 0, 0, 80, 40, '#2288ff', { transform: at(40, 40, { rotation: 30, skewX: 15, skewY: -5, scaleX: 1.5, scaleY: 0.5, anchorX: 0.5, anchorY: 0.5 }), opacity: 0.4 });
+		const doc: CFDocument = { ...fixtureEditable(), scenes: [scene('k', 1200, '#000000', [skewed, statics])] };
+		const { html } = await exportEditable(doc);
+		const r = replay(html);
+		for (let local = 0; local < 1200; local += 37) {
+			for (const node of [skewed, statics]) {
+				const dom = chainState(html, r, node.id, local / 1000);
+				const core = coreState(node, local, 1200, textHeight);
+				expectMatrixClose(dom.matrix, core.matrix, `${node.id} at ${local} ms`, 2e-3);
+				expect(dom.opacity).toBeCloseTo(core.opacity, 3);
+			}
+		}
+		// GSAP never writes a CSS transform it does not own: the skew element is CSS variables only.
+		expect(html).toMatch(/--cf-kx:0;--cf-ky:10;transform:matrix\(cos\(var\(--cf-ky\) \* 1deg\)/u);
+	});
+
+	it('times scenes, transitions and clip windows on the timeline', async () => {
+		const doc = fixtureEditable();
+		doc.scenes[0]!.layers[0]!.children.push(rect('windowed', 10, 10, 30, 30, '#ffffff', { clip: { startMs: 300, durationMs: 500 } }));
+		const { html } = await exportEditable(doc);
+		const r = replay(html);
+		const visible = (id: string, t: number): boolean => {
+			const style = element(html, id).attrs.style ?? '';
+			const v = r.value(`#${id}`, 'visibility', t);
+			return v === undefined ? !style.includes('visibility:hidden') : v === 'inherit';
+		};
+		// Frame times: an event at a whole ms flips between the frames before and at it.
+		const at = (ms: number): number => ms / 1000;
+		expect(visible('cf-n-windowed', at(299))).toBe(false);
+		expect(visible('cf-n-windowed', at(300))).toBe(true);
+		expect(visible('cf-n-windowed', at(799))).toBe(true);
+		expect(visible('cf-n-windowed', at(800))).toBe(false);
+		// Scene 2 enters with a 400 ms wipe over the tail of scene 1 (1100..1500 ms); scene 1 leaves at 1500.
+		expect(visible('cf-scene-e2', at(1099))).toBe(false);
+		expect(visible('cf-scene-e2', at(1100))).toBe(true);
+		expect(visible('cf-scene-e1', at(1499))).toBe(true);
+		expect(visible('cf-scene-e1', at(1500))).toBe(false);
+		// The transition progress is core's eased progress (ease_in_out for a wipe).
+		for (const ms of [1100, 1200, 1300, 1450]) {
+			expect(r.value('#cf-stage', '--cf-t1', at(ms)) as number).toBeCloseTo(coreEase('ease_in_out', (ms - 1100) / 400), 5);
+		}
+		expect(html).toContain('clip-path:inset(0 0 0 calc(640px - (var(--cf-t1) * 643px - 1.5px)))');
+		// The 3D cube: perspective at 1.5 x the larger side, both faces rotating about the frame's centre.
+		expect(element(html, 'cf-scene-e3').attrs.style).toContain('transform:perspective(960px) translateZ(-320px) rotateY(calc(90deg - 90deg * var(--cf-t2))) translateZ(320px)');
+		// Exactly every frame of the 4 s at 30 fps: events never sit on a frame time.
+		for (const call of r.calls.filter((c) => c.method === 'set')) {
+			for (let k = 0; k <= 120; k++) expect(Math.abs(call.at - frameToMs(k, 30) / 1000)).toBeGreaterThan(1e-4);
+		}
+	});
+
+	it('adds immediateRender: false to every fromTo but the first of each target, and loads CustomEase only when needed', async () => {
+		const { html } = await exportEditable();
+		const lines = html.split('\n').filter((line) => line.trim().startsWith('tl.fromTo('));
+		const seen = new Set<string>();
+		for (const line of lines.map((l) => l.trim())) {
+			const target = /^tl\.fromTo\(("[^"]+")/u.exec(line)![1]!;
+			if (seen.has(target)) expect(line).toContain('immediateRender: false');
+			seen.add(target);
+		}
+		const plain = (await exportEditable({ ...fixtureEditable(), scenes: [scene('p', 1000, '#000000', [rect('r', 0, 0, 10, 10, '#ffffff', { transform: { ...at(0, 0), x: { keyframes: [{ atMs: 0, value: 0, easing: 'ease_in' }, { atMs: 1000, value: 100 }] } } })])] })).html;
+		expect(plain).not.toContain('CustomEase');
+		expect(plain).toContain('tl.fromTo("#cf-n-r", { x: 0 }, { x: 100, duration: 1, ease: "power1.in" }, 0);');
+	});
+
+	it('lists unsupported nodes and fails with a typed error without rasterize', async () => {
+		const plan = planGsapExport(fixture2d());
+		expect(plan.unsupported).toEqual([{ nodeId: 'chart', sceneId: 's2', type: 'procedural', reasons: ['procedural'], animated: true }]);
+		const error = await exportGsapProject(fixture2d(), { assets: tableLoader({ [FONT_ASSET]: font }), measurer }).catch((caught: unknown) => caught);
+		expect(error).toBeInstanceOf(HyperFramesExportError);
+		expect(error).toMatchObject({ code: 'unsupported', unsupported: plan.unsupported });
+		expect((error as Error).message).toContain('chart (procedural)');
+
+		// Chroma key, a mask with a stroked target (static: one raster), a cropped video of unknown size; glitch falls back.
+		const doc = fixtureEditable();
+		const layer = doc.scenes[0]!.layers[0]!;
+		const photo = layer.children.find((node) => node.id === 'photo-node')!;
+		photo.filters = [{ type: 'chroma_key', color: '#00ff00', similarity: 0.4, smoothness: 0.1, spill: 0.2 } as never];
+		const target = layer.children.find((node) => node.id === 'photo-mask') as Extract<Node, { type: 'shape' }>;
+		target.stroke = { width: 2, color: '#000000' };
+		doc.scenes[1]!.transitionIn = { kind: 'glitch', durationMs: 300 } as never;
+		doc.scenes[2]!.transitionIn = { kind: 'door3d', durationMs: 300 } as never;
+		const plan2 = planGsapExport(doc);
+		expect(plan2.unsupported).toEqual([{ nodeId: 'photo-node', sceneId: 'e1', type: 'image', reasons: ['chroma_key', 'mask'], animated: false }]);
+		expect(plan2.transitionFallbacks).toEqual([{ sceneId: 'e2', kind: 'glitch', fallback: 'crossfade' }]);
+		const media = fixtureMedia();
+		const video = media.scenes[0]!.layers[0]!.children[0] as Extract<Node, { type: 'video' }>;
+		video.crop = { x: 0, y: 0, w: 0.5, h: 0.5 };
+		delete media.assets[MEDIA_VIDEO_ASSET]!.width;
+		expect(planGsapExport(media).unsupported).toMatchObject([{ nodeId: 'video-sound', reasons: ['media_size'] }]);
+	});
+
+	it('requires a measurer when the document draws text', async () => {
+		await expect(exportGsapProject(fixtureEditable(), { assets: editableAssets() })).rejects.toMatchObject({ code: 'measurer_required' });
+		const noText: CFDocument = { ...fixtureEditable(), scenes: [scene('n', 500, '#000000', [rect('r', 0, 0, 10, 10, '#ffffff')])] };
+		await expect(exportGsapProject(noText, { assets: editableAssets() })).resolves.toBeInstanceOf(Map);
+	});
+
+	it('draws unsupported nodes from rasters: per frame when animated, once when static, with the mask', async () => {
+		const requests: GsapRasterRequest[] = [];
+		const warnings: HyperFramesExportWarning[] = [];
+		const rasterize = async (request: GsapRasterRequest): Promise<Uint8Array> => {
+			requests.push(request);
+			return stubRasterizer(request);
+		};
+		const doc = fixture2d();
+		doc.scenes[0]!.layers[0]!.children.push({ ...rect('keyed', 300, 20, 100, 60, '#00ff00'), filters: [{ type: 'chroma_key', color: '#00ff00', similarity: 0.4, smoothness: 0.1, spill: 0.2 } as never] });
+		const project = await exportGsapProject(doc, { assets: tableLoader({ [FONT_ASSET]: font }), measurer, rasterize, rasterMaxFrames: 20, onWarning: (w) => warnings.push(w) });
+		const html = project.get('index.html') as string;
+		// The static chroma-keyed rect: one raster at time 0, shown always.
+		const keyed = requests.filter((request) => request.nodeId === 'keyed');
+		expect(keyed).toHaveLength(1);
+		expect(keyed[0]).toMatchObject({ sceneId: 's1', localMs: 0, mask: null, reasons: ['chroma_key'], box: { x: 0, y: 0, width: 100, height: 60 } });
+		expect(inner(html, 'cf-n-keyed')).toMatch(/<img class="cf-media" src="assets\/[0-9a-f]{64}\.png" alt="" style="left:0px;top:0px;width:100px;height:60px" \/>/u);
+		// The chart: at most 20 frames over its visible span (from the crossfade at 900 ms to the end), timed clips.
+		const chart = requests.filter((request) => request.nodeId === 'chart');
+		expect(chart.length).toBeGreaterThan(1);
+		expect(chart.length).toBeLessThanOrEqual(20);
+		expect(chart[0]!.localMs).toBe(0);
+		const clips = [...inner(html, 'cf-n-chart').matchAll(/<img class="cf-media clip" id="[^"]+" src="[^"]+" alt="" data-start="([\d.]+)" data-duration="([\d.]+)"/gu)];
+		expect(clips.length).toBe(chart.length);
+		expect(Number(clips[0]![1])).toBeCloseTo(0.8995, 6);
+		const last = clips[clips.length - 1]!;
+		expect(Number(last[1]) + Number(last[2])).toBeCloseTo(3.9995, 6);
+		expect(warnings.map((w) => w.code)).toEqual(['rasterized']);
+		expect(warnings[0]!.nodeIds).toEqual(['keyed', 'chart']);
+
+		// A mask the clip-path cannot follow: the raster request carries the target in the node's own px.
+		requests.length = 0;
+		const masked = fixtureEditable();
+		const layer = masked.scenes[0]!.layers[0]!;
+		(layer.children.find((node) => node.id === 'photo-mask') as Extract<Node, { type: 'shape' }>).stroke = { width: 2, color: '#000000' };
+		await exportGsapProject(masked, { assets: editableAssets(), measurer, rasterize, rasterMaxFrames: 3 });
+		const photo = requests.filter((request) => request.nodeId === 'photo-node');
+		expect(photo.length).toBeGreaterThan(0);
+		expect(photo[0]!.mask).toMatchObject({ inverse: false, target: { id: 'photo-mask', transform: { x: 10, y: 5, scaleX: 1, scaleY: 1, rotation: 0, anchorX: 0, anchorY: 0 } } });
+	});
+
+	it('splits looping video into passes timed by HyperFrames', async () => {
+		const passes = videoPasses(fixtureMedia().scenes[0]!.layers[0]!.children[0] as never, { start: 200, end: 2600 }, 1500);
+		expect(passes).toEqual([
+			{ startMs: 200, endMs: 1700, mediaMs: 0 },
+			{ startMs: 1700, endMs: 2600, mediaMs: 0 }
+		]);
+		const project = await exportGsapProject(fixtureMedia(), { assets: tableLoader({ [FONT_ASSET]: font, [MEDIA_VIDEO_ASSET]: new Uint8Array([1]), [MEDIA_MUSIC_ASSET]: new Uint8Array([2]), [MEDIA_VOICE_ASSET]: new Uint8Array([3]) }), measurer });
+		const html = project.get('index.html') as string;
+		const videos = [...html.matchAll(/<video [^>]*>/gu)].map((m) => m[0]);
+		expect(videos).toHaveLength(4);
+		expect(videos[0]).toMatch(/id="cf-v-video-sound" src="assets\/[0-9a-f]{64}\.webm" data-start="0.1995" data-duration="1.5" data-media-start="0" muted playsinline preload="auto"/u);
+		// Sound comes from the <audio> elements of mode 1, never from the video elements.
+		expect(html.match(/<audio /gu)?.length).toBeGreaterThan(0);
+	});
+
+	it('is deterministic (same files, byte-identical zip)', async () => {
+		const a = await exportEditable();
+		const b = await exportEditable();
+		expect([...a.project.keys()]).toEqual([...b.project.keys()]);
+		expect(toZip(a.project)).toEqual(toZip(b.project));
+	});
+
+	it('checks its options and honours an abort', async () => {
+		await expect(exportGsapProject(fixtureEditable(), { assets: editableAssets(), measurer, fps: 29 })).rejects.toMatchObject({ code: 'invalid' });
+		await expect(exportGsapProject(fixtureEditable(), { assets: editableAssets(), measurer, rasterMaxFrames: 0 })).rejects.toMatchObject({ code: 'invalid' });
+		const controller = new AbortController();
+		controller.abort();
+		await expect(exportGsapProject(fixtureEditable(), { assets: editableAssets(), measurer, signal: controller.signal })).rejects.toMatchObject({ code: 'aborted' });
+	});
+
+	it('does not load the assets of rasterized and 3D nodes', async () => {
+		const studio = editableFixtures().find((fixture) => fixture.name === 'studio')!;
+		studio.assets.calls.length = 0;
+		await exportGsapProject(studio.document, { assets: studio.assets, measurer, rasterize: stubRasterizer, rasterMaxFrames: 2 });
+		expect(studio.assets.calls).not.toContain(DEMO_MODEL_ASSET);
+	});
+});
+
+describe('exportGsapProject (mode 2): review fixes', () => {
+	const shapesDoc = (scenes: CFDocument['scenes']): CFDocument => ({ ...fixtureEditable(), scenes });
+
+	it('paints the fade_color overlay over the incoming scene', async () => {
+		const { html } = await exportEditable(
+			shapesDoc([scene('a', 800, '#ff0000', [rect('ra', 10, 10, 50, 50, '#00ff00')]), scene('b', 800, '#0000ff', [rect('rb', 10, 10, 50, 50, '#ffff00')], { transitionIn: { kind: 'fade_color', color: '#ffffff', durationMs: 400 } })])
+		);
+		// Siblings paint in tree order (no z-index without a door3d): the overlay must come after scene b.
+		expect(html.indexOf('id="cf-fade-b"')).toBeGreaterThan(html.indexOf('id="cf-scene-b"'));
+		expect(html.indexOf('id="cf-scene-b"')).toBeGreaterThan(html.indexOf('id="cf-scene-a"'));
+		expect(html).not.toMatch(/z-index/u);
+	});
+
+	it('leaves opaque black behind the scenes, like the mode 1 canvas, where a 3D transition uncovers the frame', async () => {
+		const { html } = await exportEditable(
+			shapesDoc([scene('a', 800, '#ff0000', []), scene('b', 800, '#0000ff', [], { transitionIn: { kind: 'flip3d', durationMs: 400 } })])
+		);
+		expect(html).toMatch(/#cf-root \{[^}]*background: #000;/u);
+	});
+
+	it('sizes the filter region of a group over the whole scene when its children move', async () => {
+		const child = rect('c', 0, 0, 40, 40, '#ffffff', { transform: { ...at(0, 0), x: { keyframes: [{ atMs: 0, value: 0 }, { atMs: 1000, value: 500 }] } } });
+		const group = { id: 'g', type: 'group', visible: true, locked: false, transform: at(100, 100), opacity: 1, filters: [{ type: 'blur', strength: 2 }], children: [child] } as Node;
+		const { html } = await exportEditable(shapesDoc([scene('s', 1000, '#000000', [group])]));
+		const [, x, y, width, height] = /<filter id="cf-f-g" filterUnits="userSpaceOnUse" x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)"/u.exec(html)!.map(Number) as number[];
+		// The child covers x 0..540 over the scene (group px), y 0..40.
+		expect(x).toBeLessThan(0);
+		expect(x! + width!).toBeGreaterThan(540);
+		expect(y).toBeLessThan(0);
+		expect(y! + height!).toBeGreaterThan(40);
+	});
+
+	it('reveals typewriter backgrounds and decorations with the text, like truncateLayout', async () => {
+		const node = { ...text('tw', 'Hello', 20, 20, 40), effects: [{ phase: 'in', preset: 'typewriter', durationMs: 900, delayMs: 100 }] } as TextNode;
+		node.base = { ...node.base, underline: true, strike: true, background: '#ff0000' };
+		const doc = shapesDoc([scene('s', 1500, '#000000', [node])]);
+		const { html } = await exportEditable(doc);
+		const r = replay(html);
+		const layout = layoutText({ text: node.text, runs: node.runs, base: node.base, paragraph: node.paragraph, width: node.width }, measurer);
+		// Background, underline and strike of the one run.
+		const bars = ['cf-bar-tw', 'cf-bar-tw-2', 'cf-bar-tw-3'];
+		for (const id of bars) expect(element(html, id).attrs.style).toContain('visibility:hidden');
+		for (let local = 0; local <= 1200; local += 17) {
+			const visibleChars = resolveNodeState(node, local, 1500).visibleChars ?? Infinity;
+			const run = truncateLayout(layout, visibleChars).lines[0]!.runs[0];
+			for (const id of bars) {
+				const style = element(html, id).attrs.style ?? '';
+				const visibility = r.value(`#${id}`, 'visibility', local / 1000) ?? (style.includes('visibility:hidden') ? 'hidden' : 'inherit');
+				expect(visibility, `${id} at ${local} ms`).toBe(run ? 'inherit' : 'hidden');
+				if (!run) continue;
+				const width = (r.value(`#${id}`, 'width', local / 1000) as string | undefined) ?? /width:([\d.]+)px/u.exec(style)![1];
+				expect(Number.parseFloat(String(width)), `${id} width at ${local} ms`).toBeCloseTo(run.width, 3);
+			}
+		}
+	});
+
+	it('gives rasterize the document with its own asset sources', async () => {
+		const doc = fixtureEditable();
+		const png = demoPhotoPng();
+		const dataSrc = `data:image/png;base64,${Buffer.from(png).toString('base64')}`;
+		doc.assets[EDITABLE_PHOTO_ASSET] = { ...doc.assets[EDITABLE_PHOTO_ASSET]!, src: dataSrc };
+		const layer = doc.scenes[0]!.layers[0]!;
+		const photo = layer.children.find((node) => node.id === 'photo-node')!;
+		layer.children.push({ ...photo, id: 'photo-keyed', mask: undefined, filters: [{ type: 'chroma_key', color: '#00ff00', similarity: 0.4, smoothness: 0.1, spill: 0.2 } as never] } as Node);
+		const requests: GsapRasterRequest[] = [];
+		await exportGsapProject(doc, {
+			assets: editableAssets(),
+			measurer,
+			rasterize: async (request) => {
+				requests.push(request);
+				return stubRasterizer(request);
+			}
+		});
+		expect(requests.map((request) => request.nodeId)).toEqual(['photo-keyed']);
+		// Sources (and so the caller's loader and font registrations) are the document's own, not the project's paths.
+		expect(requests[0]!.doc.assets[EDITABLE_PHOTO_ASSET]).toEqual(doc.assets[EDITABLE_PHOTO_ASSET]);
+		expect(requests[0]!.doc.assets[FONT_ASSET]).toEqual(doc.assets[FONT_ASSET]);
+	});
+
+	it('rasterizes a node with a static unsupported mask once, and per frame when the mask moves', async () => {
+		const masked = (moving: boolean): CFDocument =>
+			shapesDoc([
+				scene('s', 10_000, '#000000', [
+					rect('red', 0, 0, 100, 100, '#ff0000', { mask: { nodeId: 'm' } }),
+					rect('m', 10, 10, 50, 50, '#ffffff', { stroke: { width: 2, color: '#000000' }, ...(moving ? { transform: { ...at(10, 10), x: { keyframes: [{ atMs: 0, value: 0 }, { atMs: 1000, value: 50 }] } } } : {}) })
+				])
+			]);
+		expect(planGsapExport(masked(false)).unsupported).toEqual([{ nodeId: 'red', sceneId: 's', type: 'shape', reasons: ['mask'], animated: false }]);
+		expect(planGsapExport(masked(true)).unsupported).toMatchObject([{ nodeId: 'red', reasons: ['mask'], animated: true }]);
+		let calls = 0;
+		const project = await exportGsapProject(masked(false), {
+			assets: editableAssets(),
+			measurer,
+			rasterize: async (request) => {
+				calls++;
+				expect(request.mask).not.toBeNull();
+				return stubRasterizer(request);
+			}
+		});
+		expect(calls).toBe(1);
+		expect((project.get('index.html') as string).match(/class="cf-media clip"/gu)).toBeNull();
+	});
+
+	it('keeps blend modes reaching behind static translated groups and reports the ones a group or layer isolates', async () => {
+		const group = (id: string, extra: Partial<Extract<Node, { type: 'group' }>>, child: Node): Node => ({ id, type: 'group', visible: true, locked: false, transform: at(50, 40), opacity: 1, children: [child], ...extra }) as Node;
+		const doc = shapesDoc([
+			scene('s', 1000, '#000000', [
+				rect('back', 0, 0, 640, 360, '#3366ff'),
+				group('plain', {}, rect('screened', 0, 0, 60, 60, '#ff0000', { blendMode: 'screen' })),
+				group('turned', { transform: at(200, 40, { rotation: 10 }) }, rect('multiplied', 0, 0, 60, 60, '#ff0000', { blendMode: 'multiply' })),
+				group('blurred', { transform: at(300, 40, { rotation: 10 }), filters: [{ type: 'blur', strength: 1 }] }, rect('inside-filter', 0, 0, 60, 60, '#ff0000', { blendMode: 'multiply' }))
+			])
+		]);
+		doc.scenes[0]!.layers.push({ id: 'faded', name: 'Faded', visible: true, locked: false, opacity: 0.5, children: [rect('top-blend', 400, 200, 60, 60, '#00ff00', { blendMode: 'multiply' })] });
+		const plan = planGsapExport(doc);
+		expect(plan.unsupported).toEqual([]);
+		expect(plan.blendIsolated).toEqual([
+			{ nodeId: 'multiplied', sceneId: 's', isolatedBy: 'turned' },
+			{ nodeId: 'top-blend', sceneId: 's', isolatedBy: 'faded' }
+		]);
+		const { html, warnings } = await exportEditable(doc);
+		// No CSS transform on the translated group: it is no stacking context.
+		expect(element(html, 'cf-n-plain').attrs.style).toBe('left:50px;top:40px');
+		expect(element(html, 'cf-n-turned').attrs.style).toMatch(/^transform:matrix\(/u);
+		expect(warnings.filter((warning) => warning.code === 'blend_isolated').map((warning) => warning.nodeIds)).toEqual([['multiplied', 'top-blend']]);
+	});
+
+	it('draws door3d as two hinged halves of the outgoing scene above the incoming one', async () => {
+		const doc = shapesDoc([
+			scene('a', 800, '#ff0000', [rect('ra', 10, 10, 50, 50, '#00ff00', { effects: [{ phase: 'loop', preset: 'spin', durationMs: 800 }] })]),
+			scene('b', 800, '#0000ff', [rect('rb', 10, 10, 50, 50, '#ffff00')], { transitionIn: { kind: 'door3d', durationMs: 400 } }),
+			scene('c', 800, '#00ff00', [rect('rc', 10, 10, 50, 50, '#ff00ff')], { transitionIn: { kind: 'crossfade', durationMs: 400 } })
+		]);
+		expect(planGsapExport(doc).transitionFallbacks).toEqual([]);
+		const { html, warnings } = await exportEditable(doc);
+		expect(warnings.map((warning) => warning.code)).not.toContain('transition_fallback');
+		const a = inner(html, 'cf-scene-a');
+		const halves = [...a.matchAll(/<div class="cf-scene-out" style="([^"]+)">/gu)].map((m) => m[1]!);
+		expect(halves).toHaveLength(2);
+		expect(halves[0]).toBe('clip-path:inset(0 50% 0 0);transform:perspective(960px) translateX(-320px) rotateY(calc(-90deg * var(--cf-t1))) translateX(320px);filter:brightness(calc(1 - 0.3 * (1 - cos(calc(90deg * var(--cf-t1))))))');
+		expect(halves[1]).toBe('clip-path:inset(0 0 0 50%);transform:perspective(960px) translateX(320px) rotateY(calc(90deg * var(--cf-t1))) translateX(-320px);filter:brightness(calc(1 - 0.3 * (1 - cos(calc(90deg * var(--cf-t1))))))');
+		// The second copy has ids of its own, animated like the first.
+		expect(a).toContain('id="cf-n-ra"');
+		expect(a).toContain('id="cf-door-n-ra"');
+		const r = replay(html);
+		for (const t of [0.1, 0.5]) expect(r.value('#cf-door-n-ra', 'rotation', t)).toBeCloseTo(r.value('#cf-n-ra', 'rotation', t) as number, 6);
+		// a above b during the door; c above b during the crossfade.
+		const z = (id: string): number => Number(/z-index:(\d+)/u.exec(element(html, id).attrs.style ?? '')![1]);
+		expect(z('cf-scene-a')).toBeGreaterThan(z('cf-scene-b'));
+		expect(z('cf-scene-c')).toBeGreaterThan(z('cf-scene-b'));
+		// B lies still under the doors.
+		expect(element(html, 'cf-scene-b').attrs.style).not.toMatch(/transform|opacity|clip-path/u);
+	});
+
+	it('animates out effects, loop fades, zoom in-effects and effects in a clip window like core sampling', async () => {
+		const centred = (id: string, x: number, effects: Node['effects'], extra: Partial<Extract<Node, { type: 'shape' }>> = {}): Node => rect(id, x, 100, 60, 60, '#ffffff', { transform: at(x, 100, { anchorX: 0.5, anchorY: 0.5 }), effects, ...extra });
+		const nodes: Node[] = [
+			centred('out-fade', 20, [{ phase: 'out', preset: 'fade', durationMs: 400 }]),
+			centred('out-slide', 90, [{ phase: 'out', preset: 'slide_up', durationMs: 500, delayMs: 100 }]),
+			centred('out-zoom', 160, [{ phase: 'out', preset: 'zoom', durationMs: 300 }]),
+			centred('out-spin', 230, [{ phase: 'out', preset: 'spin', durationMs: 600 }]),
+			centred('in-zoom', 300, [{ phase: 'in', preset: 'zoom', durationMs: 400, delayMs: 200 }]),
+			centred('loop-fade', 370, [{ phase: 'loop', preset: 'fade', durationMs: 700, amount: 0.6 }]),
+			centred(
+				'windowed-fx',
+				440,
+				[
+					{ phase: 'in', preset: 'fade', durationMs: 300 },
+					{ phase: 'out', preset: 'slide_up', durationMs: 300 },
+					{ phase: 'loop', preset: 'pulse', durationMs: 400, amount: 0.2 }
+				],
+				{ clip: { startMs: 500, durationMs: 1000 } }
+			)
+		];
+		const duration = 2000;
+		const { html } = await exportEditable(shapesDoc([scene('fx', duration, '#000000', nodes)]));
+		const r = replay(html);
+		for (const node of nodes) {
+			const start = node.clip?.startMs ?? 0;
+			const end = node.clip ? node.clip.startMs + node.clip.durationMs : duration;
+			for (let local = start; local < end; local += 23) {
+				const dom = chainState(html, r, node.id, local / 1000);
+				const core = coreState(node, local, duration, textHeight);
+				expectMatrixClose(dom.matrix, core.matrix, `${node.id} at ${local} ms`);
+				expect(dom.opacity, `${node.id} opacity at ${local} ms`).toBeCloseTo(core.opacity, 3);
+			}
+		}
+	});
+});
+
+describe('HyperFrames validator (@hyperframes/core 0.9.107), mode 2', () => {
+	for (const fixture of editableFixtures()) {
+		it(`accepts the ${fixture.name} fixture`, async () => {
+			const project = await exportGsapProject(fixture.document, { assets: fixture.assets, measurer, rasterize: stubRasterizer, rasterMaxFrames: 30 });
+			const dir = writeProject(project, `gsap-${fixture.name}`);
+			const result = await validateHyperframeHtmlContract(project.get('index.html') as string, { dir });
+			expect(result).toEqual({ isValid: true, missingKeys: [], failureReason: null });
+		});
+	}
+});
+
+void text;

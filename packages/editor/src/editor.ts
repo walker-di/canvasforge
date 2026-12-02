@@ -54,6 +54,7 @@ import {
 	type NodePropsEdit,
 	addImportedSvg,
 	findNode,
+	decodeDataUrl,
 	iterateNodes,
 	importSvg as coreImportSvg,
 	listSvgColors,
@@ -145,7 +146,16 @@ import {
 } from './elements.js';
 import { MAX_MODEL3D_FILE_BYTES, MODEL3D_FILE_TYPES, createModel3dElement, loadModel3dModule, model3dFileType, type Model3dModule, type Model3dModuleLoader } from './model3d.js';
 import type { Model3dBridgeApi, Model3dInfo, Model3dWarning } from '@canvasforge/renderer-3d';
-import { loadHyperFramesModule, type HyperFramesExportProgress, type HyperFramesExportWarning, type HyperFramesModule, type HyperFramesModuleLoader } from './hyperframes.js';
+import {
+	loadHyperFramesModule,
+	maskedRasterDocument,
+	type GsapExportPlan,
+	type HyperFramesExportMode,
+	type HyperFramesExportProgress,
+	type HyperFramesExportWarning,
+	type HyperFramesModule,
+	type HyperFramesModuleLoader
+} from './hyperframes.js';
 import { SessionVideos, createGestureAudioContext, documentHasMedia, documentHasVideo, loadMediaModule, type GestureAudioContext, type MediaModule, type MediaModuleLoader } from './media.js';
 import type { AudioPlayer, ExportVideoOptions, LoudnessOptions, MediaPipeline, PlayerAudioContext, VideoExportCapability, VideoExportFormat, VideoExportLimits, VideoExportPlan, VideoExportProgress } from '@canvasforge/video';
 import { insertionLayer, layerHasLocks, type TreeMove } from './panels.js';
@@ -486,19 +496,28 @@ export interface SvgExportOptions {
 	variables?: TemplateValues | null;
 }
 
-/** Options of {@link EditorExport.hyperframes} (CF-401). */
+/** Options of {@link EditorExport.hyperframes} (CF-401, CF-402). */
 export interface HyperFramesExportOptions {
+	/**
+	 * `'frame-source'` (default, mode 1 "exact"): the CanvasForge runtime draws
+	 * every frame. `'gsap'` (mode 2 "editable"): positioned HTML / SVG and one
+	 * GSAP timeline, no runtime; nodes it cannot express (3D, procedural,
+	 * chroma key, some masks: see {@link EditorExport.planHyperframes}) are
+	 * drawn by the editor's node rasterizer as PNGs (one per output frame when
+	 * their content moves).
+	 */
+	mode?: HyperFramesExportMode;
 	/** Template values to bake in, as {@link SvgExportOptions.variables} (default the stage preview, `null` the template view). */
 	variables?: TemplateValues | null;
 	/** Composition frame rate (`data-fps`); default the document's. One of core `FPS_VALUES`. */
 	fps?: number;
 	/** `'require'` (default) refuses a text family without a font face (`missing_fonts`); `'fallback'` exports anyway. */
 	fonts?: 'require' | 'fallback';
-	/** Aborts the export (it rejects with code `aborted`). */
+	/** Aborts the export (it rejects with code `aborted`). Destroying the editor aborts it too. */
 	signal?: AbortSignal;
-	/** `'assets'` progress comes from the exporter (files read of the files the project needs), then `'zip'` and `'done'`. */
+	/** `'assets'` (and in mode 2 `'rasters'`) progress comes from the exporter, then `'zip'` and `'done'`. */
 	onProgress?: (progress: HyperFramesExportProgress) => void;
-	/** What the project cannot reproduce exactly (e.g. `pitch_preserved` for sped-up video audio); the export still resolves. */
+	/** What the project cannot reproduce exactly (e.g. `pitch_preserved` for sped-up video audio; mode 2 `rasterized`, `transition_fallback`); the export still resolves. */
 	onWarning?: (warning: HyperFramesExportWarning) => void;
 }
 
@@ -616,10 +635,25 @@ export interface EditorExport {
 	 * (a stage drag is cancelled first); the stage and playback are not
 	 * touched. Loads the exporter on first use.
 	 * @throws (rejects) Error with `code` `'unsupported'` when the export is off or the exporter cannot be loaded;
-	 * `HyperFramesExportError` (`invalid`, `missing_fonts`, `missing_asset`, `no_runtime`, `too_large`, `aborted`);
+	 * With `mode: 'gsap'` (CF-402) the project is the editable composition
+	 * instead: `index.html` (HTML / SVG + one paused GSAP timeline) and the
+	 * files it references; nodes it cannot express are drawn by the editor's
+	 * node rasterizer (renderer-pixi `createNodeRasterizer`, 1 device px per
+	 * node px, video frames and 3D models included) as PNGs: one when the
+	 * node's content is static, else one per output frame of its visible span.
+	 * @throws (rejects) Error with `code` `'unsupported'` when the export is off or the exporter cannot be loaded;
+	 * `HyperFramesExportError` (`invalid`, `missing_fonts`, `missing_asset`, `no_runtime`, `too_large`, `aborted`; mode 2 also `unsupported` when a raster fails);
 	 * core `TemplateError` for invalid explicit `variables`.
 	 */
 	hyperframes(options?: HyperFramesExportOptions): Promise<Blob>;
+	/**
+	 * What the editable HyperFrames export (`mode: 'gsap'`) draws from rasters
+	 * and which transitions it draws as crossfades, for the current document
+	 * (template values as {@link HyperFramesExportOptions.variables}). Loads
+	 * the exporter on first use.
+	 * @throws (rejects) Error with `code` `'unsupported'` when the export is off or the exporter has no `planGsapExport`.
+	 */
+	planHyperframes(options?: { variables?: TemplateValues | null }): Promise<GsapExportPlan>;
 }
 
 /** Scene-strip commands. Each edits the document through one store transaction labelled by core. */
@@ -1577,7 +1611,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	let exporting = 0;
 	/** Video exports running (CF-305; at most one): playback is held paused meanwhile. */
 	let videoExports = 0;
-	/** Aborts of the running video exports, called by destroy(). */
+	/** Aborts of the running video and HyperFrames exports, called by destroy(). */
 	const videoExportAborts = new Set<(reason: unknown) => void>();
 	/** Nodes the stage does not draw: the text node edited inline (its DOM box shows it). */
 	const stageHiddenNodes = (): string[] => {
@@ -2910,29 +2944,104 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			const snapshot = store.get();
 			// Explicit values were checked strictly by exportValues; preview values apply leniently, as on the stage.
 			const document = values === null ? snapshot : resolveTemplate(snapshot, values);
+			const mode = opts.mode ?? 'frame-source';
+			if (mode !== 'frame-source' && mode !== 'gsap') throw Object.assign(new Error(`export.hyperframes: unknown mode ${JSON.stringify(mode)}`), { code: 'invalid' });
+			// The export's own signal: aborted by the caller's signal or by destroy() (the raster phase of mode 2 can be long).
+			const controller = new AbortController();
+			const abort = (reason: unknown): void => controller.abort(reason);
+			const onCallerAbort = (): void => abort(opts.signal?.reason);
+			opts.signal?.addEventListener('abort', onCallerAbort, { once: true });
+			videoExportAborts.add(abort);
+			try {
+				const module = await hyperframesModule();
+				assertAlive();
+				const report = opts.onProgress;
+				// The exporter counts the files it reads (used fonts only, inline data: sources included), so loaded ends at total.
+				let loaded = 0;
+				let total = 0;
+				const common = {
+					assets,
+					...(opts.onWarning ? { onWarning: opts.onWarning } : {}),
+					...(opts.fps !== undefined ? { fps: opts.fps } : {}),
+					...(opts.fonts !== undefined ? { fonts: opts.fonts } : {}),
+					signal: controller.signal
+				};
+				let project: Map<string, string | Uint8Array>;
+				if (mode === 'frame-source') {
+					project = await module.exportFrameSourceProject(document, {
+						...common,
+						onProgress(progress) {
+							loaded = progress.loaded;
+							total = progress.total;
+							report?.({ phase: 'assets', loaded, total });
+						}
+					});
+				} else {
+					const exportGsap = module.exportGsapProject;
+					if (typeof exportGsap !== 'function') throw Object.assign(new Error('export.hyperframes: the module has no exportGsapProject'), { code: 'unsupported' });
+					// Unsupported nodes are drawn by a node rasterizer of the editor's own (video frames and 3D models included).
+					const media = documentHasVideo(document) ? await ensureMedia() : undefined;
+					const model3d = documentHasModel3d(document) ? await loadModel3d() : undefined;
+					assertAlive();
+					let rasterizer: NodeRasterizer | undefined;
+					try {
+						project = await exportGsap(document, {
+							...common,
+							measurer,
+							onProgress(progress) {
+								loaded = progress.loaded;
+								total = progress.total;
+								report?.({ phase: progress.phase, loaded, total });
+							},
+							rasterize: async (request) => {
+								rasterizer ??= createNodeRasterizer({
+									assets,
+									measurer,
+									renderer: factory,
+									resolution: 1,
+									...(options.fonts ? { fonts: options.fonts } : {}),
+									...(media ? { video: (internal: Renderer) => media.createMediaPipeline({ renderer: internal, assets, mode: 'exact' }) } : {}),
+									...(model3d ? { model3d: () => model3d.module.createModel3dBridge({ three: model3d.three }) } : {})
+								});
+								controller.signal.throwIfAborted();
+								// The editor's own document (same ids as request.doc): its asset sources are the ones the loader and the stage's font registrations know.
+								const { doc: rasterDoc, nodeId } = request.mask ? maskedRasterDocument(document, request.sceneId, request.nodeId, request.mask) : { doc: document, nodeId: request.nodeId };
+								const url = await rasterizer.rasterize(rasterDoc, request.sceneId, nodeId, request.localMs, request.box);
+								const decoded = decodeDataUrl(url);
+								if (!decoded) throw new Error('the node rasterizer returned no PNG');
+								return decoded.bytes;
+							}
+						});
+					} finally {
+						rasterizer?.destroy();
+					}
+				}
+				assertAlive();
+				controller.signal.throwIfAborted();
+				report?.({ phase: 'zip', loaded, total });
+				const zip = module.toZip(project);
+				report?.({ phase: 'done', loaded, total });
+				return new Blob([zip.buffer instanceof ArrayBuffer ? (zip as Uint8Array<ArrayBuffer>) : new Uint8Array(zip)], { type: 'application/zip' });
+			} catch (error) {
+				// Aborted (by the caller or destroy()) before the exporter saw it: report it as the exporter does.
+				if (controller.signal.aborted && !(error && typeof error === 'object' && 'code' in error && (error as { code: unknown }).code === 'aborted')) {
+					throw Object.assign(new Error('the HyperFrames export was aborted', { cause: controller.signal.reason }), { code: 'aborted' });
+				}
+				throw error;
+			} finally {
+				opts.signal?.removeEventListener('abort', onCallerAbort);
+				videoExportAborts.delete(abort);
+			}
+		},
+		async planHyperframes(opts = {}) {
+			assertAlive();
+			const values = exportValues(opts.variables);
+			const snapshot = store.get();
+			const document = values === null ? snapshot : resolveTemplate(snapshot, values);
 			const module = await hyperframesModule();
 			assertAlive();
-			const report = opts.onProgress;
-			// The exporter counts the files it reads (used fonts only, inline data: sources included), so loaded ends at total.
-			let loaded = 0;
-			let total = 0;
-			const project = await module.exportFrameSourceProject(document, {
-				assets,
-				onProgress(progress) {
-					loaded = progress.loaded;
-					total = progress.total;
-					report?.({ phase: 'assets', loaded, total });
-				},
-				...(opts.onWarning ? { onWarning: opts.onWarning } : {}),
-				...(opts.fps !== undefined ? { fps: opts.fps } : {}),
-				...(opts.fonts !== undefined ? { fonts: opts.fonts } : {}),
-				...(opts.signal ? { signal: opts.signal } : {})
-			});
-			assertAlive();
-			report?.({ phase: 'zip', loaded, total });
-			const zip = module.toZip(project);
-			report?.({ phase: 'done', loaded, total });
-			return new Blob([zip.buffer instanceof ArrayBuffer ? (zip as Uint8Array<ArrayBuffer>) : new Uint8Array(zip)], { type: 'application/zip' });
+			if (typeof module.planGsapExport !== 'function') throw Object.assign(new Error('export.planHyperframes: the module has no planGsapExport'), { code: 'unsupported' });
+			return module.planGsapExport(document);
 		},
 		async canVideo(format, opts = {}) {
 			assertAlive();
@@ -3833,7 +3942,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			interaction = null;
 			overlayElement = null;
 			destroyed = true;
-			// A running video export stops (rejects with an AbortError) and releases its encoders and renderer.
+			// A running video or HyperFrames export stops (rejects) and releases its encoders, rasterizer and renderer.
 			for (const abort of [...videoExportAborts]) abort(new DOMException('the editor was destroyed', 'AbortError'));
 			videoExportAborts.clear();
 			clock.destroy();

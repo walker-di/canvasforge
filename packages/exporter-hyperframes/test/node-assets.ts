@@ -9,9 +9,10 @@ import { fileURLToPath } from 'node:url';
 import type { AssetRef, CFDocument } from '@canvasforge/core';
 import { demoGreenScreenPng } from '../../../apps/studio/src/lib/demo-greenscreen.js';
 import { demoPhotoPng } from '../../../apps/studio/src/lib/demo-photo.js';
+import { encodeRgbPng } from '../../../apps/studio/src/lib/png.js';
 import { DEMO_AUDIO_ASSET, DEMO_GREEN_SCREEN_ASSET, DEMO_MODEL_ASSET, DEMO_PHOTO_ASSET, DEMO_VIDEO_ASSET, demoDocument } from '../../../apps/studio/src/lib/demo.js';
 import type { ExportAssetLoader } from '../src/index.js';
-import { FONT_ASSET, MEDIA_MUSIC_ASSET, MEDIA_VIDEO_ASSET, MEDIA_VOICE_ASSET, fixture2d, fixtureMedia } from './fixtures.js';
+import { EDITABLE_PHOTO_ASSET, FONT_ASSET, MEDIA_MUSIC_ASSET, MEDIA_VIDEO_ASSET, MEDIA_VOICE_ASSET, fixture2d, fixtureEditable, fixtureMedia } from './fixtures.js';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const STUDIO_LIB = join(ROOT, 'apps/studio/src/lib');
@@ -75,4 +76,31 @@ export function nodeFixtures(): NodeFixture[] {
 			})
 		}
 	];
+}
+
+/**
+ * The mode 2 (CF-402) lint fixtures: `editable` (the supported subset, no rasters) and `media`
+ * and `studio` as above (the Studio demo needs `rasterize`: see {@link stubRasterizer}).
+ */
+export function editableFixtures(): NodeFixture[] {
+	const fixtures = nodeFixtures().filter((fixture) => fixture.name !== '2d');
+	return [
+		{
+			name: 'editable',
+			document: fixtureEditable(),
+			assets: tableLoader({ [FONT_ASSET]: interFont('inter-latin-700-normal.woff2'), [EDITABLE_PHOTO_ASSET]: demoPhotoPng() })
+		},
+		...fixtures
+	];
+}
+
+/**
+ * A Node stand-in for the editor's node rasterizer (lint reads markup, not pixels): an opaque PNG
+ * of the box size (at most 64 px a side), its grey level from the scene time, so frames differ.
+ */
+export async function stubRasterizer(request: { box: { width: number; height: number }; localMs: number }): Promise<Uint8Array> {
+	const width = Math.max(1, Math.min(64, Math.round(request.box.width)));
+	const height = Math.max(1, Math.min(64, Math.round(request.box.height)));
+	const level = Math.round(request.localMs / 10) % 256;
+	return encodeRgbPng(width, height, () => [level, level, level]);
 }

@@ -6,9 +6,11 @@ JSON, Export SVG (only when `options.svgExporter` is set, CF-207: downloads
 elements drawn differently from the stage and failures), Export video (CF-305:
 a dialog with MP4 / WebM, progress and Cancel, downloading `<title>.mp4` or
 `.webm` of the whole document; see `ExportVideo`), Export HyperFrames (CF-401,
-unless the editor's HyperFrames export is off: downloads `<title>.zip`, a
-HyperFrames project of the whole document; the status line shows its progress
-and says why it failed), then Group, Ungroup and Delete for the stage selection, a "Crop"
+CF-402, unless the editor's HyperFrames export is off: a dialog with the mode,
+"Exact (canvas)" or "Editable (HTML + GSAP)", listing what Editable draws as
+images; see `ExportHyperframes`. It downloads `<title>.zip`, a HyperFrames
+project of the whole document; the status line shows its progress and says
+why it failed), then Group, Ungroup and Delete for the stage selection, a "Crop"
 toggle (`aria-pressed`, crop mode for one selected image or video, CF-203)
 and "Reset crop", a "Snap to
 guides" toggle (`aria-pressed`, smart guides on stage drags), a "Camera
@@ -72,6 +74,7 @@ to undo/redo (always with `history: 'external'`).
 		type Editor,
 		type EditorState,
 		type FontLoader,
+		type HyperFramesExportMode,
 		type KeyCommand,
 		type Node,
 		type SvgNode,
@@ -81,6 +84,7 @@ to undo/redo (always with `history: 'external'`).
 	import { onMount, tick, untrack, type Snippet } from 'svelte';
 	import EditorProvider from './EditorProvider.svelte';
 	import ExportVideo from './ExportVideo.svelte';
+	import ExportHyperframes from './ExportHyperframes.svelte';
 	import PlaybackBar from './PlaybackBar.svelte';
 	import SceneStrip from './SceneStrip.svelte';
 	import Timeline from './Timeline.svelte';
@@ -663,6 +667,8 @@ to undo/redo (always with `history: 'external'`).
 	}
 
 	let exportingHyperframes = $state(false);
+	/** Aborts the running HyperFrames export (its Cancel button; the editable mode's raster phase can take minutes). */
+	let hyperframesAbort: AbortController | undefined;
 	const hyperframesAvailable = $derived(editor?.export.hyperframesAvailable ?? false);
 
 	/** Status line text for a failed HyperFrames export (`HyperFramesExportError` codes get their own messages). */
@@ -673,7 +679,13 @@ to undo/redo (always with `history: 'external'`).
 		return formatMessage(m.exportFailed, { error: errorText(error) });
 	}
 
-	async function exportHyperframes(): Promise<void> {
+	/** A display name of a node of the current document (the HyperFrames dialog's list of rasterized elements). */
+	function nodeLabel(nodeId: string): string {
+		const node = editor ? findNode(editor.getState().document, nodeId)?.node : undefined;
+		return node?.name || (node ? typeName(node) : nodeId);
+	}
+
+	async function exportHyperframes(mode: HyperFramesExportMode = 'frame-source'): Promise<void> {
 		const current = editor;
 		if (!current || exporting) return;
 		exporting = true;
@@ -681,21 +693,31 @@ to undo/redo (always with `history: 'external'`).
 		status = m.exporting;
 		// Named from the title of this moment, like the other exports.
 		const name = `${fileStem()}.zip`;
+		const controller = new AbortController();
+		hyperframesAbort = controller;
 		try {
 			const blob = await current.export.hyperframes({
+				mode,
+				signal: controller.signal,
 				onProgress: ({ phase, loaded, total }) => {
 					if (phase === 'assets') status = formatMessage(m.exportHyperframesProgress, { loaded, total });
+					else if (phase === 'rasters') status = formatMessage(m.exportHyperframesRasterProgress, { loaded, total });
 					else if (phase === 'zip') status = m.exportHyperframesZipping;
 				}
 			});
 			download(blob, name);
 			status = formatMessage(m.exportHyperframesDone, { name });
 		} catch (error) {
-			status = hyperframesErrorText(error);
+			status = controller.signal.aborted ? m.exportHyperframesCancelled : hyperframesErrorText(error);
 		} finally {
+			if (hyperframesAbort === controller) hyperframesAbort = undefined;
 			exporting = false;
 			exportingHyperframes = false;
 		}
+	}
+
+	function cancelHyperframes(): void {
+		hyperframesAbort?.abort();
 	}
 
 	function exportJson(): void {
@@ -777,8 +799,11 @@ to undo/redo (always with `history: 'external'`).
 			{#if editor}
 				<ExportVideo {editor} {m} fileStem={fileStem()} buttonClass="cf-studio__export-video" disabled={exporting} />
 			{/if}
-			{#if hyperframesAvailable}
-				<button type="button" class="cf-studio__button" disabled={!editor || exporting} aria-busy={exportingHyperframes} data-cf-export-hyperframes="" onclick={exportHyperframes}>{m.exportHyperframes}</button>
+			{#if hyperframesAvailable && editor}
+				<ExportHyperframes {editor} {m} buttonClass="cf-studio__export-video" disabled={exporting} busy={exportingHyperframes} {nodeLabel} onexport={(mode) => void exportHyperframes(mode)} />
+				{#if exportingHyperframes}
+					<button type="button" class="cf-studio__button" data-cf-hf-cancel="" onclick={cancelHyperframes}>{m.exportHyperframesStop}</button>
+				{/if}
 			{/if}
 			<button type="button" class="cf-studio__button" disabled={!editor || importing} onclick={() => svgInput?.click()}>{m.importSvg}</button>
 			<input
@@ -1157,7 +1182,7 @@ to undo/redo (always with `history: 'external'`).
 		outline-offset: 2px;
 	}
 
-	/* The Export video button is rendered by ExportVideo (CF-305; the class is passed to it): the header button look. */
+	/* The Export video and Export HyperFrames buttons are rendered by ExportVideo / ExportHyperframes (the class is passed to them): the header button look. */
 	.cf-studio :global(.cf-studio__export-video) {
 		min-height: 32px;
 		padding: 4px 12px;

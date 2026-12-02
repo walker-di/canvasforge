@@ -116,7 +116,21 @@ export {
 export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
 export { withDataUrlAssets } from './svg.js';
 export { documentHasAudio, documentHasMedia, documentHasVideo, loadMediaModule, type MediaModule, type MediaModuleLoader } from './media.js';
-export { loadHyperFramesModule, type HyperFramesExportProgress, type HyperFramesExportWarning, type HyperFramesModule, type HyperFramesModuleLoader } from './hyperframes.js';
+export {
+	MASKED_RASTER_GROUP_ID,
+	loadHyperFramesModule,
+	maskedRasterDocument,
+	type GsapBlendIsolation,
+	type GsapExportPlan,
+	type GsapTransitionFallback,
+	type GsapUnsupportedNode,
+	type GsapUnsupportedReason,
+	type HyperFramesExportMode,
+	type HyperFramesExportProgress,
+	type HyperFramesExportWarning,
+	type HyperFramesModule,
+	type HyperFramesModuleLoader
+} from './hyperframes.js';
 export {
 	MAX_MODEL3D_FILE_BYTES,
 	MODEL3D_ACCEPT,

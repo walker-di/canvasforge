@@ -1,3 +1,5 @@
+import type { GsapUnsupportedNode } from './gsap/support.js';
+
 /** Machine-readable reason a HyperFrames export failed. */
 export type HyperFramesExportErrorCode =
 	/** The document fails `parseDocument`, or an option is out of range (`fps`, `fonts`). */
@@ -11,7 +13,15 @@ export type HyperFramesExportErrorCode =
 	/** A file of the project would pass a HyperFrames limit (the 16 MB `index.html` cap). */
 	| 'too_large'
 	/** The export was aborted through its `signal`. */
-	| 'aborted';
+	| 'aborted'
+	/**
+	 * Mode 2 (`exportGsapProject`) without a `rasterize` callback: nodes the
+	 * editable composition cannot express (see `unsupported`), or a
+	 * `rasterize` call that failed.
+	 */
+	| 'unsupported'
+	/** Mode 2: the document draws text and no `measurer` was given (text is laid out by core `layoutText`). */
+	| 'measurer_required';
 
 /**
  * Error thrown by `exportFrameSourceProject`. `code` is stable; `families`
@@ -22,13 +32,20 @@ export class HyperFramesExportError extends Error {
 	readonly code: HyperFramesExportErrorCode;
 	readonly families: readonly string[];
 	readonly assetIds: readonly string[];
+	/** Mode 2 `unsupported`: the nodes the composition cannot express, with their reasons (`planGsapExport`). */
+	readonly unsupported: readonly GsapUnsupportedNode[];
 
-	constructor(code: HyperFramesExportErrorCode, message: string, details: { families?: readonly string[]; assetIds?: readonly string[]; cause?: unknown } = {}) {
+	constructor(
+		code: HyperFramesExportErrorCode,
+		message: string,
+		details: { families?: readonly string[]; assetIds?: readonly string[]; unsupported?: readonly GsapUnsupportedNode[]; cause?: unknown } = {}
+	) {
 		super(message, details.cause === undefined ? undefined : { cause: details.cause });
 		this.name = 'HyperFramesExportError';
 		this.code = code;
 		this.families = details.families ?? [];
 		this.assetIds = details.assetIds ?? [];
+		this.unsupported = details.unsupported ?? [];
 	}
 }
 
@@ -49,7 +66,13 @@ export type HyperFramesExportWarningCode =
 	 * (`atempo` when it renders, `preservesPitch` in its preview) and has no
 	 * varispeed attribute, so these events sound at their original pitch.
 	 */
-	'pitch_preserved';
+	| 'pitch_preserved'
+	/** Mode 2: `glitch` scene transitions drawn as crossfades (see `sceneIds`). */
+	| 'transition_fallback'
+	/** Mode 2: blended nodes whose blend CSS isolates in their group or layer (see `nodeIds`, `planGsapExport`'s `blendIsolated`). */
+	| 'blend_isolated'
+	/** Mode 2: nodes drawn from rasters (`rasterize`) instead of DOM (see `nodeIds`): not editable as HTML. */
+	| 'rasterized';
 
 /** Something the export could not reproduce exactly; the project is still written. */
 export interface HyperFramesExportWarning {
@@ -57,6 +80,10 @@ export interface HyperFramesExportWarning {
 	readonly message: string;
 	/** The audio events concerned (`AudioEvent.id`, also each element's `data-cf-event`), in schedule order. */
 	readonly eventIds: readonly string[];
+	/** Mode 2 `rasterized`: the nodes concerned, in document order. */
+	readonly nodeIds?: readonly string[];
+	/** Mode 2 `transition_fallback`: the scenes whose incoming transition is drawn differently. */
+	readonly sceneIds?: readonly string[];
 }
 
 /** Asset and font files read so far by an export, of `total` (inline `data:` sources count when decoded). */

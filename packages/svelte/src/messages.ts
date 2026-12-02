@@ -112,6 +112,48 @@ export interface Messages {
 	exportHyperframesMissingFonts: string;
 	/** Status when asset files could not be read. Placeholder: `{count}`. */
 	exportHyperframesMissingAssets: string;
+	/** Title of the HyperFrames export dialog (CF-402). */
+	exportHyperframesTitle: string;
+	/** Legend of the export mode choice. */
+	exportHyperframesMode: string;
+	/** Mode 1 option (the runtime draws every frame in a canvas). */
+	exportHyperframesExact: string;
+	/** Description of mode 1. */
+	exportHyperframesExactNote: string;
+	/** Mode 2 option (HTML and SVG on a GSAP timeline). */
+	exportHyperframesEditable: string;
+	/** Description of mode 2. */
+	exportHyperframesEditableNote: string;
+	/** Shown while the dialog checks what mode 2 can express. */
+	exportHyperframesChecking: string;
+	/** Heading of the list of elements mode 2 draws as images. Placeholder: `{count}`. */
+	exportHyperframesRasterized: string;
+	/** Reason an element is drawn as an image: a 3D element. */
+	exportHyperframesReasonModel3d: string;
+	/** Reason: a procedural element (chart, particles, spectrum). */
+	exportHyperframesReasonProcedural: string;
+	/** Reason: a chroma key filter. */
+	exportHyperframesReasonChromaKey: string;
+	/** Reason: a mask HTML cannot follow. */
+	exportHyperframesReasonMask: string;
+	/** Reason: a cropped video whose size is unknown. */
+	exportHyperframesReasonMediaSize: string;
+	/** Transitions mode 2 draws as crossfades (glitch). Placeholder: `{count}`. */
+	exportHyperframesTransitionFallback: string;
+	/** Mode 2 can write every element as HTML. */
+	exportHyperframesAllEditable: string;
+	/** Dialog button that closes it without exporting. */
+	exportHyperframesCancel: string;
+	/** Dialog button that starts the export. */
+	exportHyperframesStart: string;
+	/** Status while mode 2 draws elements as images. Placeholders: `{loaded}`, `{total}`. */
+	exportHyperframesRasterProgress: string;
+	/** Mode 2: blended elements whose blend mode only reaches inside their group or layer in HTML. Placeholder: `{count}`. */
+	exportHyperframesBlendIsolated: string;
+	/** Header button, shown while a HyperFrames export runs, that stops it. */
+	exportHyperframesStop: string;
+	/** Status after the HyperFrames export was stopped. */
+	exportHyperframesCancelled: string;
 	/** Header button that opens the video export dialog (CF-305). */
 	exportVideo: string;
 	/** Title of the video export dialog. */
@@ -1126,6 +1168,27 @@ export const en: Messages = Object.freeze({
 	exportHyperframesDone: 'HyperFrames project exported: {name}',
 	exportHyperframesMissingFonts: 'HyperFrames export failed: no font files for {families}. Add the fonts to the document and try again.',
 	exportHyperframesMissingAssets: 'HyperFrames export failed: {count, plural, one {# media file} other {# media files}} could not be read.',
+	exportHyperframesTitle: 'Export HyperFrames project',
+	exportHyperframesMode: 'Mode',
+	exportHyperframesExact: 'Exact (canvas)',
+	exportHyperframesExactNote: 'The CanvasForge runtime draws every frame into a canvas, exactly as in the editor. The scene is not editable as HTML.',
+	exportHyperframesEditable: 'Editable (HTML + GSAP)',
+	exportHyperframesEditableNote: 'Positioned HTML and SVG animated by one GSAP timeline, which you can edit in HyperFrames. Small differences from the editor are possible.',
+	exportHyperframesChecking: 'Checking which elements can be written as HTML…',
+	exportHyperframesRasterized: '{count, plural, one {# element is} other {# elements are}} drawn as images (not editable as HTML):',
+	exportHyperframesReasonModel3d: '3D',
+	exportHyperframesReasonProcedural: 'procedural',
+	exportHyperframesReasonChromaKey: 'chroma key',
+	exportHyperframesReasonMask: 'mask',
+	exportHyperframesReasonMediaSize: 'video size unknown',
+	exportHyperframesTransitionFallback: '{count, plural, one {# transition is} other {# transitions are}} drawn as a crossfade.',
+	exportHyperframesAllEditable: 'Every element is written as HTML.',
+	exportHyperframesCancel: 'Cancel',
+	exportHyperframesStart: 'Export',
+	exportHyperframesRasterProgress: 'Drawing elements as images… {loaded} of {total}',
+	exportHyperframesBlendIsolated: '{count, plural, one {# blended element mixes} other {# blended elements mix}} only with its group or layer in HTML, not with everything behind it.',
+	exportHyperframesStop: 'Cancel HyperFrames export',
+	exportHyperframesCancelled: 'HyperFrames export cancelled',
 	exportVideo: 'Export video',
 	exportVideoTitle: 'Export video',
 	exportVideoNote: 'The whole document with its sound, {width} × {height} at {fps} fps, levelled to −14 LUFS. Edits made while it exports are not included.',
@@ -1752,6 +1815,27 @@ export const ja: Messages = Object.freeze({
 	exportHyperframesDone: 'HyperFrames プロジェクトを書き出しました: {name}',
 	exportHyperframesMissingFonts: 'HyperFrames の書き出しに失敗しました: {families} のフォントファイルがありません。ドキュメントにフォントを追加してからもう一度お試しください。',
 	exportHyperframesMissingAssets: 'HyperFrames の書き出しに失敗しました: {count} 個のメディアファイルを読み込めませんでした。',
+	exportHyperframesTitle: 'HyperFrames プロジェクトを書き出す',
+	exportHyperframesMode: 'モード',
+	exportHyperframesExact: '正確（キャンバス）',
+	exportHyperframesExactNote: 'CanvasForge のランタイムがすべてのフレームをキャンバスに描き、エディターと同じ見た目になります。HTML としては編集できません。',
+	exportHyperframesEditable: '編集可能（HTML + GSAP）',
+	exportHyperframesEditableNote: '配置済みの HTML と SVG を 1 本の GSAP タイムラインで動かします。HyperFrames で編集できます。エディターとわずかに異なる場合があります。',
+	exportHyperframesChecking: 'HTML として書き出せる要素を確認しています…',
+	exportHyperframesRasterized: '{count} 個の要素は画像として描かれます（HTML としては編集できません）:',
+	exportHyperframesReasonModel3d: '3D',
+	exportHyperframesReasonProcedural: 'プロシージャル',
+	exportHyperframesReasonChromaKey: 'クロマキー',
+	exportHyperframesReasonMask: 'マスク',
+	exportHyperframesReasonMediaSize: '動画のサイズが不明',
+	exportHyperframesTransitionFallback: '{count} 個のトランジションはクロスフェードとして描かれます。',
+	exportHyperframesAllEditable: 'すべての要素が HTML として書き出されます。',
+	exportHyperframesCancel: 'キャンセル',
+	exportHyperframesStart: '書き出す',
+	exportHyperframesRasterProgress: '要素を画像として描いています… {loaded} / {total}',
+	exportHyperframesBlendIsolated: 'ブレンドモードを持つ {count} 個の要素は、HTML ではグループまたはレイヤーの中だけで合成され、背後のすべてとは合成されません。',
+	exportHyperframesStop: 'HyperFrames の書き出しをキャンセル',
+	exportHyperframesCancelled: 'HyperFrames の書き出しをキャンセルしました',
 	exportVideo: '動画を書き出す',
 	exportVideoTitle: '動画を書き出す',
 	exportVideoNote: 'ドキュメント全体を音声付きで、{width} × {height}、{fps} fps、−14 LUFS の音量で書き出します。書き出し中の編集は含まれません。',
@@ -2378,6 +2462,27 @@ export const ptBR: Messages = Object.freeze({
 	exportHyperframesDone: 'Projeto HyperFrames exportado: {name}',
 	exportHyperframesMissingFonts: 'Falha ao exportar para HyperFrames: faltam arquivos de fonte para {families}. Adicione as fontes ao documento e tente novamente.',
 	exportHyperframesMissingAssets: 'Falha ao exportar para HyperFrames: {count, plural, one {# arquivo de mídia não pôde ser lido} other {# arquivos de mídia não puderam ser lidos}}.',
+	exportHyperframesTitle: 'Exportar projeto HyperFrames',
+	exportHyperframesMode: 'Modo',
+	exportHyperframesExact: 'Exato (canvas)',
+	exportHyperframesExactNote: 'O runtime do CanvasForge desenha cada quadro em um canvas, exatamente como no editor. A cena não é editável como HTML.',
+	exportHyperframesEditable: 'Editável (HTML + GSAP)',
+	exportHyperframesEditableNote: 'HTML e SVG posicionados, animados por uma única linha do tempo GSAP, que você pode editar no HyperFrames. Pequenas diferenças em relação ao editor são possíveis.',
+	exportHyperframesChecking: 'Verificando quais elementos podem ser escritos como HTML…',
+	exportHyperframesRasterized: '{count, plural, one {# elemento é desenhado} other {# elementos são desenhados}} como imagem (não editável como HTML):',
+	exportHyperframesReasonModel3d: '3D',
+	exportHyperframesReasonProcedural: 'procedural',
+	exportHyperframesReasonChromaKey: 'chroma key',
+	exportHyperframesReasonMask: 'máscara',
+	exportHyperframesReasonMediaSize: 'tamanho do vídeo desconhecido',
+	exportHyperframesTransitionFallback: '{count, plural, one {# transição é desenhada} other {# transições são desenhadas}} como dissolução cruzada.',
+	exportHyperframesAllEditable: 'Todos os elementos são escritos como HTML.',
+	exportHyperframesCancel: 'Cancelar',
+	exportHyperframesStart: 'Exportar',
+	exportHyperframesRasterProgress: 'Desenhando elementos como imagens… {loaded} de {total}',
+	exportHyperframesBlendIsolated: '{count, plural, one {# elemento com mesclagem se combina} other {# elementos com mesclagem se combinam}} só com o próprio grupo ou camada no HTML, não com tudo o que está atrás.',
+	exportHyperframesStop: 'Cancelar exportação HyperFrames',
+	exportHyperframesCancelled: 'Exportação HyperFrames cancelada',
 	exportVideo: 'Exportar vídeo',
 	exportVideoTitle: 'Exportar vídeo',
 	exportVideoNote: 'O documento inteiro com o som, {width} × {height} a {fps} fps, nivelado em −14 LUFS. Edições feitas durante a exportação não são incluídas.',

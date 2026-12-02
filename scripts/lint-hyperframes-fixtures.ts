@@ -1,9 +1,11 @@
 /**
- * `bun run lint:hyperframes` (CF-401): export the HyperFrames fixtures (a 2D document, one with
- * audio and video, and the Studio demo; see packages/exporter-hyperframes/test/node-assets.ts) as
- * mode 1 projects into a scratch folder and run the pinned HyperFrames CLI (`hyperframes lint
- * --json`, the exporter package's devDependency, never a download) on each. Fails when any
- * project has a lint error; warnings and info findings are printed.
+ * `bun run lint:hyperframes` (CF-401, CF-402): export the HyperFrames fixtures (a 2D document, one
+ * with audio and video, and the Studio demo; see packages/exporter-hyperframes/test/node-assets.ts)
+ * as mode 1 projects, and the mode 2 fixtures (the editable supported-subset document, the media
+ * fixture and the Studio demo with a stub `rasterize`) as editable HTML + GSAP projects, into a
+ * scratch folder and run the pinned HyperFrames CLI (`hyperframes lint --json`, the exporter
+ * package's devDependency, never a download) on each. Fails when any project has a lint error;
+ * warnings and info findings are printed.
  *
  * Needs the built runtime bundles (`bun run build`).
  *
@@ -15,8 +17,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { exportFrameSourceProject, HYPERFRAMES_VERSION } from '../packages/exporter-hyperframes/src/index.ts';
-import { nodeFixtures } from '../packages/exporter-hyperframes/test/node-assets.ts';
+import { createFixedMeasurer } from '../packages/core/src/index.ts';
+import { exportFrameSourceProject, exportGsapProject, HYPERFRAMES_VERSION, type HyperFramesProject } from '../packages/exporter-hyperframes/src/index.ts';
+import { editableFixtures, nodeFixtures, stubRasterizer } from '../packages/exporter-hyperframes/test/node-assets.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const CLI = join(ROOT, 'packages/exporter-hyperframes/node_modules/.bin/hyperframes');
@@ -54,8 +57,15 @@ if (import.meta.main) {
 	const out = args.includes('--out') ? resolve(args[args.indexOf('--out') + 1]!) : mkdtempSync(join(tmpdir(), 'cf-hyperframes-lint-'));
 	let errors = 0;
 	try {
-		for (const fixture of nodeFixtures()) {
-			const project = await exportFrameSourceProject(fixture.document, { assets: fixture.assets });
+		const runs: { name: string; project: () => Promise<HyperFramesProject> }[] = [
+			...nodeFixtures().map((fixture) => ({ name: fixture.name, project: () => exportFrameSourceProject(fixture.document, { assets: fixture.assets }) })),
+			...editableFixtures().map((fixture) => ({
+				name: `gsap-${fixture.name}`,
+				project: () => exportGsapProject(fixture.document, { assets: fixture.assets, measurer: createFixedMeasurer(), rasterize: stubRasterizer })
+			}))
+		];
+		for (const fixture of runs) {
+			const project = await fixture.project();
 			const dir = join(out, fixture.name);
 			rmSync(dir, { recursive: true, force: true });
 			writeProject(project, dir);

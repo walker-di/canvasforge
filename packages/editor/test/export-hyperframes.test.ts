@@ -1,9 +1,9 @@
 // CF-401: editor.export.hyperframes wiring over fake renderers: the lazily loaded exporter (real and
 // fake), the zipped project as a Blob, template values, progress, and the export turned off.
-import type { CFDocument } from '@canvasforge/core';
+import { findNode, type CFDocument, type Node, type ProceduralNode } from '@canvasforge/core';
 import { strFromU8, unzipSync } from 'fflate';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createEditor, loadHyperFramesModule, type Editor, type EditorOptions, type HyperFramesExportProgress, type HyperFramesModule } from '../src/index.js';
+import { MASKED_RASTER_GROUP_ID, createEditor, loadHyperFramesModule, maskedRasterDocument, type Editor, type EditorOptions, type HyperFramesExportProgress, type HyperFramesExportWarning, type HyperFramesModule } from '../src/index.js';
 import { doc, fakeRendererFactory, manualScheduler, rect, scene } from './helpers.js';
 
 const editors: Editor[] = [];
@@ -150,5 +150,143 @@ describe('editor.export.hyperframes (CF-401)', () => {
 		await expect(off.editor.export.hyperframes()).rejects.toMatchObject({ code: 'unsupported' });
 		const broken = await setup(() => Promise.reject(new Error('chunk failed')));
 		await expect(broken.editor.export.hyperframes()).rejects.toMatchObject({ code: 'unsupported', message: expect.stringContaining('chunk failed') });
+	});
+});
+
+function chart(id: string): ProceduralNode {
+	return {
+		id,
+		type: 'procedural',
+		visible: true,
+		locked: false,
+		transform: { x: 10, y: 20, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+		opacity: 1,
+		width: 200,
+		height: 100,
+		preset: 'bar-chart',
+		seed: 1,
+		params: { values: '1, 2, 3', growMs: 200 }
+	} as ProceduralNode;
+}
+
+describe('editor.export.hyperframes mode gsap (CF-402)', () => {
+	it('exports the editable composition (no runtime) and keeps mode 1 the default', async () => {
+		const { editor } = await setup(loadHyperFramesModule);
+		const progress: HyperFramesExportProgress[] = [];
+		const blob = await editor.export.hyperframes({ mode: 'gsap', onProgress: (event) => progress.push(event) });
+		const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+		expect(Object.keys(files)).toEqual(['index.html']);
+		const html = strFromU8(files['index.html']!);
+		expect(html).toContain('window.__timelines["cf-doc"] = tl;');
+		expect(html).toContain('https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js');
+		expect(progress.map((event) => event.phase)).toEqual(['assets', 'zip', 'done']);
+		const exact = unzipSync(new Uint8Array(await (await editor.export.hyperframes()).arrayBuffer()));
+		expect(Object.keys(exact)).toContain('runtime/canvasforge-runtime.js');
+		await expect(editor.export.hyperframes({ mode: 'nope' as never })).rejects.toMatchObject({ code: 'invalid' });
+	});
+
+	it('plans and rasterizes unsupported nodes with its node rasterizer', async () => {
+		const document = doc([scene('s1', 400, [rect('box'), chart('bars')])], { fps: 25 });
+		const { factory, instances: renderers } = fakeRendererFactory();
+		const editor = await createEditor({
+			document,
+			assets: { loadBytes: async () => new Uint8Array([1]) },
+			fonts: { ensure: async () => {} },
+			renderer: factory,
+			scheduler: manualScheduler(),
+			media: false,
+			hyperframes: loadHyperFramesModule
+		});
+		editors.push(editor);
+		const plan = await editor.export.planHyperframes();
+		expect(plan).toEqual({ unsupported: [{ nodeId: 'bars', sceneId: 's1', type: 'procedural', reasons: ['procedural'], animated: true }], transitionFallbacks: [], blendIsolated: [] });
+		const warnings: HyperFramesExportWarning[] = [];
+		const progress: HyperFramesExportProgress[] = [];
+		const blob = await editor.export.hyperframes({ mode: 'gsap', onWarning: (warning) => warnings.push(warning), onProgress: (event) => progress.push(event) });
+		const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
+		// The fake renderer extracts the same bytes for every frame: one content-addressed PNG.
+		expect(Object.keys(files).filter((path) => path.endsWith('.png'))).toHaveLength(1);
+		const html = strFromU8(files['index.html']!);
+		// 400 ms at 25 fps: ten frames, each a timed raster clip.
+		expect(html.match(/class="cf-media clip"/gu)).toHaveLength(10);
+		expect(warnings.map((warning) => warning.code)).toEqual(['rasterized']);
+		expect(progress.filter((event) => event.phase === 'rasters').at(-1)).toEqual({ phase: 'rasters', loaded: 10, total: 10 });
+		// The rasterizer had a renderer of its own (the stage's is the first), destroyed after the export.
+		const rasterRenderer = renderers[renderers.length - 1]!;
+		expect(rasterRenderer).not.toBe(renderers[0]);
+		expect(rasterRenderer.destroyed).toBe(true);
+		expect(rasterRenderer.calls.filter((call) => call.kind === 'renderScene').map((call) => (call as { localMs: number }).localMs)).toEqual([0, 40, 80, 120, 160, 200, 240, 280, 320, 360]);
+	});
+
+	it('draws a masked node with its target in node px for the rasterizer', () => {
+		const target = rect('mask', { transform: { x: 5, y: 6, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 } });
+		const node = { ...chart('bars'), mask: { nodeId: 'mask' }, blendMode: 'multiply', effects: [{ phase: 'in', preset: 'fade' }] } as Node;
+		const document = doc([scene('s1', 400, [node, rect('other')])]);
+		const { doc: reduced, nodeId } = maskedRasterDocument(document, 's1', 'bars', { target, inverse: true });
+		expect(nodeId).toBe(MASKED_RASTER_GROUP_ID);
+		const group = findNode(reduced, MASKED_RASTER_GROUP_ID)!.node as Extract<Node, { type: 'group' }>;
+		expect(reduced.scenes[0]!.layers).toHaveLength(1);
+		expect(group.children.map((child) => child.id)).toEqual(['bars', 'mask']);
+		expect(group.children[0]).toMatchObject({ mask: { nodeId: 'mask', inverse: true }, transform: { x: 0, y: 0, anchorX: 0 }, opacity: 1 });
+		expect(group.children[0]!.blendMode).toBeUndefined();
+		expect(group.children[0]!.effects).toBeUndefined();
+		expect(group.children[1]).toBe(target);
+	});
+
+	it('is unsupported with a module that has no mode 2', async () => {
+		const fake: HyperFramesModule = { exportFrameSourceProject: (async () => new Map()) as never, toZip: () => new Uint8Array() };
+		const { editor } = await setup(async () => fake);
+		await expect(editor.export.hyperframes({ mode: 'gsap' })).rejects.toMatchObject({ code: 'unsupported' });
+		await expect(editor.export.planHyperframes()).rejects.toMatchObject({ code: 'unsupported' });
+	});
+
+	it('rasterizes from its own document (asset sources as the stage has them), whatever the module passes', async () => {
+		const fontAsset = { id: 'font', kind: 'font', src: 'https://example.test/inter.woff2', mime: 'font/woff2' } as const;
+		const document = doc([scene('s1', 400, [chart('bars')])], { assets: { font: fontAsset }, fonts: [{ family: 'Inter', weight: 700, style: 'normal', assetId: 'font' }] });
+		const { factory, instances: renderers } = fakeRendererFactory();
+		// A module that hands rasterize a document whose sources were rewritten to project paths.
+		const fake: HyperFramesModule = {
+			exportFrameSourceProject: (async () => new Map()) as never,
+			toZip: () => new Uint8Array(),
+			exportGsapProject: (async (input: CFDocument, options: { rasterize: (request: object) => Promise<Uint8Array> }) => {
+				const rewritten = { ...input, assets: { font: { ...fontAsset, src: 'asset:assets/0000.woff2', sha256: '0000' } } };
+				await options.rasterize({ sceneId: 's1', nodeId: 'bars', localMs: 0, box: { x: 0, y: 0, width: 10, height: 10 }, mask: null, reasons: ['procedural'], doc: rewritten });
+				return new Map([['index.html', '']]);
+			}) as never
+		};
+		const editor = await createEditor({ document, assets: { loadBytes: async () => new Uint8Array([1]) }, fonts: { ensure: async () => {} }, renderer: factory, scheduler: manualScheduler(), media: false, hyperframes: async () => fake });
+		editors.push(editor);
+		await editor.export.hyperframes({ mode: 'gsap' });
+		const raster = renderers[renderers.length - 1]!;
+		const set = raster.calls.filter((call) => call.kind === 'setDocument') as { doc: CFDocument }[];
+		expect(set.length).toBeGreaterThan(0);
+		for (const call of set) expect(call.doc.assets).toEqual(document.assets);
+	});
+
+	it('aborts a running editable export when the caller aborts or the editor is destroyed', async () => {
+		let started!: () => void;
+		const running = new Promise<void>((resolve) => (started = resolve));
+		const fake: HyperFramesModule = {
+			exportFrameSourceProject: (async () => new Map()) as never,
+			toZip: () => new Uint8Array(),
+			exportGsapProject: (async (_doc: CFDocument, options: { signal: AbortSignal }) => {
+				started();
+				// Stands in for a long raster phase: ends only when aborted.
+				await new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { code: 'aborted' })), { once: true }));
+				return new Map();
+			}) as never
+		};
+		const { editor } = await setup(async () => fake);
+		const controller = new AbortController();
+		const first = editor.export.hyperframes({ mode: 'gsap', signal: controller.signal });
+		await running;
+		controller.abort();
+		await expect(first).rejects.toMatchObject({ code: 'aborted' });
+
+		const { editor: other } = await setup(async () => fake);
+		const second = other.export.hyperframes({ mode: 'gsap' });
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		other.destroy();
+		await expect(second).rejects.toMatchObject({ code: 'aborted' });
 	});
 });

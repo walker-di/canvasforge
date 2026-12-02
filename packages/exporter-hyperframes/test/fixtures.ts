@@ -185,3 +185,110 @@ export function fixtureMedia(video: { durationMs: number; width: number; height:
 		audioTracks: [{ id: 'bed', name: 'Music', clips: [{ assetId: MEDIA_MUSIC_ASSET, startMs: 0, trimInMs: 1000, durationMs: 5000, volume: 0.6, fadeInMs: 1000, fadeOutMs: 1500 }] }]
 	});
 }
+
+/** Asset ids of {@link fixtureEditable}. */
+export const EDITABLE_PHOTO_ASSET = 'photo';
+export const EDITABLE_SVG_ASSET = 'badge-svg';
+
+/** A small synthetic SVG badge (two colours the fixture recolours one of). */
+export const EDITABLE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="46" fill="#ff0000"/><rect x="30" y="30" width="40" height="40" fill="#ffffff"/></svg>';
+
+/**
+ * Mode 2 (CF-402) fixture: only what the editable composition expresses as
+ * DOM + GSAP, 4 s at 30 fps, 640 x 360. Scene `e1` (1500 ms): a gradient
+ * bar, a rounded rect moving on a cubic-bezier keyframe track and rotating,
+ * a stroked star, a blurred ellipse, a path, a cropped photo masked by an
+ * ellipse, a group at half opacity with a pulsing child, Inter text with a
+ * slide-up in-effect. Scene `e2` (1500 ms, 400 ms wipe): a camera push-in,
+ * a typewriter title, a drop-shadowed card, a recoloured SVG badge with a
+ * float loop, a multiply-blended square. Scene `e3` (1000 ms, 500 ms
+ * cube3d): a spinning square, a bounce-in label. The photo and SVG bytes
+ * are synthetic (the Studio's generated photo, an inline badge).
+ */
+export function fixtureEditable(): CFDocument {
+	const first = scene('e1', 1500, '#1e293b', [
+		rect('bar', 0, 300, 640, 60, { type: 'linear', angle: 90, stops: [{ offset: 0, color: '#0ea5e9' }, { offset: 1, color: '#a855f7' }] }),
+		rect('mover', 40, 40, 100, 80, '#22c55e', {
+			cornerRadius: 12,
+			transform: {
+				...at(40, 40, { anchorX: 0.5, anchorY: 0.5 }),
+				x: { keyframes: [{ atMs: 0, value: 90, easing: { cubicBezier: [0.2, 0.8, 0.2, 1] } }, { atMs: 1200, value: 520 }] },
+				rotation: { keyframes: [{ atMs: 200, value: 0, easing: 'ease_in_out' }, { atMs: 1000, value: 90 }] }
+			}
+		}),
+		{ ...rect('star', 200, 150, 120, 120, '#facc15', { stroke: { width: 4, color: '#78350f' } }), shape: 'star', points: 5, innerRatio: 0.45 },
+		{ ...rect('soft', 360, 150, 140, 90, '#ec4899'), shape: 'ellipse', filters: [{ type: 'blur', strength: 3 }] },
+		{ id: 'wave', type: 'path', visible: true, locked: false, transform: at(20, 250), opacity: 1, d: 'M0 20 C40 -10 80 50 120 20 S200 -10 240 20', stroke: { width: 6, color: '#f97316', cap: 'round' } } as Node,
+		{
+			id: 'photo-node',
+			type: 'image',
+			visible: true,
+			locked: false,
+			transform: at(470, 20),
+			opacity: 1,
+			width: 150,
+			height: 110,
+			assetId: EDITABLE_PHOTO_ASSET,
+			fit: 'cover',
+			crop: { x: 0.1, y: 0.1, w: 0.6, h: 0.7 },
+			mask: { nodeId: 'photo-mask' }
+		} as Node,
+		{ ...rect('photo-mask', 480, 25, 130, 100, '#ffffff'), shape: 'ellipse' },
+		{
+			id: 'pulse-group',
+			type: 'group',
+			visible: true,
+			locked: false,
+			transform: at(40, 150),
+			opacity: 0.5,
+			children: [rect('pulse', 0, 0, 80, 80, '#38bdf8', { transform: at(0, 0, { anchorX: 0.5, anchorY: 0.5 }), effects: [{ phase: 'loop', preset: 'pulse', durationMs: 1000, amount: 0.1 }] })]
+		} as Node,
+		{ ...text('headline', 'Editable export', 200, 290, 30), effects: [{ phase: 'in', preset: 'slide_up', durationMs: 400 }] }
+	]);
+	const second = scene(
+		'e2',
+		1500,
+		'#0f172a',
+		[
+			{ ...text('typed', 'Typed out', 40, 40, 44, '#fde68a'), effects: [{ phase: 'in', preset: 'typewriter', durationMs: 900, delayMs: 100 }] },
+			rect('card', 60, 140, 220, 140, '#f8fafc', { cornerRadius: 18, filters: [{ type: 'drop_shadow', color: '#000000', alpha: 0.5, blur: 4, offsetX: 6, offsetY: 8 }] }),
+			{
+				id: 'badge',
+				type: 'svg',
+				visible: true,
+				locked: false,
+				transform: at(360, 140),
+				opacity: 1,
+				assetId: EDITABLE_SVG_ASSET,
+				mode: 'vector',
+				width: 140,
+				height: 140,
+				recolor: { '#ff0000': '#10b981' },
+				effects: [{ phase: 'loop', preset: 'float', durationMs: 1200, amount: 10 }]
+			} as Node,
+			rect('multiply', 520, 200, 90, 90, '#f43f5e', { blendMode: 'multiply' })
+		],
+		{
+			transitionIn: { kind: 'wipe', direction: 'right', durationMs: 400 },
+			camera: { rect: { keyframes: [{ atMs: 0, value: { x: 0, y: 0, w: 1, h: 1 } }, { atMs: 1500, value: { x: 0.05, y: 0.05, w: 0.9, h: 0.9 }, easing: 'ease_out' }] } }
+		}
+	);
+	const third = scene(
+		'e3',
+		1000,
+		'#3f1d38',
+		[
+			rect('spinner', 280, 140, 80, 80, '#fb923c', { transform: at(320, 180, { anchorX: 0.5, anchorY: 0.5 }), effects: [{ phase: 'loop', preset: 'spin', durationMs: 1000, amount: 360 }] }),
+			{ ...text('bounced', 'Bounce', 40, 40, 40), effects: [{ phase: 'in', preset: 'bounce', durationMs: 600, amount: 40 }] }
+		],
+		{ transitionIn: { kind: 'cube3d', durationMs: 500 } }
+	);
+	const svgSrc = `data:image/svg+xml;base64,${btoa(EDITABLE_SVG)}`;
+	return base('fixture-editable', 'Fixture editable', [first, second, third], {
+		assets: {
+			...base('', '', []).assets,
+			[EDITABLE_PHOTO_ASSET]: { id: EDITABLE_PHOTO_ASSET, kind: 'image', src: 'asset:photo.png', mime: 'image/png', width: 480, height: 300 },
+			[EDITABLE_SVG_ASSET]: { id: EDITABLE_SVG_ASSET, kind: 'svg', src: svgSrc, mime: 'image/svg+xml' }
+		}
+	});
+}
