@@ -19,7 +19,18 @@ export const PARITY_WIDTH = 480;
 export const PARITY_HEIGHT = 270;
 export const PARITY_FPS = 30;
 
-/** SSIM gates (plan section 2.14): lossless stills, and frames that went through a video codec. */
+/**
+ * SSIM gates (plan section 2.14): lossless stills, and frames that went through a video codec.
+ *
+ * Where the gate is scored: stills (also the `video` scene's, whose asset the server transcodes) on RGB planes. The
+ * encoded video checks ({@link PARITY_VIDEO_CHECKS}) on the codec's own yuv420p planes ({@link ParityVideoCheck.ssimDomain}),
+ * because 4:2:0 chroma subsampling puts the RGB-plane SSIM of thin saturated text below this gate even when the
+ * renderer matches the server bit for bit. Measured on the first Docker run (GitHub run 46931836141), server still
+ * against the server's own MP4 frame (same engine, so the codec is the only difference): RGB 0.965 to 0.996 (0.977
+ * at 2300 ms, 0.965 at 3800 ms, the orange typewriter text), yuv420p 0.998 to 0.9995 at every frame. The gate value
+ * is unchanged; only the domain it is measured in moved to the one the codec works in. The compare step re-measures
+ * that codec floor on every run (informational `mp4-codec-floor` rows of the report).
+ */
 export const IMAGE_GATE = 0.99;
 export const VIDEO_GATE = 0.98;
 
@@ -40,7 +51,14 @@ export interface PixelGuard {
 }
 /** Lossless stills (and drift against baselines). */
 export const IMAGE_PIXEL_GUARD: Readonly<PixelGuard> = Object.freeze({ maxDiffRatio: 0.001, maxMeanShift: 1, maxTileShift: 4 });
-/** Frames that went through a video codec: codec noise and 4:2:0 chroma move single pixels, not 16 x 16 means. */
+/**
+ * Frames that went through a video codec: codec noise and 4:2:0 chroma move single pixels, not 16 x 16 means. Always
+ * measured on the RGB-decoded frame (BT.709, limited range), also for the YUV-scored video checks: the mean and the
+ * 16 x 16 window shift are the colour-matrix and range detectors (a BT.601 / BT.709 or tv / pc mismatch shifts
+ * saturated colours by 10 or more but scores about 0.99 in SSIM), so they must not be loosened to make a codec row
+ * pass. The codec floor measured on the first Docker run (server still vs server MP4) is at most 3.4 % / 1.24 / 5.3,
+ * inside these limits.
+ */
 export const VIDEO_PIXEL_GUARD: Readonly<PixelGuard> = Object.freeze({ maxDiffRatio: 0.05, maxMeanShift: 2, maxTileShift: 12 });
 
 /** The pixel guard that goes with an SSIM gate. */
@@ -110,6 +128,12 @@ export interface ParityVideoCheck {
 	scene: string;
 	format: 'mp4' | 'webm';
 	frames: readonly number[];
+	/**
+	 * Where the SSIM gate is scored: `yuv420p` = on the codec's own planes (the MP4 frame's raw planes against the client
+	 * still converted with the producer's BT.709 limited-range matrix; Y, U, V weighted 4 : 1 : 1 like FFmpeg). The pixel
+	 * guard always runs on the RGB-decoded frame, and the RGB SSIM is still reported. See {@link VIDEO_GATE}.
+	 */
+	ssimDomain: 'yuv420p';
 }
 
 // ------------------------------------------------------------------------------------------- helpers
@@ -780,7 +804,7 @@ export const PARITY_SCENES: readonly ParityScene[] = [
 ];
 
 /** The encoded video check (server MP4 vs client stills, {@link VIDEO_GATE}). Docker only: it needs FFmpeg. */
-export const PARITY_VIDEO_CHECKS: readonly ParityVideoCheck[] = [{ scene: 'motion', format: 'mp4', frames: [0, 300, 700, 1200, 1800, 2300, 3800] }];
+export const PARITY_VIDEO_CHECKS: readonly ParityVideoCheck[] = [{ scene: 'motion', format: 'mp4', frames: [0, 300, 700, 1200, 1800, 2300, 3800], ssimDomain: 'yuv420p' }];
 
 /** File stem of one compared frame: `<scene>@<ms>`. */
 export function frameStem(scene: string, ms: number): string {

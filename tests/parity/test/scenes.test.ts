@@ -187,8 +187,13 @@ describe('parity golden scenes', () => {
 		for (const check of PARITY_VIDEO_CHECKS) {
 			const scene = PARITY_SCENES.find((candidate) => candidate.name === check.scene);
 			expect(scene).toBeDefined();
+			// Every frame is also a server still: the compare step's codec-floor row scores that still against the MP4 frame.
 			for (const ms of check.frames) expect(scene!.frames).toContain(ms);
 			expect(isKnownDifference(scene!, check.frames[0]!)).toBe(false);
+			// Scored on the codec's own planes (VIDEO_GATE in fixtures/parity/scenes.ts): the RGB-plane SSIM of 4:2:0 frames
+			// sits below the gate even for a bit-exact renderer.
+			expect(check.ssimDomain).toBe('yuv420p');
+			expect([scene!.document.width % 2, scene!.document.height % 2], 'yuv420p needs even sizes').toEqual([0, 0]);
 		}
 	});
 

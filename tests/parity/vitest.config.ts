@@ -1,7 +1,9 @@
 /**
  * The parity suite (CF-407), run by `bun run test:parity` (tests/parity/run.ts) one project at a time:
  *
- * - `parity-client`: the golden scenes drawn by renderer-pixi in headless Chromium (SwiftShader WebGL);
+ * - `parity-client`: the golden scenes drawn by renderer-pixi in headless Chromium (SwiftShader WebGL), launched with
+ *   the producer's font and colour flags and, when `CF_PARITY_CHROME` is set (the Docker job), the producer's own
+ *   chrome-headless-shell (browser-args.ts);
  * - `parity-server`: the same bundles drawn by `@canvasforge/render-server` (the container over HTTP with
  *   `CF_PARITY_SERVER_URL`, else `renderBundle` in process with the real HyperFrames producer);
  * - `parity-compare`: SSIM of every pair, gates, report.
@@ -14,6 +16,8 @@ import { relative } from 'node:path';
 import { configDefaults, defineConfig } from 'vitest/config';
 // Not './assets.js': Vite loads this file without `resolve.alias`, so it must not reach a workspace package (no dist/ in CI).
 import { OUT } from './paths.js';
+// The producer's font and colour flags, and (in the Docker job) the producer's own Chrome binary: see browser-args.ts.
+import { PARITY_CHROME_ARGS, parityChromePath } from './browser-args.js';
 
 const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const source = (name: string): string => fileURLToPath(new URL(`../../packages/${name}/src/index.ts`, import.meta.url));
@@ -21,6 +25,7 @@ const source = (name: string): string => fileURLToPath(new URL(`../../packages/$
 const alias = Object.fromEntries(
 	['core', 'renderer-pixi', 'renderer-3d', 'video', 'exporter-hyperframes', 'exporter-svg', 'exporter-pdf', 'render-server'].map((name) => [`@canvasforge/${name}`, source(name)])
 );
+const chrome = parityChromePath();
 const setup = fileURLToPath(new URL('./setup.ts', import.meta.url));
 
 export default defineConfig({
@@ -32,7 +37,11 @@ export default defineConfig({
 			{
 				resolve: { alias },
 				// `commands.readFile` / `writeFile` paths are relative to the root.
-				define: { __CF_PARITY_OUT__: JSON.stringify(relative(ROOT, OUT).split('\\').join('/')) },
+				define: {
+					__CF_PARITY_OUT__: JSON.stringify(relative(ROOT, OUT).split('\\').join('/')),
+					// Recorded next to the client frames (browser.json), so the compare step knows the binary was pinned.
+					__CF_PARITY_CHROME__: JSON.stringify(chrome ?? '')
+				},
 				test: {
 					name: 'parity-client',
 					root: ROOT,
@@ -43,7 +52,7 @@ export default defineConfig({
 					browser: {
 						enabled: true,
 						headless: true,
-						provider: playwright({ launchOptions: { args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] } }),
+						provider: playwright({ launchOptions: { args: [...PARITY_CHROME_ARGS], ...(chrome ? { executablePath: chrome } : {}) } }),
 						instances: [{ browser: 'chromium' }],
 						viewport: { width: 800, height: 600 }
 					}

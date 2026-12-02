@@ -3,7 +3,8 @@
  * as PNG stills at the listed frames (`{ kind: 'image', sceneId, atMs }`: the HyperFrames producer in
  * headless Chrome running the exported mode 1 project), written to `<out>/server/<scene>@<ms>.png`;
  * each encoded video check is rendered to MP4 and the listed frames are extracted by FFmpeg into
- * `<out>/server-video/`.
+ * `<out>/server-video/` (an RGB PNG and the raw yuv420p planes of each). The producer's Chrome version is
+ * written to `<out>/server/browser.json` for the report.
  *
  * With `CF_PARITY_SERVER_URL` the render-server container draws (the Docker job); without it
  * `renderBundle` runs in this process. Scenes that need FFmpeg (video assets, encoded video) are
@@ -16,7 +17,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { decodePng } from '../../packages/render-server/test/png.js';
 import { PARITY_FPS, PARITY_HEIGHT, PARITY_SCENES, PARITY_VIDEO_CHECKS, PARITY_WIDTH, frameStem, type ParityScene } from '../../fixtures/parity/scenes.js';
 import { OUT_DIRS, bundlePath } from './assets.js';
-import { PARITY_ENV, extractVideoFrames, httpServer, localFfmpegWorks, localServer, stillTarget, type ParityServer } from './server.js';
+import { yuv420pSize } from './ssim.js';
+import { PARITY_ENV, extractVideoFrames, httpServer, localFfmpegWorks, localServer, serverBrowser, stillTarget, type ParityServer } from './server.js';
 
 let server: ParityServer;
 let ffmpeg = false;
@@ -40,6 +42,15 @@ function needsFfmpeg(scene: ParityScene): boolean {
 }
 
 describe('parity server renders', () => {
+	// The Chrome build the producer launches, for the report and the compare step's same-binary check.
+	it('records the producer\'s Chrome', async () => {
+		const browser =
+			server.kind === 'local' ? await serverBrowser() : PARITY_ENV.container ? await serverBrowser(PARITY_ENV.container) : { error: 'the server is a container over HTTP and CF_PARITY_CONTAINER is not set' };
+		if (PARITY_ENV.docker) expect(browser.error, 'the Docker job must read the producer\'s Chrome version').toBeUndefined();
+		else expect(browser).toBeDefined();
+		await writeFile(join(OUT_DIRS.server, 'browser.json'), `${JSON.stringify(browser, null, '\t')}\n`);
+	});
+
 	for (const scene of PARITY_SCENES) {
 		it(`${scene.name}: stills at ${scene.frames.join(', ')} ms`, async () => {
 			if (needsFfmpeg(scene) && !ffmpeg) {
@@ -71,9 +82,11 @@ describe('parity server renders', () => {
 			const indices = check.frames.map((ms) => Math.round((ms * PARITY_FPS) / 1000));
 			const frames = await extractVideoFrames(PARITY_ENV.container, video, check.format, indices);
 			for (const [i, ms] of check.frames.entries()) {
-				const decoded = decodePng(frames[i]!);
+				const decoded = decodePng(frames[i]!.png);
 				expect([decoded.width, decoded.height]).toEqual([PARITY_WIDTH, PARITY_HEIGHT]);
-				await writeFile(join(OUT_DIRS.serverVideo, `${frameStem(check.scene, ms)}.${check.format}.png`), frames[i]!);
+				expect(frames[i]!.yuv.length).toBe(yuv420pSize(PARITY_WIDTH, PARITY_HEIGHT));
+				await writeFile(join(OUT_DIRS.serverVideo, `${frameStem(check.scene, ms)}.${check.format}.png`), frames[i]!.png);
+				await writeFile(join(OUT_DIRS.serverVideo, `${frameStem(check.scene, ms)}.${check.format}.yuv`), frames[i]!.yuv);
 			}
 		});
 	}

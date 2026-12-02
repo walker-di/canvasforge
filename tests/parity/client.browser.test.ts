@@ -20,6 +20,8 @@ import { PARITY_SCENES, frameStem } from '../../fixtures/parity/scenes.js';
 
 /** Output folder relative to the repository root (`commands` paths resolve against it). Set by tests/parity/vitest.config.ts. */
 declare const __CF_PARITY_OUT__: string;
+/** `CF_PARITY_CHROME` of the run: the Chrome binary the client was pinned to, or '' (Playwright's Chromium). Set by tests/parity/vitest.config.ts. */
+declare const __CF_PARITY_CHROME__: string;
 
 function toBase64(bytes: Uint8Array): string {
 	let binary = '';
@@ -54,6 +56,17 @@ function bundleLoader(files: Map<string, Uint8Array>): AssetLoader {
 }
 
 describe('parity client renders', () => {
+	// Which browser drew the client frames: the compare step puts it in the report next to the producer's Chrome and,
+	// when the binary was pinned (CF_PARITY_CHROME, the Docker job), fails if the two builds differ.
+	it('records the browser (user agent, WebGL renderer)', async () => {
+		const gl = document.createElement('canvas').getContext('webgl');
+		const debug = gl?.getExtension('WEBGL_debug_renderer_info');
+		const webglRenderer = gl ? String(debug ? gl.getParameter(debug.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : 'no WebGL';
+		const info = { userAgent: navigator.userAgent, webglRenderer, executable: __CF_PARITY_CHROME__ || null };
+		expect(info.userAgent).toMatch(/Chrome\//u);
+		await commands.writeFile(`${__CF_PARITY_OUT__}/client/browser.json`, `${JSON.stringify(info, null, '\t')}\n`);
+	});
+
 	for (const scene of PARITY_SCENES) {
 		it(`${scene.name}: frames ${scene.frames.join(', ')} ms`, async () => {
 			const bundle = fromBase64(await commands.readFile(`${__CF_PARITY_OUT__}/bundles/${scene.name}.cfz`, 'base64'));

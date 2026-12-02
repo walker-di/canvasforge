@@ -3,10 +3,10 @@
 import { describe, expect, it } from 'vitest';
 import { IMAGE_GATE, IMAGE_PIXEL_GUARD, VIDEO_GATE, VIDEO_PIXEL_GUARD, pixelGuardFor } from '../../../fixtures/parity/scenes.js';
 import { frameFailures, gatedScore, type FrameScores } from '../report.js';
-import { pixelStats, ssim, type RgbaImage } from '../ssim.js';
+import { pixelStats, rgbToYuv420p, ssim, ssimPlanes, yuv420pToRgb, type RgbaImage } from '../ssim.js';
 
 /** A 480 x 270 golden-like frame: a flat background with a few lines of dark "glyphs" (seeded 1 to 3 px strokes). */
-function textFrame(background: readonly [number, number, number] = [248, 249, 250]): RgbaImage {
+function textFrame(background: readonly [number, number, number] = [248, 249, 250], ink: readonly [number, number, number] = [33, 37, 41]): RgbaImage {
 	const width = 480;
 	const height = 270;
 	const data = new Uint8Array(width * height * 4);
@@ -22,7 +22,6 @@ function textFrame(background: readonly [number, number, number] = [248, 249, 25
 			if (next() < 0.45) continue;
 			const top = y0 + Math.floor(next() * 6);
 			const bottom = y0 + 12 + Math.floor(next() * 6);
-			const ink = [33, 37, 41];
 			for (let y = top; y < bottom; y++) data.set([...ink, 255], (y * width + x) * 4);
 		}
 	}
@@ -111,5 +110,49 @@ describe('parity gates', () => {
 		expect(stats.meanShift).toBeCloseTo((255 * 64) / (480 * 270), 6);
 		expect(stats.diffRatio).toBeCloseTo(64 / (480 * 270), 9);
 		expect(() => pixelStats(a, { width: 8, height: 8, data: new Uint8Array(256) })).toThrow(RangeError);
+	});
+
+	describe('encoded video frames, SSIM scored on the codec\'s yuv420p planes', () => {
+		// The motion scene's typewriter line: thin saturated orange glyphs on a dark background, the worst case for 4:2:0.
+		const orangeText = (): RgbaImage => textFrame([13, 27, 42], [252, 163, 17]);
+		/** What a 4:2:0 codec does to a frame even when it adds no other error: encode BT.709 limited range, decode. */
+		const through420 = (image: RgbaImage, matrix: 'bt709' | 'bt601' = 'bt709'): RgbaImage => yuv420pToRgb(rgbToYuv420p(image), matrix);
+
+		it('score a bit-exact renderer above the video gate that the chroma subsampling alone puts under it in RGB planes', () => {
+			const still = orangeText();
+			const decoded = through420(still);
+			const rgb = ssim(still, decoded).all;
+			const yuv = ssimPlanes(rgbToYuv420p(still), rgbToYuv420p(decoded)).all;
+			const stats = pixelStats(still, decoded);
+			expect(rgb).toBeLessThan(VIDEO_GATE);
+			expect(yuv).toBeGreaterThanOrEqual(VIDEO_GATE);
+			const ssimFailure = (score: number): boolean => frameFailures({ ssim: score, ...stats }, VIDEO_GATE, VIDEO_PIXEL_GUARD).some((failure) => failure.startsWith('SSIM'));
+			expect(ssimFailure(rgb)).toBe(true);
+			expect(ssimFailure(yuv)).toBe(false);
+			// (This synthetic frame, unanti-aliased 1 px strokes and nearest-neighbour chroma, is far harsher than real text, so
+			// its pixel statistics say nothing about the guard: the real codec floor is measured on every run, see scenes.ts.)
+		});
+
+		it('still fail a BT.601 / BT.709 matrix mismatch through the RGB guard, which the YUV score cannot see', () => {
+			// The motion scene's saturated shapes: flat red and orange panels on the dark background.
+			const still = orangeText();
+			for (const [x0, rgb] of [[320, [230, 57, 70]], [400, [252, 163, 17]]] as const) for (let y = 150; y < 230; y++) for (let x = x0; x < x0 + 64; x++) still.data.set([...rgb, 255], (y * still.width + x) * 4);
+			// The same planes decoded with the wrong matrix: identical yuv420p, so the YUV SSIM is exactly 1.
+			expect(ssimPlanes(rgbToYuv420p(still), rgbToYuv420p(still)).all).toBe(1);
+			// Against the correct decode, so only the matrix differs (not the subsampling).
+			const stats = pixelStats(through420(still), through420(still, 'bt601'));
+			const failures = frameFailures({ ssim: 1, ...stats }, VIDEO_GATE, VIDEO_PIXEL_GUARD);
+			expect(failures.some((failure) => failure.startsWith('16 x 16 window shift'))).toBe(true);
+		});
+
+		it('still fail a missing word', () => {
+			const still = orangeText();
+			const broken = copy(still);
+			for (let y = 26; y < 42; y++) for (let x = 100; x < 140; x++) broken.data.set([13, 27, 42, 255], (y * still.width + x) * 4);
+			const decoded = through420(broken);
+			const yuv = ssimPlanes(rgbToYuv420p(still), rgbToYuv420p(decoded)).all;
+			const failures = frameFailures({ ssim: yuv, ...pixelStats(still, decoded) }, VIDEO_GATE, VIDEO_PIXEL_GUARD);
+			expect(failures.some((failure) => failure.startsWith('16 x 16 window shift'))).toBe(true);
+		});
 	});
 });

@@ -59,6 +59,16 @@ export const CANVAS_MEASURER_CACHE_LIMIT = 20_000;
  * Deterministic on one machine for one set of loaded fonts; different
  * machines may differ in sub-pixel advances, which is why export runs in the
  * same browser engine as the preview.
+ *
+ * Font hinting is one such difference: the widths follow the browser's glyph
+ * advances, and Chrome on Linux at device pixel ratio 1 hints fonts fully by
+ * default, rounding each advance to a whole pixel. The HyperFrames producer
+ * launches its Chrome with `--font-render-hinting=none` (fractional advances),
+ * so a line measured in the Studio in desktop Linux Chrome can be a few pixels
+ * wider than in the export and break differently (the parity suite, CF-407,
+ * gives its client the producer's flags for this reason). macOS ignores the
+ * flag. Measuring from the font file's own advances instead of the browser's
+ * would remove the dependency; that is a product follow-up, not done yet.
  */
 export function createCanvasMeasurer(): TextMeasurer {
 	const canvas = new OffscreenCanvas(1, 1);

@@ -1,6 +1,6 @@
 // tests/parity/ssim.ts against a direct (window by window) implementation of FFmpeg's vf_ssim maths.
 import { describe, expect, it } from 'vitest';
-import { diffImage, flatten, ssim, type RgbaImage } from '../ssim.js';
+import { diffImage, flatten, parseYuv420p, rgbToYuv420p, ssim, ssimPlanes, yuv420pSize, yuv420pToRgb, type RgbaImage, type Yuv420pImage } from '../ssim.js';
 
 /** Seeded pseudo-random picture (mulberry32), so every run sees the same pixels. */
 function noise(width: number, height: number, seed: number, amplitude = 255, base?: RgbaImage): RgbaImage {
@@ -129,5 +129,105 @@ describe('ssim (FFmpeg vf_ssim on planar RGB)', () => {
 		expect(diff.ratio).toBeCloseTo(1 / 100, 12);
 		expect([...diff.image.data.subarray(0, 4)]).toEqual([255, 0, 0, 255]);
 		expect(diff.image.data[4]).not.toBe(255);
+	});
+});
+
+/** Planes of a seeded picture: Y from `noise`'s red channel, U and V from its green and blue at half size. */
+function planes(width: number, height: number, seed: number): Yuv420pImage {
+	const cw = Math.ceil(width / 2);
+	const ch = Math.ceil(height / 2);
+	const luma = noise(width, height, seed);
+	const chroma = noise(cw, ch, seed + 1);
+	const take = (image: RgbaImage, channel: number): Uint8Array => Uint8Array.from({ length: image.width * image.height }, (_, i) => image.data[i * 4 + channel]!);
+	return { width, height, y: take(luma, 0), u: take(chroma, 1), v: take(chroma, 2) };
+}
+
+/** A copy of `image` with plane `name` replaced by `noise` around it. */
+function perturb(image: Yuv420pImage, name: 'y' | 'u' | 'v', seed: number, amplitude: number): Yuv420pImage {
+	const out = { ...image, y: image.y.slice(), u: image.u.slice(), v: image.v.slice() };
+	const plane = out[name];
+	let state = seed;
+	for (let i = 0; i < plane.length; i++) {
+		state = (Math.imul(state, 1103515245) + 12345) >>> 0;
+		plane[i] = Math.max(0, Math.min(255, plane[i]! + Math.round((state / 4294967296 - 0.5) * amplitude)));
+	}
+	return out;
+}
+
+/** One plane as a grey RGBA picture (so `ssim` scores it with the RGB-plane code, all three channels equal). */
+function grey(plane: Uint8Array, width: number, height: number): RgbaImage {
+	const data = new Uint8Array(width * height * 4);
+	for (let i = 0; i < plane.length; i++) data.set([plane[i]!, plane[i]!, plane[i]!, 255], i * 4);
+	return { width, height, data };
+}
+
+describe('ssimPlanes (FFmpeg vf_ssim on yuv420p)', () => {
+	it('is exactly 1 for identical planes', () => {
+		const a = planes(64, 48, 21);
+		expect(ssimPlanes(a, a)).toEqual({ y: 1, u: 1, v: 1, all: 1 });
+	});
+
+	it('scores each plane at its own size, like the RGB-plane code', () => {
+		const a = planes(64, 48, 22);
+		const b = perturb(perturb(perturb(a, 'y', 1, 30), 'u', 2, 30), 'v', 3, 30);
+		const score = ssimPlanes(a, b);
+		expect(score.y).toBeCloseTo(ssim(grey(a.y, 64, 48), grey(b.y, 64, 48)).all, 12);
+		expect(score.u).toBeCloseTo(ssim(grey(a.u, 32, 24), grey(b.u, 32, 24)).all, 12);
+		expect(score.v).toBeCloseTo(ssim(grey(a.v, 32, 24), grey(b.v, 32, 24)).all, 12);
+	});
+
+	it('weights the planes by size, (4 Y + U + V) / 6: a chroma-only change costs a sixth of a luma one', () => {
+		const a = planes(64, 48, 23);
+		const chromaOnly = ssimPlanes(a, perturb(a, 'u', 4, 40));
+		expect(chromaOnly.y).toBe(1);
+		expect(chromaOnly.v).toBe(1);
+		expect(chromaOnly.u).toBeLessThan(1);
+		expect(chromaOnly.all).toBeCloseTo((4 + chromaOnly.u + 1) / 6, 12);
+		expect(1 - chromaOnly.all).toBeCloseTo((1 - chromaOnly.u) / 6, 12);
+		const lumaOnly = ssimPlanes(a, perturb(a, 'y', 4, 40));
+		expect(lumaOnly.all).toBeCloseTo((4 * lumaOnly.y + 2) / 6, 12);
+		// Odd sizes: ceil(w / 2) x ceil(h / 2) chroma, weights by sample count.
+		const odd = planes(33, 21, 24);
+		const oddScore = ssimPlanes(odd, perturb(odd, 'v', 5, 40));
+		expect(oddScore.all).toBeCloseTo((33 * 21 + 17 * 11 * (1 + oddScore.v)) / (33 * 21 + 2 * 17 * 11), 12);
+	});
+
+	it('refuses mismatched sizes and planes of the wrong size', () => {
+		const a = planes(64, 48, 25);
+		expect(() => ssimPlanes(a, planes(64, 40, 25))).toThrow(RangeError);
+		expect(() => ssimPlanes(a, { ...a, u: a.u.subarray(1) })).toThrow(RangeError);
+		expect(() => ssimPlanes(a, { ...a, y: a.y.subarray(0, 64 * 40) })).toThrow(RangeError);
+		// Chroma under 8 x 8 (a 12 x 12 picture has 6 x 6 chroma).
+		expect(() => ssimPlanes(planes(12, 12, 1), planes(12, 12, 1))).toThrow(RangeError);
+	});
+
+	it('parses raw yuv420p frames (Y, then U, then V)', () => {
+		expect(yuv420pSize(480, 270)).toBe(480 * 270 * 1.5);
+		expect(yuv420pSize(5, 3)).toBe(15 + 2 * 3 * 2);
+		const bytes = Uint8Array.from({ length: yuv420pSize(4, 2) }, (_, i) => i);
+		const parsed = parseYuv420p(bytes, 4, 2);
+		expect([...parsed.y]).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
+		expect([...parsed.u]).toEqual([8, 9]);
+		expect([...parsed.v]).toEqual([10, 11]);
+		expect(() => parseYuv420p(bytes.subarray(1), 4, 2)).toThrow(RangeError);
+	});
+
+	it('rgbToYuv420p encodes BT.709 limited range, chroma averaged per 2 x 2 block, and round-trips flat colours', () => {
+		const flat = (rgb: readonly [number, number, number]): RgbaImage => {
+			const data = new Uint8Array(16 * 16 * 4);
+			for (let o = 0; o < data.length; o += 4) data.set([...rgb, 255], o);
+			return { width: 16, height: 16, data };
+		};
+		const black = rgbToYuv420p(flat([0, 0, 0]));
+		const white = rgbToYuv420p(flat([255, 255, 255]));
+		expect([black.y[0], black.u[0], black.v[0]]).toEqual([16, 128, 128]);
+		expect([white.y[0], white.u[0], white.v[0]]).toEqual([235, 128, 128]);
+		// BT.709 red: Y 63, Cb 102, Cr 240.
+		const red = rgbToYuv420p(flat([255, 0, 0]));
+		expect([red.y[0], red.u[0], red.v[0]]).toEqual([63, 102, 240]);
+		for (const rgb of [[252, 163, 17], [13, 27, 42], [42, 157, 143]] as const) {
+			const back = yuv420pToRgb(rgbToYuv420p(flat(rgb)));
+			for (let c = 0; c < 3; c++) expect(Math.abs(back.data[c]! - rgb[c]!)).toBeLessThanOrEqual(2);
+		}
 	});
 });

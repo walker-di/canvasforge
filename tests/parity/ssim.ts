@@ -9,6 +9,11 @@
  * Pure and deterministic (integer sums, float64 maths), so the same pair always gives the same
  * score; `tests/parity` gates on it everywhere and also on FFmpeg's own filter where FFmpeg runs
  * (the Docker job), forcing `format=gbrp` so both see the same planes.
+ *
+ * Frames that went through a video codec are also scored in the codec's own domain ({@link ssimPlanes} on yuv420p,
+ * planes weighted by size like FFmpeg): 4:2:0 chroma subsampling alone puts the RGB-plane SSIM of thin saturated text
+ * below the video gate even for a renderer that matches the server bit for bit (see `VIDEO_GATE` in
+ * fixtures/parity/scenes.ts), while the same pair scores about 0.999 in YUV.
  */
 
 /** Straight RGBA pixels, rows top to bottom. */
@@ -37,17 +42,27 @@ function windowSsim(s1: number, s2: number, ss: number, s12: number): number {
 	return ((2 * s1 * s2 + C1) * (2 * covar + C2)) / ((s1 * s1 + s2 * s2 + C1) * (vars + C2));
 }
 
-/** Sums `[s1, s2, ss, s12]` of every 4 x 4 block of block row `by` of `channel`, into `out` (4 numbers per block). */
-function blockRow(a: RgbaImage, b: RgbaImage, channel: number, by: number, blocks: number, out: Float64Array): void {
-	const stride = a.width * 4;
+/** One 8-bit plane: sample `(x, y)` is `data[offset + (y * width + x) * step]`. */
+interface Plane {
+	width: number;
+	height: number;
+	data: Uint8Array | Uint8ClampedArray;
+	/** Bytes from one sample to the next (4 for a channel of RGBA, 1 for a planar plane). */
+	step: number;
+	offset: number;
+}
+
+/** Sums `[s1, s2, ss, s12]` of every 4 x 4 block of block row `by`, into `out` (4 numbers per block). */
+function blockRow(a: Plane, b: Plane, by: number, blocks: number, out: Float64Array): void {
+	const { width, step, offset } = a;
 	for (let bx = 0; bx < blocks; bx++) {
 		let s1 = 0;
 		let s2 = 0;
 		let ss = 0;
 		let s12 = 0;
 		for (let y = 0; y < 4; y++) {
-			let o = (by * 4 + y) * stride + bx * 16 + channel;
-			for (let x = 0; x < 4; x++, o += 4) {
+			let o = offset + ((by * 4 + y) * width + bx * 4) * step;
+			for (let x = 0; x < 4; x++, o += step) {
 				const p = a.data[o]!;
 				const q = b.data[o]!;
 				s1 += p;
@@ -63,17 +78,17 @@ function blockRow(a: RgbaImage, b: RgbaImage, channel: number, by: number, block
 	}
 }
 
-/** Mean SSIM of one plane (`channel` 0 = R, 1 = G, 2 = B). */
-function planeSsim(a: RgbaImage, b: RgbaImage, channel: number): number {
+/** Mean SSIM of one plane (same layout in `a` and `b`). */
+function planeSsim(a: Plane, b: Plane): number {
 	const bw = a.width >> 2;
 	const bh = a.height >> 2;
-	if (bw < 2 || bh < 2) throw new RangeError(`ssim: pictures must be at least 8 x 8 px, got ${a.width} x ${a.height}`);
+	if (bw < 2 || bh < 2) throw new RangeError(`ssim: planes must be at least 8 x 8 px, got ${a.width} x ${a.height}`);
 	let previous = new Float64Array(bw * 4);
 	let current = new Float64Array(bw * 4);
-	blockRow(a, b, channel, 0, bw, previous);
+	blockRow(a, b, 0, bw, previous);
 	let total = 0;
 	for (let by = 1; by < bh; by++) {
-		blockRow(a, b, channel, by, bw, current);
+		blockRow(a, b, by, bw, current);
 		for (let bx = 0; bx < bw - 1; bx++) {
 			const i = bx * 4;
 			const j = i + 4;
@@ -96,10 +111,132 @@ function planeSsim(a: RgbaImage, b: RgbaImage, channel: number): number {
 export function ssim(a: RgbaImage, b: RgbaImage): SsimScore {
 	if (a.width !== b.width || a.height !== b.height) throw new RangeError(`ssim: sizes differ (${a.width} x ${a.height} vs ${b.width} x ${b.height})`);
 	if (a.data.length !== a.width * a.height * 4 || b.data.length !== b.width * b.height * 4) throw new RangeError('ssim: data must hold width * height * 4 bytes');
-	const r = planeSsim(a, b, 0);
-	const g = planeSsim(a, b, 1);
-	const bl = planeSsim(a, b, 2);
+	const channel = (image: RgbaImage, offset: number): Plane => ({ width: image.width, height: image.height, data: image.data, step: 4, offset });
+	const r = planeSsim(channel(a, 0), channel(b, 0));
+	const g = planeSsim(channel(a, 1), channel(b, 1));
+	const bl = planeSsim(channel(a, 2), channel(b, 2));
 	return { r, g, b: bl, all: (r + g + bl) / 3 };
+}
+
+// ------------------------------------------------------------------------------------- YUV 4:2:0 domain
+
+/**
+ * A picture as a video codec stores it: 8-bit planar YUV 4:2:0 (`yuv420p`), a full-size Y (luma) plane and U and V
+ * (chroma) planes of `ceil(width / 2)` x `ceil(height / 2)`.
+ */
+export interface Yuv420pImage {
+	width: number;
+	height: number;
+	y: Uint8Array;
+	u: Uint8Array;
+	v: Uint8Array;
+}
+
+/** SSIM per plane and overall, the planes weighted by their sample counts (FFmpeg: (4 Y + U + V) / 6 for even sizes). */
+export interface YuvSsimScore {
+	y: number;
+	u: number;
+	v: number;
+	all: number;
+}
+
+/** Bytes of a raw yuv420p frame of `width` x `height`. */
+export function yuv420pSize(width: number, height: number): number {
+	return width * height + 2 * Math.ceil(width / 2) * Math.ceil(height / 2);
+}
+
+/** The planes of a raw yuv420p frame (FFmpeg `-f rawvideo -pix_fmt yuv420p`: Y, then U, then V). */
+export function parseYuv420p(bytes: Uint8Array, width: number, height: number): Yuv420pImage {
+	if (bytes.length !== yuv420pSize(width, height)) throw new RangeError(`parseYuv420p: ${width} x ${height} needs ${yuv420pSize(width, height)} bytes, got ${bytes.length}`);
+	const luma = width * height;
+	const chroma = Math.ceil(width / 2) * Math.ceil(height / 2);
+	return { width, height, y: bytes.subarray(0, luma), u: bytes.subarray(luma, luma + chroma), v: bytes.subarray(luma + chroma) };
+}
+
+/**
+ * SSIM of two yuv420p pictures, as FFmpeg's `ssim` filter scores yuv420p input: each plane at its own size (the
+ * chroma planes at half the width and height), "All" weighted by plane size, so for even sizes (4 Y + U + V) / 6.
+ * @throws RangeError when the sizes differ, a plane has the wrong length, or a chroma plane is under 8 x 8.
+ */
+export function ssimPlanes(a: Yuv420pImage, b: Yuv420pImage): YuvSsimScore {
+	if (a.width !== b.width || a.height !== b.height) throw new RangeError(`ssimPlanes: sizes differ (${a.width} x ${a.height} vs ${b.width} x ${b.height})`);
+	const cw = Math.ceil(a.width / 2);
+	const ch = Math.ceil(a.height / 2);
+	for (const image of [a, b]) {
+		if (image.y.length !== image.width * image.height) throw new RangeError('ssimPlanes: the Y plane must hold width * height bytes');
+		if (image.u.length !== cw * ch || image.v.length !== cw * ch) throw new RangeError('ssimPlanes: the U and V planes must hold ceil(width / 2) * ceil(height / 2) bytes');
+	}
+	const plane = (data: Uint8Array, width: number, height: number): Plane => ({ width, height, data, step: 1, offset: 0 });
+	const y = planeSsim(plane(a.y, a.width, a.height), plane(b.y, a.width, a.height));
+	const u = planeSsim(plane(a.u, cw, ch), plane(b.u, cw, ch));
+	const v = planeSsim(plane(a.v, cw, ch), plane(b.v, cw, ch));
+	const luma = a.width * a.height;
+	const chroma = cw * ch;
+	return { y, u, v, all: (y * luma + (u + v) * chroma) / (luma + 2 * chroma) };
+}
+
+/** BT.709 luma coefficients. */
+const KR = 0.2126;
+const KB = 0.0722;
+const KG = 1 - KR - KB;
+
+/**
+ * `image` (RGB, alpha ignored) in yuv420p with the producer's encoding: BT.709 matrix, limited ("tv") range (Y 16..235,
+ * U and V 16..240), chroma averaged over each 2 x 2 block (a box filter; FFmpeg's `scale` filters chroma with its own
+ * kernel, so this is close to, not bit-exact with, `RGB_TO_YUV_FILTER` (server.ts) in the container, which the compare step prefers).
+ */
+export function rgbToYuv420p(image: RgbaImage): Yuv420pImage {
+	const { width, height } = image;
+	const cw = Math.ceil(width / 2);
+	const ch = Math.ceil(height / 2);
+	const y = new Uint8Array(width * height);
+	const u = new Uint8Array(cw * ch);
+	const v = new Uint8Array(cw * ch);
+	const cb = new Float64Array(cw * ch);
+	const cr = new Float64Array(cw * ch);
+	const count = new Float64Array(cw * ch);
+	for (let py = 0; py < height; py++) {
+		for (let px = 0; px < width; px++) {
+			const o = (py * width + px) * 4;
+			const r = image.data[o]! / 255;
+			const g = image.data[o + 1]! / 255;
+			const b = image.data[o + 2]! / 255;
+			const luma = KR * r + KG * g + KB * b;
+			y[py * width + px] = Math.round(16 + 219 * luma);
+			const c = (py >> 1) * cw + (px >> 1);
+			cb[c] = cb[c]! + (b - luma) / (2 * (1 - KB));
+			cr[c] = cr[c]! + (r - luma) / (2 * (1 - KR));
+			count[c] = count[c]! + 1;
+		}
+	}
+	for (let c = 0; c < cb.length; c++) {
+		u[c] = Math.round(128 + (224 * cb[c]!) / count[c]!);
+		v[c] = Math.round(128 + (224 * cr[c]!) / count[c]!);
+	}
+	return { width, height, y, u, v };
+}
+
+/** The RGB picture of `image` decoded with `matrix` (limited range, chroma repeated over each 2 x 2 block): for tests and diagnostics. */
+export function yuv420pToRgb(image: Yuv420pImage, matrix: 'bt709' | 'bt601' = 'bt709'): RgbaImage {
+	const [kr, kb] = matrix === 'bt709' ? [KR, KB] : [0.299, 0.114];
+	const kg = 1 - kr - kb;
+	const { width, height } = image;
+	const cw = Math.ceil(width / 2);
+	const data = new Uint8Array(width * height * 4);
+	const byte = (value: number): number => Math.max(0, Math.min(255, Math.round(value * 255)));
+	for (let py = 0; py < height; py++) {
+		for (let px = 0; px < width; px++) {
+			const luma = (image.y[py * width + px]! - 16) / 219;
+			const c = (py >> 1) * cw + (px >> 1);
+			const pb = (image.u[c]! - 128) / 224;
+			const pr = (image.v[c]! - 128) / 224;
+			const r = luma + 2 * (1 - kr) * pr;
+			const b = luma + 2 * (1 - kb) * pb;
+			const g = (luma - kr * r - kb * b) / kg;
+			data.set([byte(r), byte(g), byte(b), 255], (py * width + px) * 4);
+		}
+	}
+	return { width, height, data };
 }
 
 /** A copy of `image` composited over an opaque `background` (`[r, g, b]`), alpha 255. */
