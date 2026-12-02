@@ -117,6 +117,10 @@ jobs:
           done
           docker logs cf-render
           exit 1
+      # The tests import the Studio demo, whose tsconfig extends SvelteKit's generated one.
+      - name: Generate the Studio's SvelteKit types
+        run: bunx svelte-kit sync
+        working-directory: apps/studio
       - name: Integration tests against the container
         env:
           CF_RENDER_URL: http://127.0.0.1:8080
