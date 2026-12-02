@@ -1,7 +1,8 @@
 <script lang="ts">
 	import { createMemoryAssetLoader, type CFDocument, type PdfModuleLoader, type SvgExporter } from '@canvasforge/editor';
 	import { documentFontFaces, toSVGDetailed } from '@canvasforge/exporter-svg';
-	import { Studio } from '@canvasforge/svelte';
+	import { STUDIO_VIEWS, Studio, type StudioView } from '@canvasforge/svelte';
+	import { onMount } from 'svelte';
 	// WOFF (not WOFF2): the PDF export outlines text from the document's font files, and opentype.js reads WOFF 1.0.
 	import interBold from '@fontsource/inter/files/inter-latin-700-normal.woff?url';
 	import interRegular from '@fontsource/inter/files/inter-latin-400-normal.woff?url';
@@ -44,7 +45,30 @@
 	 */
 	const pdf: PdfModuleLoader = () => import('@canvasforge/exporter-pdf');
 	const options = { svgExporter, pdf };
+
+	/**
+	 * The Studio's view (CF-501: Design, Board, Ekonte, Animatic) follows the URL hash, so
+	 * `#board`, `#ekonte` and `#animatic` open a storyboard view directly and can be shared.
+	 */
+	function viewFromHash(): StudioView {
+		const hash = typeof location === 'undefined' ? '' : decodeURIComponent(location.hash.slice(1));
+		return (STUDIO_VIEWS as readonly string[]).includes(hash) ? (hash as StudioView) : 'design';
+	}
+	// Read after hydration: the page is prerendered without a hash.
+	let view: StudioView = $state('design');
+	let hashRead = $state(false);
+	onMount(() => {
+		view = viewFromHash();
+		hashRead = true;
+	});
+	$effect(() => {
+		if (!hashRead) return;
+		const hash = view === 'design' ? '' : `#${view}`;
+		if (location.hash !== hash) history.replaceState(history.state, '', hash === '' ? location.pathname + location.search : hash);
+	});
 </script>
+
+<svelte:window onhashchange={() => (view = viewFromHash())} />
 
 <svelte:head>
 	<title>CanvasForge Studio</title>
@@ -52,7 +76,7 @@
 
 <main class="page">
 	<!-- The Studio is the whole page: its title is the page heading and it takes page-level shortcuts. -->
-	<Studio {document} {assets} {options} headingLevel={1} pageShortcuts timelineOpen onchange={(next) => (document = next)}>
+	<Studio {document} {assets} {options} headingLevel={1} pageShortcuts timelineOpen bind:view onchange={(next) => (document = next)}>
 		{#snippet actions()}
 			<a class="production" href={PRODUCTION_URL} rel="noopener">Used in production: <strong>AI Maker Lab Storyboard</strong></a>
 		{/snippet}

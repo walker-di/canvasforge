@@ -30,9 +30,13 @@ the canvas.
 		zoom?: EditorZoom;
 		/** Message overrides (`stage`, `untitledScene`). */
 		messages?: MessageOverrides;
+		/** Show the camera-view note while paused in the camera view. Default `true`; the animatic player (CF-501) turns it off. */
+		cameraNote?: boolean;
+		/** Accessible name of the stage group; default the `stage` message with the scene name. */
+		label?: string;
 	}
 
-	const { editor, zoom = 'fit', messages }: Props = $props();
+	const { editor, zoom = 'fit', messages, cameraNote = true, label }: Props = $props();
 
 	let host: HTMLDivElement | undefined = $state();
 	/** The editor's overlay once mounted (the camera frame goes into it). */
@@ -59,12 +63,12 @@ the canvas.
 	});
 </script>
 
-<div class="cf-stage" role="group" aria-label={formatMessage(m.stage, { scene: sceneName })}>
+<div class="cf-stage" role="group" aria-label={label ?? formatMessage(m.stage, { scene: sceneName })}>
 	<div class="cf-stage__mount" class:cf-stage__mount--scroll={scrollable} bind:this={host}></div>
 	{#if overlay}
 		<CameraFrame {editor} {overlay} {m} />
 	{/if}
-	{#if $editor.stageView === 'camera' && !$editor.playing}
+	{#if cameraNote && $editor.stageView === 'camera' && !$editor.playing}
 		<p class="cf-stage__note" data-cf-camera-view-note="">{m.cameraViewNote}</p>
 	{/if}
 </div>

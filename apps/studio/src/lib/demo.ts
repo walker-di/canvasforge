@@ -125,6 +125,31 @@ function scene(id: string, name: string, background: string, children: Node[], e
 }
 
 /**
+ * Storyboard notes of the demo scenes (CF-501), shown by the Board, Ekonte and Animatic views:
+ * cut numbers, camera notes, action, dialogue, sound and on-screen text. Generic copy written for
+ * the demo.
+ */
+const DEMO_STORYBOARD: Readonly<Record<string, Omit<NonNullable<Scene['storyboard']>, 'cutNumber'>>> = {
+	cover: { shotSize: 'WS', cameraAngle: 'eye', cameraMove: 'static', action: 'Title card over a warm sun; the band of colour settles at the bottom.', dialogue: '', sound: 'BGM: soft pad fades in', telop: 'CanvasForge' },
+	shapes: { shotSize: 'MS', cameraAngle: 'eye', cameraMove: 'pan_right', action: 'Shapes, a framed photo and text slide in from the right.', dialogue: 'Every element is a node you can move, crop and animate.', sound: 'SE: light whoosh', telop: '' },
+	effects: { shotSize: 'MCU', cameraAngle: 'eye', cameraMove: 'static', action: 'Iris opens on a masked photo, a keyed figure and a glowing badge.', dialogue: '', sound: '', telop: 'Masks, filters and chroma key' },
+	svg: { shotSize: 'MS', cameraAngle: 'eye', cameraMove: 'zoom_in', action: 'Vector icons recoloured in place; the camera pushes in slowly.', dialogue: 'Imported SVG stays editable.', sound: 'SE: soft click', telop: '' },
+	timeline: { shotSize: 'WS', cameraAngle: 'eye', cameraMove: 'static', action: 'A video clip plays inside the scene while captions come and go on their own clip windows.', dialogue: '', sound: '', telop: 'Clips, trims and keyframes' },
+	data: { shotSize: 'MS', cameraAngle: 'high', cameraMove: 'static', action: 'Bars grow, particles drift and a spectrum pulses with the music.', dialogue: 'Charts and particles are drawn from a seed, frame by frame.', sound: '', telop: '' },
+	transitions: { shotSize: 'CU', cameraAngle: 'eye', cameraMove: 'static', action: 'Kinetic type: words zoom, slide up and pulse.', dialogue: '', sound: 'SE: beat accents', telop: '' },
+	depth: { shotSize: 'MCU', cameraAngle: 'low', cameraMove: 'follow', action: 'A spinning torus and gem next to an animated 3D model.', dialogue: 'Three-dimensional elements share the same timeline.', sound: '', telop: '' },
+	end: { shotSize: 'WS', cameraAngle: 'eye', cameraMove: 'static', reuse: true, action: 'End card reusing the cover background.', dialogue: '', sound: 'BGM: fades out', telop: 'Made with CanvasForge' }
+};
+
+/** Give each demo scene its storyboard notes and a cut number in order. */
+function withStoryboard(scenes: Scene[]): Scene[] {
+	return scenes.map((item, index) => {
+		const notes = DEMO_STORYBOARD[item.id];
+		return notes ? { ...item, storyboard: { cutNumber: String(index + 1), ...notes } } : item;
+	});
+}
+
+/**
  * The Studio demo: nine 1280×720 scenes of shapes and text, joined by the
  * 2D transitions (CF-301: a slide from the right, an iris, a diagonal wipe
  * and a glitch), then the 3D transitions (CF-302: a cube, a flip and a door),
@@ -209,7 +234,7 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 			accent: { type: 'color', default: '#ffb547' },
 			photo: { type: 'image', default: DEMO_PHOTO_ASSET }
 		},
-		scenes: [
+		scenes: withStoryboard([
 			scene('cover', 'Cover', '#101522', [
 				shape('cover-band', 'rect', 0, 520, W, 200, {
 					fill: { type: 'linear', angle: 0, stops: [{ offset: 0, color: '#3446c7' }, { offset: 1, color: '#9a3fc4' }] }
@@ -524,7 +549,7 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 				],
 				{ durationMs: 2000, transitionIn: { kind: 'door3d', durationMs: 1000 } }
 			)
-		],
+		]),
 		// CF-304: a soft music bed under the whole demo, fading in over 2 s and out over the last 3 s.
 		audioTracks: [
 			{

@@ -124,7 +124,9 @@ export const DETERMINISM_SCOPES: readonly DeterminismScope[] = [
 	{ dir: 'packages/video/src', exclude: [] },
 	// The HyperFrames exporter and its in-page runtime (CF-401). The guard wraps the real globals by design.
 	{ dir: 'packages/exporter-hyperframes/src', exclude: [] },
-	{ dir: 'packages/exporter-hyperframes/runtime', exclude: ['packages/exporter-hyperframes/runtime/guard.ts'] }
+	{ dir: 'packages/exporter-hyperframes/runtime', exclude: ['packages/exporter-hyperframes/runtime/guard.ts'] },
+	// Storyboard helpers (CF-501): beat sheets, ekonte rows and animatic captions follow document time only.
+	{ dir: 'packages/storyboard/src', exclude: [] }
 ];
 
 /**

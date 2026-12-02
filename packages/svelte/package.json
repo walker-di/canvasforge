@@ -1,7 +1,7 @@
 {
   "name": "@canvasforge/svelte",
   "version": "0.0.0",
-  "description": "Svelte 5 bindings for CanvasForge: Stage, SceneStrip, PlaybackBar and a minimal Studio shell.",
+  "description": "Svelte 5 bindings for CanvasForge: Stage, SceneStrip, PlaybackBar, panels, the Board, Ekonte and Animatic storyboard views and a Studio shell.",
   "license": "MIT",
   "type": "module",
   "sideEffects": ["**/*.css"],
@@ -26,7 +26,8 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
   },
   "dependencies": {
-    "@canvasforge/editor": "workspace:*"
+    "@canvasforge/editor": "workspace:*",
+    "@canvasforge/storyboard": "workspace:*"
   },
   "peerDependencies": {
     "pixi.js": "^8.23.0",

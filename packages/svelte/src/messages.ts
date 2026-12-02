@@ -1,3 +1,4 @@
+import type { CameraAngle, CameraMoveType, ShotSize } from '@canvasforge/storyboard';
 import type { AnimatableProperty, BLEND_MODES, EffectRef, FILTER_TYPES, Node, ProceduralPreset, Transition, CameraPreset, VariableType } from '@canvasforge/editor';
 
 /** Every transition kind of the document schema (`Scene.transitionIn.kind`). */
@@ -69,7 +70,10 @@ const NESTED = [
 	'proceduralOptions',
 	'effectPhases',
 	'effectPresets',
-	'cameraPresets'
+	'cameraPresets',
+	'shotSizes',
+	'cameraAngles',
+	'cameraMoves'
 ] as const;
 type NestedKey = (typeof NESTED)[number];
 
@@ -1152,9 +1156,101 @@ export interface Messages {
 	cameraKeyframe: string;
 	/** Camera move preset names. */
 	cameraPresets: Record<CameraPreset, string>;
+	/** Storyboard views (CF-501): `aria-label` of the Studio's view switcher (tab list). */
+	views: string;
+	/** View switcher tabs: the editor, the board, the ekonte sheet and the animatic. */
+	viewDesign: string;
+	viewBoard: string;
+	viewEkonte: string;
+	viewAnimatic: string;
+	/** Label of the timing notation select of the storyboard views. */
+	timingMode: string;
+	/** Timing notations: decimal seconds (`3.5s`), seconds plus frames (`3+12`). */
+	timingSeconds: string;
+	timingSecFrames: string;
+	/** A cut by its label. Placeholder: `{cut}`. */
+	cutName: string;
+	/** Alternative text of a cut's picture. Placeholder: `{cut}`. */
+	cutPicture: string;
+	/** Shown in place of a picture that is still being drawn. */
+	pictureLoading: string;
+	/** Shown in place of a picture that could not be drawn. */
+	pictureFailed: string;
+	/** Tag of a cut that reuses a picture (bank shot). */
+	reuseTag: string;
+	/** Shot size names (storyboard `shotSize` codes). */
+	shotSizes: Record<ShotSize, string>;
+	/** Camera angle names (storyboard `cameraAngle` codes). */
+	cameraAngles: Record<CameraAngle, string>;
+	/** Camera move names (storyboard `cameraMove` codes). */
+	cameraMoves: Record<CameraMoveType, string>;
+	/** Board view heading. */
+	boardTitle: string;
+	/** `aria-label` of the board's list of cuts. */
+	boardCuts: string;
+	/** Summary next to the board and ekonte headings. Placeholders: `{count}` (cuts, plural), `{duration}`. */
+	boardSummary: string;
+	/** Accessible name of a board card. Placeholders: `{cut}`, `{name}`, `{duration}`, `{transition}`. */
+	boardCard: string;
+	/** Keyboard help of the board (also its list's description). */
+	boardKeys: string;
+	/** Buttons moving the active cut. */
+	moveCutEarlier: string;
+	moveCutLater: string;
+	/** Announcement after a move. Placeholders: `{cut}`, `{position}`, `{total}`. */
+	cutMoved: string;
+	/** `aria-label` of the cut numbering group. */
+	cutNumbering: string;
+	/** Renumber button and its option (keep set numbers, number only the blank cuts). */
+	renumberCuts: string;
+	keepCutNumbers: string;
+	/** Status after renumbering, and when every number was already right. */
+	cutsRenumbered: string;
+	cutsAlreadyNumbered: string;
+	/** Ekonte view heading and its table caption. */
+	ekonteTitle: string;
+	ekonteCaption: string;
+	/** Ekonte columns: CUT, PICTURE, ACTION / CAMERA, DIALOGUE / SE / BGM, TIME. */
+	colCut: string;
+	colPicture: string;
+	colAction: string;
+	colDialogue: string;
+	colTime: string;
+	/** Editable ekonte fields. */
+	fieldAction: string;
+	fieldDialogue: string;
+	fieldSound: string;
+	fieldTelop: string;
+	cutDuration: string;
+	/** Accessible name of a field in a row. Placeholders: `{field}`, `{cut}`. */
+	fieldInCut: string;
+	/** Error under a duration that cannot be read. */
+	durationInvalid: string;
+	/** Where a cut starts on the timeline. Placeholder: `{time}`. */
+	cutStart: string;
+	/** Button on an ekonte picture that selects the cut. Placeholder: `{cut}`. */
+	selectCut: string;
+	/** Status when an edit was refused. Placeholder: `{error}`. */
+	editRefused: string;
+	/** Animatic view heading. */
+	animaticTitle: string;
+	/** Accessible name of the animatic picture. Placeholder: `{cut}`. */
+	animaticPicture: string;
+	/** Transport buttons of the animatic. */
+	previousCut: string;
+	nextCut: string;
+	/** Captions toggle (`aria-pressed`). */
+	captions: string;
+	/** Current cut of the animatic. Placeholders: `{cut}`, `{position}`, `{total}`. */
+	animaticPosition: string;
+	/** Keyboard help of the animatic. */
+	animaticKeys: string;
+	/** `aria-label` of the animatic's list of cuts, and a cut button in it. Placeholders: `{cut}`, `{duration}`. */
+	animaticCuts: string;
+	animaticGoToCut: string;
 }
 
-/** Partial overrides accepted by every component; the records (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`, `proceduralPresets`, `proceduralParams`, `proceduralOptions`, `effectPhases`, `effectPresets`, `cameraPresets`) are merged key by key. */
+/** Partial overrides accepted by every component; the records (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`, `proceduralPresets`, `proceduralParams`, `proceduralOptions`, `effectPhases`, `effectPresets`, `cameraPresets`, `shotSizes`, `cameraAngles`, `cameraMoves`) are merged key by key. */
 export type MessageOverrides = Partial<Omit<Messages, NestedKey>> & { [K in NestedKey]?: Partial<Messages[K]> };
 
 /** English messages (the default). */
@@ -1805,7 +1901,76 @@ export const en: Messages = Object.freeze({
 		'pan-right': 'Pan right',
 		'tilt-up': 'Tilt up',
 		'tilt-down': 'Tilt down'
-	})
+	}),
+	views: 'Views',
+	viewDesign: 'Design',
+	viewBoard: 'Board',
+	viewEkonte: 'Ekonte',
+	viewAnimatic: 'Animatic',
+	timingMode: 'Timing',
+	timingSeconds: 'Seconds (3.5s)',
+	timingSecFrames: 'Seconds + frames (3+12)',
+	cutName: 'Cut {cut}',
+	cutPicture: 'Picture of cut {cut}',
+	pictureLoading: 'Drawing…',
+	pictureFailed: 'No picture',
+	reuseTag: 'Reuse',
+	shotSizes: Object.freeze({ EWS: 'Extreme wide', WS: 'Wide', MLS: 'Medium long', MS: 'Medium', MCU: 'Medium close-up', CU: 'Close-up', ECU: 'Extreme close-up', INSERT: 'Insert' }),
+	cameraAngles: Object.freeze({ eye: 'Eye level', high: 'High angle', low: 'Low angle', birds_eye: "Bird's-eye", worms_eye: "Worm's-eye", dutch: 'Dutch angle', ots: 'Over the shoulder', pov: 'Point of view' }),
+	cameraMoves: Object.freeze({
+		static: 'Static',
+		pan_left: 'Pan left',
+		pan_right: 'Pan right',
+		tilt_up: 'Tilt up',
+		tilt_down: 'Tilt down',
+		dolly_in: 'Dolly in',
+		dolly_out: 'Dolly out',
+		truck_left: 'Truck left',
+		truck_right: 'Truck right',
+		zoom_in: 'Zoom in',
+		zoom_out: 'Zoom out',
+		handheld: 'Handheld',
+		follow: 'Follow'
+	}),
+	boardTitle: 'Board',
+	boardCuts: 'Cuts',
+	boardSummary: '{count, plural, one {# cut} other {# cuts}} · {duration}',
+	boardCard: 'Cut {cut}: {name}, {duration}, {transition}',
+	boardKeys: 'Arrow keys move between cuts, Enter selects one, Alt with an arrow key moves it earlier or later. Cuts can also be dragged.',
+	moveCutEarlier: 'Move cut earlier',
+	moveCutLater: 'Move cut later',
+	cutMoved: 'Cut {cut} moved to position {position} of {total}.',
+	cutNumbering: 'Cut numbers',
+	renumberCuts: 'Renumber cuts',
+	keepCutNumbers: 'Keep set numbers',
+	cutsRenumbered: 'Cuts renumbered.',
+	cutsAlreadyNumbered: 'Cut numbers are already in order.',
+	ekonteTitle: 'Ekonte',
+	ekonteCaption: 'Ekonte sheet, one row per cut',
+	colCut: 'Cut',
+	colPicture: 'Picture',
+	colAction: 'Action / camera',
+	colDialogue: 'Dialogue / sound',
+	colTime: 'Time',
+	fieldAction: 'Action',
+	fieldDialogue: 'Dialogue',
+	fieldSound: 'Sound (SE / BGM)',
+	fieldTelop: 'Telop',
+	cutDuration: 'Duration',
+	fieldInCut: '{field}, cut {cut}',
+	durationInvalid: 'Type a duration such as 3.5, 3.5s or 3+12 (0.2 s to 10 min).',
+	cutStart: 'Starts at {time}',
+	selectCut: 'Select cut {cut}',
+	editRefused: 'The change was not saved: {error}',
+	animaticTitle: 'Animatic',
+	animaticPicture: 'Animatic, cut {cut}',
+	previousCut: 'Previous cut',
+	nextCut: 'Next cut',
+	captions: 'Captions',
+	animaticPosition: 'Cut {cut} ({position} of {total})',
+	animaticKeys: 'Space or K plays and pauses, Left and Right arrows go to the previous or next cut, comma and period step one frame, Home and End go to the start and the end.',
+	animaticCuts: 'Cuts',
+	animaticGoToCut: 'Go to cut {cut}, {duration}'
 });
 
 /** Japanese messages. */
@@ -2456,7 +2621,76 @@ export const ja: Messages = Object.freeze({
 		'pan-right': '右へパン',
 		'tilt-up': 'ティルトアップ',
 		'tilt-down': 'ティルトダウン'
-	})
+	}),
+	views: '表示',
+	viewDesign: 'デザイン',
+	viewBoard: 'ボード',
+	viewEkonte: '絵コンテ',
+	viewAnimatic: 'アニマティック',
+	timingMode: '尺の表記',
+	timingSeconds: '秒 (3.5s)',
+	timingSecFrames: '秒＋コマ (3+12)',
+	cutName: 'カット {cut}',
+	cutPicture: 'カット {cut} の画面',
+	pictureLoading: '描画中…',
+	pictureFailed: '画面なし',
+	reuseTag: '兼用',
+	shotSizes: Object.freeze({ EWS: '超ロング', WS: 'ロング', MLS: 'ミディアムロング', MS: 'ミディアム', MCU: 'バスト', CU: 'アップ', ECU: '大アップ', INSERT: 'インサート' }),
+	cameraAngles: Object.freeze({ eye: 'アイレベル', high: 'ハイアングル', low: 'ローアングル', birds_eye: '俯瞰', worms_eye: '仰角', dutch: 'ダッチアングル', ots: '肩越し', pov: '主観' }),
+	cameraMoves: Object.freeze({
+		static: 'FIX',
+		pan_left: '左パン',
+		pan_right: '右パン',
+		tilt_up: 'ティルトアップ',
+		tilt_down: 'ティルトダウン',
+		dolly_in: 'ドリーイン',
+		dolly_out: 'ドリーアウト',
+		truck_left: '左トラック',
+		truck_right: '右トラック',
+		zoom_in: 'ズームイン (T.U.)',
+		zoom_out: 'ズームアウト (T.B.)',
+		handheld: '手持ち',
+		follow: 'フォロー'
+	}),
+	boardTitle: 'ボード',
+	boardCuts: 'カット一覧',
+	boardSummary: '{count} カット · {duration}',
+	boardCard: 'カット {cut}: {name}、{duration}、{transition}',
+	boardKeys: '矢印キーでカット間を移動、Enter で選択、Alt と矢印キーでカットを前後に移動します。ドラッグでも並べ替えられます。',
+	moveCutEarlier: 'カットを前へ',
+	moveCutLater: 'カットを後ろへ',
+	cutMoved: 'カット {cut} を {total} 中 {position} 番目に移動しました。',
+	cutNumbering: 'カット番号',
+	renumberCuts: 'カット番号を振り直す',
+	keepCutNumbers: '既存の番号を保持',
+	cutsRenumbered: 'カット番号を振り直しました。',
+	cutsAlreadyNumbered: 'カット番号はすでに揃っています。',
+	ekonteTitle: '絵コンテ',
+	ekonteCaption: '絵コンテ (1 行 1 カット)',
+	colCut: 'カット',
+	colPicture: '画面',
+	colAction: '内容・カメラ',
+	colDialogue: 'セリフ・SE',
+	colTime: '秒数',
+	fieldAction: '内容',
+	fieldDialogue: 'セリフ',
+	fieldSound: '音 (SE / BGM)',
+	fieldTelop: 'テロップ',
+	cutDuration: '秒数',
+	fieldInCut: '{field}、カット {cut}',
+	durationInvalid: '3.5、3.5s、3+12 のように入力してください (0.2 秒から 10 分)。',
+	cutStart: '開始 {time}',
+	selectCut: 'カット {cut} を選択',
+	editRefused: '変更は保存されませんでした: {error}',
+	animaticTitle: 'アニマティック',
+	animaticPicture: 'アニマティック、カット {cut}',
+	previousCut: '前のカット',
+	nextCut: '次のカット',
+	captions: '字幕',
+	animaticPosition: 'カット {cut} ({total} 中 {position})',
+	animaticKeys: 'Space または K で再生と一時停止、左右の矢印キーで前後のカット、カンマとピリオドで 1 コマ送り、Home と End で先頭と末尾へ移動します。',
+	animaticCuts: 'カット一覧',
+	animaticGoToCut: 'カット {cut} へ移動、{duration}'
 });
 
 /** Brazilian Portuguese messages. */
@@ -3107,7 +3341,76 @@ export const ptBR: Messages = Object.freeze({
 		'pan-right': 'Panorâmica à direita',
 		'tilt-up': 'Inclinar para cima',
 		'tilt-down': 'Inclinar para baixo'
-	})
+	}),
+	views: 'Visualizações',
+	viewDesign: 'Design',
+	viewBoard: 'Quadro',
+	viewEkonte: 'Ekonte',
+	viewAnimatic: 'Animatic',
+	timingMode: 'Tempo',
+	timingSeconds: 'Segundos (3.5s)',
+	timingSecFrames: 'Segundos + quadros (3+12)',
+	cutName: 'Corte {cut}',
+	cutPicture: 'Imagem do corte {cut}',
+	pictureLoading: 'Desenhando…',
+	pictureFailed: 'Sem imagem',
+	reuseTag: 'Reuso',
+	shotSizes: Object.freeze({ EWS: 'Plano geral extremo', WS: 'Plano geral', MLS: 'Plano americano', MS: 'Plano médio', MCU: 'Meio primeiro plano', CU: 'Primeiro plano', ECU: 'Primeiríssimo plano', INSERT: 'Inserto' }),
+	cameraAngles: Object.freeze({ eye: 'Altura dos olhos', high: 'Plongée', low: 'Contra-plongée', birds_eye: 'Vista aérea', worms_eye: 'Vista de baixo', dutch: 'Ângulo holandês', ots: 'Sobre o ombro', pov: 'Ponto de vista' }),
+	cameraMoves: Object.freeze({
+		static: 'Fixa',
+		pan_left: 'Pan para a esquerda',
+		pan_right: 'Pan para a direita',
+		tilt_up: 'Tilt para cima',
+		tilt_down: 'Tilt para baixo',
+		dolly_in: 'Dolly in',
+		dolly_out: 'Dolly out',
+		truck_left: 'Travelling para a esquerda',
+		truck_right: 'Travelling para a direita',
+		zoom_in: 'Zoom in',
+		zoom_out: 'Zoom out',
+		handheld: 'Câmera na mão',
+		follow: 'Acompanhamento'
+	}),
+	boardTitle: 'Quadro',
+	boardCuts: 'Cortes',
+	boardSummary: '{count, plural, one {# corte} other {# cortes}} · {duration}',
+	boardCard: 'Corte {cut}: {name}, {duration}, {transition}',
+	boardKeys: 'As setas passam de um corte a outro, Enter seleciona, Alt com uma seta move o corte para antes ou depois. Também é possível arrastar os cortes.',
+	moveCutEarlier: 'Mover corte para antes',
+	moveCutLater: 'Mover corte para depois',
+	cutMoved: 'Corte {cut} movido para a posição {position} de {total}.',
+	cutNumbering: 'Números dos cortes',
+	renumberCuts: 'Renumerar cortes',
+	keepCutNumbers: 'Manter números definidos',
+	cutsRenumbered: 'Cortes renumerados.',
+	cutsAlreadyNumbered: 'Os números dos cortes já estão em ordem.',
+	ekonteTitle: 'Ekonte',
+	ekonteCaption: 'Folha de ekonte, uma linha por corte',
+	colCut: 'Corte',
+	colPicture: 'Imagem',
+	colAction: 'Ação / câmera',
+	colDialogue: 'Diálogo / som',
+	colTime: 'Tempo',
+	fieldAction: 'Ação',
+	fieldDialogue: 'Diálogo',
+	fieldSound: 'Som (SE / BGM)',
+	fieldTelop: 'Letreiro',
+	cutDuration: 'Duração',
+	fieldInCut: '{field}, corte {cut}',
+	durationInvalid: 'Digite uma duração como 3,5, 3.5s ou 3+12 (de 0,2 s a 10 min).',
+	cutStart: 'Começa em {time}',
+	selectCut: 'Selecionar corte {cut}',
+	editRefused: 'A alteração não foi salva: {error}',
+	animaticTitle: 'Animatic',
+	animaticPicture: 'Animatic, corte {cut}',
+	previousCut: 'Corte anterior',
+	nextCut: 'Próximo corte',
+	captions: 'Legendas',
+	animaticPosition: 'Corte {cut} ({position} de {total})',
+	animaticKeys: 'Espaço ou K reproduz e pausa, as setas para a esquerda e a direita vão ao corte anterior ou ao próximo, vírgula e ponto avançam um quadro, Home e End vão ao início e ao fim.',
+	animaticCuts: 'Cortes',
+	animaticGoToCut: 'Ir para o corte {cut}, {duration}'
 });
 
 /** The shipped dictionaries by BCP 47 tag. */
@@ -3115,7 +3418,7 @@ export const locales: Readonly<Record<'en' | 'ja' | 'pt-BR', Messages>> = Object
 
 /**
  * Merge overrides onto a base dictionary (default {@link en}). The records
- * (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`, `proceduralPresets`, `proceduralParams`, `proceduralOptions`, `effectPhases`, `effectPresets`, `cameraPresets`) are merged key by key; `undefined` values are ignored.
+ * (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`, `proceduralPresets`, `proceduralParams`, `proceduralOptions`, `effectPhases`, `effectPresets`, `cameraPresets`, `shotSizes`, `cameraAngles`, `cameraMoves`) are merged key by key; `undefined` values are ignored.
  */
 export function resolveMessages(overrides?: MessageOverrides, base: Messages = en): Messages {
 	if (!overrides) return base;

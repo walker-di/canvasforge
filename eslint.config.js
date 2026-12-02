@@ -57,6 +57,8 @@ export const RENDERER_PACKAGES = Object.freeze(['pixi.js', 'pixi-*', '@pixi/*', 
  * - `core` keeps a deny-list rather than an allow-list for third-party code,
  *   because its declared dependencies (zod, immer, fflate) are already
  *   policed by the package.json check.
+ * - `storyboard` (CF-501) is headless like `core`: the same deny-list keeps renderers and UI frameworks out,
+ *   so its helpers run in Node, Workers and the render server; the Board, Ekonte and Animatic views live in the bindings.
  * @type {Readonly<Record<string, PackageRule>>}
  */
 export const DEPENDENCY_GRAPH = Object.freeze({
@@ -68,7 +70,7 @@ export const DEPENDENCY_GRAPH = Object.freeze({
 	'exporter-svg': { workspace: ['core'], node: false, externals: ['opentype.js', 'fflate'] },
 	'exporter-pdf': { workspace: ['core', 'exporter-svg'], node: false, externals: ['jspdf', 'svg2pdf.js'] },
 	'exporter-hyperframes': { workspace: ['core'], node: false },
-	storyboard: { workspace: ['core'], node: false },
+	storyboard: { workspace: ['core'], node: false, forbidden: [...RENDERER_PACKAGES, ...DOM_ONLY_PACKAGES] },
 	editor: { workspace: ['core', 'renderer-pixi', 'interaction', 'video', 'renderer-3d', 'exporter-hyperframes'], node: false },
 	svelte: { workspace: ['editor', 'storyboard'], node: false, externals: ['svelte'] },
 	react: { workspace: ['editor', 'storyboard'], node: false, externals: ['react', 'react-dom'] },

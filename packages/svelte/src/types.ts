@@ -10,3 +10,9 @@ export type StudioTheme = 'light' | 'dark' | 'auto';
  * `interaction.announce` defaults to `false` here.
  */
 export type StudioEditorOptions = Omit<EditorOptions, 'document' | 'assets' | 'fonts' | 'mount' | 'messages'>;
+
+/** What `<Studio>` shows (CF-501): the editor, or one of the storyboard views. */
+export type StudioView = 'design' | 'board' | 'ekonte' | 'animatic';
+
+/** Every {@link StudioView}, in the order of the Studio's view switcher. */
+export const STUDIO_VIEWS: readonly StudioView[] = Object.freeze(['design', 'board', 'ekonte', 'animatic']);

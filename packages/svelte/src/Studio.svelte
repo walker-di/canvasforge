@@ -92,6 +92,10 @@ to undo/redo (always with `history: 'external'`).
 	import SceneStrip from './SceneStrip.svelte';
 	import Timeline from './Timeline.svelte';
 	import Stage from './Stage.svelte';
+	import AnimaticPlayer from './AnimaticPlayer.svelte';
+	import BoardView from './BoardView.svelte';
+	import EkonteView from './EkonteView.svelte';
+	import type { TimingMode } from '@canvasforge/storyboard';
 	import { formatMessage, resolveMessages, type MessageOverrides, type Messages } from './messages.js';
 	import { errorText, svgImportErrorText } from './import-errors.js';
 	import ElementsPanel from './ElementsPanel.svelte';
@@ -100,7 +104,7 @@ to undo/redo (always with `history: 'external'`).
 	import LayersPanel from './LayersPanel.svelte';
 	import TemplatesPanel from './TemplatesPanel.svelte';
 	import { sameDocument } from './same-document.js';
-	import type { StudioEditorOptions, StudioTheme } from './types.js';
+	import { STUDIO_VIEWS, type StudioEditorOptions, type StudioTheme, type StudioView } from './types.js';
 
 	interface Props {
 		/**
@@ -152,6 +156,15 @@ to undo/redo (always with `history: 'external'`).
 		timeline?: boolean;
 		/** Whether the timeline's tracks are open (bindable; its heading button opens and collapses them). Default `false` (collapsed, so the stage keeps its room). */
 		timelineOpen?: boolean;
+		/**
+		 * What the Studio shows (bindable, CF-501): `design` (default: the stage, panels, timeline and
+		 * scene strip), `board` (`BoardView`), `ekonte` (`EkonteView`) or `animatic` (`AnimaticPlayer`).
+		 */
+		view?: StudioView;
+		/** Show the view switcher (a tab list in the header). Default `true`. */
+		views?: boolean;
+		/** Duration notation of the storyboard views (bindable). Default `seconds`. */
+		timing?: TimingMode;
 	}
 
 	let {
@@ -168,13 +181,48 @@ to undo/redo (always with `history: 'external'`).
 		pageShortcuts = false,
 		panels = true,
 		timeline = true,
-		timelineOpen = $bindable(false)
+		timelineOpen = $bindable(false),
+		view = $bindable('design'),
+		views = true,
+		timing = $bindable('seconds')
 	}: Props = $props();
+
 
 	/** This instance's identity for {@link engagedStudio}. */
 	const token = {};
 
 	const m = $derived(resolveMessages(messages));
+	const viewLabel = $derived({ design: m.viewDesign, board: m.viewBoard, ekonte: m.viewEkonte, animatic: m.viewAnimatic } as const);
+	let viewTabs: HTMLDivElement | undefined = $state();
+
+	/** The view playback last ran under; any change of `view` pauses (see the effect below). */
+	let shownView: StudioView = untrack(() => view);
+	// Playback stops whenever the view changes, from the tabs or from outside through `bind:view` (a host's
+	// hash routing, Back/Forward), so a view never opens mid-play and no clock or music runs behind a view
+	// without a transport.
+	$effect.pre(() => {
+		const next = view;
+		if (next === shownView) return;
+		shownView = next;
+		untrack(() => editor?.pause());
+	});
+
+	/** Switch views from the tab list (the effect above pauses playback). */
+	function chooseView(next: StudioView, focus = false): void {
+		if (next !== view) {
+			editor?.pause();
+			view = next;
+		}
+		if (focus) void tick().then(() => viewTabs?.querySelector<HTMLButtonElement>(`[data-cf-view="${next}"]`)?.focus());
+	}
+
+	function onViewKeydown(event: KeyboardEvent): void {
+		const index = STUDIO_VIEWS.indexOf(view);
+		const to = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: STUDIO_VIEWS.length - 1 }[event.key];
+		if (to === undefined) return;
+		event.preventDefault();
+		chooseView(STUDIO_VIEWS[(to + STUDIO_VIEWS.length) % STUDIO_VIEWS.length]!, true);
+	}
 	let snapshot: EditorState | undefined = $state.raw();
 	let loadError: string | undefined = $state();
 	let status = $state('');
@@ -802,7 +850,8 @@ to undo/redo (always with `history: 'external'`).
 		// Unmodified keys (arrows, Delete/Backspace, Escape) reach it only from the stage or the page
 		// body: on another Studio control they belong to that control.
 		const onStage = target instanceof Node && current.overlay !== null && current.overlay.contains(target);
-		if ((onStage || onPage || event.ctrlKey || event.metaKey) && current.handleKeydown(event)) return;
+		// Only the Design view shows the stage selection; the other views never edit it from the keyboard.
+		if (view === 'design' && (onStage || onPage || event.ctrlKey || event.metaKey) && current.handleKeydown(event)) return;
 		const mod = event.ctrlKey || event.metaKey;
 		const key = event.key.toLowerCase();
 		let handled = true;
@@ -812,7 +861,9 @@ to undo/redo (always with `history: 'external'`).
 		} else if (mod && key === 'y' && !event.shiftKey) {
 			handled = current.redo();
 		} else if (!mod && event.key === ' ' && !activatesOnSpace(target)) {
-			current.togglePlay();
+			// Only views that show the picture and a transport play: Board and Ekonte have neither.
+			if (view === 'design' || view === 'animatic') current.togglePlay();
+			else handled = false;
 		} else if (!mod && event.key === 'PageUp') {
 			current.previousScene();
 		} else if (!mod && event.key === 'PageDown') {
@@ -829,6 +880,24 @@ to undo/redo (always with `history: 'external'`).
 <div class="cf-studio" data-cf-theme={theme} bind:this={root}>
 	<div class="cf-studio__header">
 		<svelte:element this={headingTag} class="cf-studio__title">{title}</svelte:element>
+		{#if views}
+			<div class="cf-studio__views" role="tablist" aria-label={m.views} bind:this={viewTabs}>
+				{#each STUDIO_VIEWS as item (item)}
+					<button
+						type="button"
+						role="tab"
+						id="{uid}-tab-{item}"
+						class="cf-studio__view-tab"
+						aria-selected={view === item}
+						aria-controls="{uid}-view"
+						tabindex={view === item ? 0 : -1}
+						data-cf-view={item}
+						onclick={() => chooseView(item)}
+						onkeydown={onViewKeydown}>{viewLabel[item]}</button
+					>
+				{/each}
+			</div>
+		{/if}
 		<div class="cf-studio__tools" role="group" aria-label={m.toolbar}>
 			<!-- While text is edited inline, Undo and Redo first end the session (committing it). -->
 			<button type="button" class="cf-studio__button" disabled={!snapshot?.canUndo && !snapshot?.textEditing} onclick={() => editor?.undo()}>{m.undo}</button>
@@ -862,6 +931,7 @@ to undo/redo (always with `history: 'external'`).
 				onchange={onSvgFile}
 			/>
 		</div>
+		{#if view === 'design'}
 		<div class="cf-studio__tools" role="group" aria-label={m.selectionActions}>
 			<button type="button" class="cf-studio__button" disabled={!canEditSelection || selection.length === 0} aria-keyshortcuts="Control+G Meta+G" onclick={(event) => runSelection({ type: 'group' }, event)}>{m.group}</button>
 			<button type="button" class="cf-studio__button" disabled={!canEditSelection || !canUngroup} aria-keyshortcuts="Control+Shift+G Meta+Shift+G" onclick={(event) => runSelection({ type: 'ungroup' }, event)}>{m.ungroup}</button>
@@ -992,6 +1062,7 @@ to undo/redo (always with `history: 'external'`).
 				onclick={() => editor?.camera.setView(snapshot?.stageView === 'camera' ? 'canvas' : 'camera')}>{m.cameraView}</button
 			>
 		</div>
+		{/if}
 		<!-- Two live regions: an export error never hides selection changes, and the end of an export
 		     does not re-announce an unchanged selection. -->
 		<div class="cf-studio__status"><span class="cf-studio__status-text" role="status" data-cf-status="document">{status}</span><span
@@ -1005,6 +1076,14 @@ to undo/redo (always with `history: 'external'`).
 	</div>
 	{#if editor}
 		<EditorProvider {editor}>
+			<div class="cf-studio__view" id="{uid}-view" role={views ? 'tabpanel' : undefined} aria-labelledby={views ? `${uid}-tab-${view}` : undefined} data-cf-current-view={view}>
+			{#if view === 'board'}
+				<BoardView {editor} {messages} headingLevel={sectionLevel} bind:timing onopen={() => chooseView('design')} />
+			{:else if view === 'ekonte'}
+				<EkonteView {editor} {messages} headingLevel={sectionLevel} bind:timing />
+			{:else if view === 'animatic'}
+				<AnimaticPlayer {editor} {messages} headingLevel={sectionLevel} bind:timing />
+			{:else}
 			<div class="cf-studio__body" class:cf-studio__body--panels={panels}>
 				{#if panels}
 					<div class="cf-studio__panel cf-studio__panel--left" data-cf-panel="left">
@@ -1029,6 +1108,8 @@ to undo/redo (always with `history: 'external'`).
 				{/if}
 				<PlaybackBar {editor} {messages} />
 				<SceneStrip {editor} {messages} />
+			</div>
+			{/if}
 			</div>
 		</EditorProvider>
 	{:else if loadError}
@@ -1380,6 +1461,46 @@ to undo/redo (always with `history: 'external'`).
 		.cf-studio__panel--right {
 			border-inline-start: 0;
 		}
+	}
+
+	/* The tab panel of the view switcher (CF-501): the design body and footer, or a storyboard view. */
+	.cf-studio__view {
+		display: flex;
+		flex-direction: column;
+		flex: 1 1 auto;
+		min-height: 0;
+		min-width: 0;
+	}
+
+	.cf-studio__views {
+		display: inline-flex;
+		gap: 2px;
+		padding: 2px;
+		border: 1px solid var(--cf-border);
+		border-radius: 8px;
+		background: var(--cf-bg);
+	}
+
+	.cf-studio__view-tab {
+		min-height: 28px;
+		padding: 2px 12px;
+		border: 0;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--cf-ink);
+		font: inherit;
+		cursor: pointer;
+	}
+
+	.cf-studio__view-tab[aria-selected='true'] {
+		background: var(--cf-accent);
+		color: var(--cf-on-accent);
+		font-weight: 600;
+	}
+
+	.cf-studio__view-tab:focus-visible {
+		outline: 3px solid var(--cf-focus);
+		outline-offset: 2px;
 	}
 
 	.cf-studio__main {

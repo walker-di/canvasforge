@@ -438,6 +438,19 @@ describe('export', () => {
 		const { editor } = await setup();
 		await expect(editor.export.png({ sceneId: 'nope' })).rejects.toMatchObject({ code: 'not_found' });
 		await expect(editor.export.png({ scale: 0 })).rejects.toThrow('scale');
+		await expect(editor.export.png({ atMs: -1 })).rejects.toThrow('atMs');
+		await expect(editor.export.png({ atMs: Number.NaN })).rejects.toThrow('atMs');
+	});
+
+	it('png draws a scene at atMs (CF-501), clamped to the scene duration', async () => {
+		const { editor, fake } = await setup(threeScenes());
+		editor.seek(1500);
+		await editor.whenIdle();
+		await editor.export.png({ sceneId: 's2', atMs: 250 });
+		expect(fake.calls.filter((call) => call.kind === 'renderScene').at(-1)).toEqual({ kind: 'renderScene', sceneId: 's2', localMs: 250, hideGuides: true, camera: true });
+		await editor.export.png({ sceneId: 's3', atMs: 99_999 });
+		const s3 = editor.getState().document.scenes.find((scene) => scene.id === 's3')!;
+		expect(fake.calls.filter((call) => call.kind === 'renderScene').at(-1)).toEqual({ kind: 'renderScene', sceneId: 's3', localMs: s3.durationMs, hideGuides: true, camera: true });
 	});
 
 	it('png of a scene with another size resizes for the export and back for the stage', async () => {

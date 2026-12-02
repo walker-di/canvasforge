@@ -196,3 +196,19 @@ export function cropScenes(): CFDocument {
 		audioTracks: []
 	};
 }
+
+/** Three 1-second storyboard cuts at 24 fps: "Wide" (no captions), "Close" (crossfade 400 ms in, telop + dialogue), "End" (slide in, telop). Synthetic copy. */
+export function storyboardScenes(): CFDocument {
+	const meta = (cutNumber: string, extra: Record<string, unknown> = {}) => ({ cutNumber, action: '', dialogue: '', sound: '', telop: '', ...extra });
+	return {
+		...twoScenes(),
+		id: 'board',
+		title: 'Storyboard test',
+		fps: 24,
+		scenes: [
+			scene('wide', 'Wide', '#d04040', { storyboard: meta('1', { shotSize: 'WS', cameraMove: 'pan_right', action: 'A field at dawn.' }) }),
+			scene('close', 'Close', '#4060d0', { transitionIn: { kind: 'crossfade', durationMs: 400 }, storyboard: meta('2', { shotSize: 'CU', action: 'She turns.', dialogue: 'Ready?', sound: 'SE: wind', telop: 'DAWN' }) }),
+			scene('end', 'End', '#40a060', { transitionIn: { kind: 'slide', direction: 'left', durationMs: 300 }, storyboard: meta('3', { telop: 'THE END', reuse: true }) })
+		]
+	};
+}

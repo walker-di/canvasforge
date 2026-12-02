@@ -12,6 +12,7 @@ const renderer3dSource = fileURLToPath(new URL('./packages/renderer-3d/src/index
 const exporterHyperframesSource = fileURLToPath(new URL('./packages/exporter-hyperframes/src/index.ts', import.meta.url));
 const exporterSvgSource = fileURLToPath(new URL('./packages/exporter-svg/src/index.ts', import.meta.url));
 const exporterPdfSource = fileURLToPath(new URL('./packages/exporter-pdf/src/index.ts', import.meta.url));
+const storyboardSource = fileURLToPath(new URL('./packages/storyboard/src/index.ts', import.meta.url));
 // Tests run against package sources, not the (possibly stale) dist builds.
 const alias = {
 	'@canvasforge/core': coreSource,
@@ -22,7 +23,8 @@ const alias = {
 	'@canvasforge/renderer-3d': renderer3dSource,
 	'@canvasforge/exporter-hyperframes': exporterHyperframesSource,
 	'@canvasforge/exporter-svg': exporterSvgSource,
-	'@canvasforge/exporter-pdf': exporterPdfSource
+	'@canvasforge/exporter-pdf': exporterPdfSource,
+	'@canvasforge/storyboard': storyboardSource
 };
 /**
  * Headless Chromium with software WebGL (SwiftShader), one provider per browser project. `webgpu` also
@@ -68,6 +70,7 @@ export default defineConfig({
 						'packages/editor/test/**/*.test.ts',
 						'packages/exporter-hyperframes/test/**/*.test.ts',
 						'packages/exporter-pdf/test/**/*.test.ts',
+						'packages/storyboard/test/**/*.test.ts',
 						'apps/studio/src/**/*.test.ts'
 					],
 					exclude: [...configDefaults.exclude, '**/*.browser.test.ts'],

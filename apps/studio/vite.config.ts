@@ -26,6 +26,8 @@ export default defineConfig({
 			{ find: /^@canvasforge\/renderer-3d$/, replacement: source('renderer-3d') },
 			{ find: /^@canvasforge\/exporter-svg$/, replacement: source('exporter-svg') },
 			{ find: /^@canvasforge\/svelte$/, replacement: source('svelte') },
+			// The headless storyboard helpers behind the Board, Ekonte and Animatic views (CF-501).
+			{ find: /^@canvasforge\/storyboard$/, replacement: source('storyboard') },
 			// jsPDF's optional dependencies (its html() and addSvgAsImage(), unused by exporter-pdf):
 			// a stub, so they are not bundled or shipped (see src/lib/jspdf-optional.ts).
 			{ find: /^(?:html2canvas|canvg|dompurify)$/, replacement: fileURLToPath(new URL('./src/lib/jspdf-optional.ts', import.meta.url)) }

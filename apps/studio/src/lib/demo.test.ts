@@ -176,3 +176,18 @@ describe('Studio demo PDF pages (CF-403 poster time)', () => {
 		expect(proceduralPrimitives(chart, posters.data!)).toEqual(proceduralPrimitives(chart, data.durationMs - 1));
 	});
 });
+
+describe('Studio demo storyboard (CF-501)', () => {
+	const document = demoDocument({ regular: 'inter-400.woff', bold: 'inter-700.woff' });
+
+	it('numbers every scene as a cut with notes for the Board, Ekonte and Animatic views', () => {
+		expect(document.scenes.map((scene) => scene.storyboard?.cutNumber)).toEqual(document.scenes.map((_, index) => String(index + 1)));
+		for (const scene of document.scenes) {
+			expect(scene.storyboard?.action.length, scene.id).toBeGreaterThan(0);
+			expect(scene.storyboard?.shotSize, scene.id).toBeDefined();
+		}
+		expect(document.scenes.some((scene) => scene.storyboard?.telop)).toBe(true);
+		expect(document.scenes.some((scene) => scene.storyboard?.dialogue)).toBe(true);
+		expect(parseDocument(document).ok).toBe(true);
+	});
+});

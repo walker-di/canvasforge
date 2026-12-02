@@ -198,11 +198,19 @@
         "pixi.js": "^8.23.0",
       },
     },
+    "packages/storyboard": {
+      "name": "@canvasforge/storyboard",
+      "version": "0.0.0",
+      "dependencies": {
+        "@canvasforge/core": "workspace:*",
+      },
+    },
     "packages/svelte": {
       "name": "@canvasforge/svelte",
       "version": "0.0.0",
       "dependencies": {
         "@canvasforge/editor": "workspace:*",
+        "@canvasforge/storyboard": "workspace:*",
       },
       "devDependencies": {
         "@sveltejs/package": "^3.0.3",
@@ -287,6 +295,8 @@
     "@canvasforge/renderer-3d": ["@canvasforge/renderer-3d@workspace:packages/renderer-3d"],
 
     "@canvasforge/renderer-pixi": ["@canvasforge/renderer-pixi@workspace:packages/renderer-pixi"],
+
+    "@canvasforge/storyboard": ["@canvasforge/storyboard@workspace:packages/storyboard"],
 
     "@canvasforge/studio": ["@canvasforge/studio@workspace:apps/studio"],
 

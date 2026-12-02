@@ -451,6 +451,12 @@ export interface PngExportOptions {
 	/** Default `'png'`. */
 	format?: 'png' | 'jpeg' | 'webp';
 	/**
+	 * Scene-local time to draw (ms, CF-501: storyboard pictures use core
+	 * `scenePosterMs`). Clamped to the scene's duration. Default: the playhead
+	 * for the active scene, 0 for the others.
+	 */
+	atMs?: number;
+	/**
 	 * Template values to draw (CF-209). Default: the stage's preview values
 	 * ({@link EditorState.templatePreview}), so the export shows what the
 	 * stage shows; `null` exports the template view (placeholders as
@@ -2914,6 +2920,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			if (destroyed) return Promise.reject(new Error('editor destroyed'));
 			const scale = opts.scale ?? 1;
 			if (!Number.isFinite(scale) || scale <= 0) return Promise.reject(new Error(`export.png: scale must be a finite number > 0, got ${scale}`));
+			if (opts.atMs !== undefined && (!Number.isFinite(opts.atMs) || opts.atMs < 0)) return Promise.reject(new Error(`export.png: atMs must be a finite number >= 0, got ${opts.atMs}`));
 			const sceneId = opts.sceneId ?? activeSceneId;
 			let values: TemplateValues | null;
 			try {
@@ -2927,7 +2934,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				const index = requireSceneIndex(doc, sceneId);
 				const scene = doc.scenes[index] as Scene;
 				resizeRenderer(sceneSize(doc, scene));
-				const localMs = scene.id === activeSceneId ? sceneLocalMs : 0;
+				const localMs = opts.atMs !== undefined ? Math.min(opts.atMs, scene.durationMs) : scene.id === activeSceneId ? sceneLocalMs : 0;
 				if (documentHasVideo(doc)) await ensureMedia();
 				if (documentHasModel3d(doc)) await ensureModel3d();
 				if (destroyed) throw new Error('editor destroyed');
