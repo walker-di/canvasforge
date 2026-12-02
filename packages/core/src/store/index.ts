@@ -88,3 +88,4 @@ export {
 	updateVariable,
 	variableNameIssue
 } from './variables.js';
+export { removeCameraKeyframe, setCamera, setCameraEasing, setCameraKeyframe, type CameraCommandOptions } from './camera.js';

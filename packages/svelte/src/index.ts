@@ -1,5 +1,6 @@
 // Public API of @canvasforge/svelte (plan section 2.11, CF-107). UI bindings may import only
 // @canvasforge/editor and @canvasforge/storyboard (plan section 2.1).
+export { default as CameraFrame } from './CameraFrame.svelte';
 export { default as ColorField } from './ColorField.svelte';
 export { default as EasingEditor } from './EasingEditor.svelte';
 export { default as EditorProvider } from './EditorProvider.svelte';

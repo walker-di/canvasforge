@@ -276,11 +276,13 @@ describe('<Studio> stage editing (CF-201)', () => {
 
 	it('works from the keyboard alone: Tab into the stage, Ctrl+A, arrows, Escape', async () => {
 		const editor = await renderStudio();
-		// The last enabled header control is the "Snap to guides" toggle; the stage follows it.
+		// The last enabled header controls are the "Snap to guides" and "Camera view" (CF-309) toggles.
 		// "Import SVG" (CF-206) ends the document group; its file input is out of the tab order.
 		page.getByRole('button', { name: 'Import SVG' }).element().focus();
 		await userEvent.tab();
 		expect(document.activeElement).toBe(page.getByRole('button', { name: 'Snap to guides' }).element());
+		await userEvent.tab();
+		expect(document.activeElement).toBe(page.getByRole('button', { name: 'Camera view' }).element());
 		// The Elements, Layers (CF-208) and Templates (CF-209) panels come next; the stage follows the
 		// Templates panel's last control, Add variable.
 		await userEvent.tab();

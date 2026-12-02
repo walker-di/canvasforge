@@ -8,7 +8,9 @@ a dialog with MP4 / WebM, progress and Cancel, downloading `<title>.mp4` or
 `.webm` of the whole document; see `ExportVideo`), then Group, Ungroup and Delete for the stage selection, a "Crop"
 toggle (`aria-pressed`, crop mode for one selected image or video, CF-203)
 and "Reset crop", a "Snap to
-guides" toggle (`aria-pressed`, smart guides on stage drags), a text
+guides" toggle (`aria-pressed`, smart guides on stage drags), a "Camera
+view" toggle (`aria-pressed`, CF-309: the stage previews the active scene
+through its camera, view-only; playback and exports always use the camera), a text
 formatting group shown while text elements are selected or one is edited
 inline (CF-204: Bold, Italic, Underline, Strikethrough and Highlight
 toggles with `aria-pressed`, `mixed` when only part of the text has it;
@@ -868,6 +870,14 @@ to undo/redo (always with `history: 'external'`).
 				aria-pressed={snapping}
 				disabled={!canEditSelection}
 				onclick={() => editor?.setSnapping(!snapping)}>{m.snapToGuides}</button
+			>
+			<button
+				type="button"
+				class="cf-studio__button cf-studio__toggle"
+				aria-pressed={snapshot?.stageView === 'camera'}
+				disabled={!editor || (snapshot?.playing ?? false)}
+				data-cf-camera-view=""
+				onclick={() => editor?.camera.setView(snapshot?.stageView === 'camera' ? 'canvas' : 'camera')}>{m.cameraView}</button
 			>
 		</div>
 		<!-- Two live regions: an export error never hides selection changes, and the end of an export

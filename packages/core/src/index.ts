@@ -141,6 +141,28 @@ export {
 	type MigrationStep
 } from './migrate.js';
 export {
+	CAMERA_EPSILON,
+	CAMERA_PRESETS,
+	CAMERA_PRESET_EASING,
+	CAMERA_PRESET_SCALE,
+	MIN_CAMERA_SIZE,
+	cameraKeyframes,
+	cameraPresetForMove,
+	cameraPresetKeyframes,
+	cameraPresetRects,
+	cameraRectIssue,
+	cameraValueIssue,
+	clampCameraRect,
+	isCameraPreset,
+	planCameraDrag,
+	roundCameraRect,
+	sameCameraRect,
+	sceneCameraRect,
+	type CameraDragOptions,
+	type CameraHandle,
+	type CameraPreset
+} from './camera.js';
+export {
 	createTimelineClock,
 	type ClockMode,
 	type FrameScheduler,

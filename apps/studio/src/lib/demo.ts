@@ -1,4 +1,4 @@
-import type { CFDocument, EffectRef, Node, ProceduralNode, Scene, TextRun } from '@canvasforge/editor';
+import { cameraPresetKeyframes, type CFDocument, type EffectRef, type Node, type ProceduralNode, type Scene, type TextRun } from '@canvasforge/editor';
 import { DEMO_GREEN_SCREEN_HEIGHT, DEMO_GREEN_SCREEN_KEY, DEMO_GREEN_SCREEN_WIDTH } from './demo-greenscreen.js';
 import { DEMO_PHOTO_HEIGHT, DEMO_PHOTO_WIDTH } from './demo-photo.js';
 
@@ -21,6 +21,10 @@ export const DEMO_AUDIO_DURATION_MS = 24000;
 
 /** Asset id of the demo 3D model (CF-308): `demo-model.glb`, made by `scripts/gen-demo-model.ts`; the page gives its URL to the asset loader. */
 export const DEMO_MODEL_ASSET = 'demo-model';
+
+/** The SVG scene's camera push-in (CF-309): from the whole scene to its middle 90 %, over the scene's 3 s. */
+export const DEMO_CAMERA_PUSH_SCALE = 0.9;
+export const DEMO_CAMERA_PUSH_MS = 3000;
 
 /** Asset id of the vector SVG icon (inline markup, drawn as vector shapes). */
 export const DEMO_ICON_ASSET = 'demo-svg-icon';
@@ -136,7 +140,9 @@ function scene(id: string, name: string, background: string, children: Node[], e
  * not drawn; select the picture and use Release mask to see it). Scene 4
  * shows SVG (CF-206), all inline: a rocket icon drawn as vectors, the same
  * icon recoloured (select it to see its colours in the header), and a badge
- * with SVG text and a filter that is drawn as a texture. Scene 5 plays a
+ * with SVG text and a filter that is drawn as a texture; its scene camera
+ * (CF-309) pushes in slightly, from the whole scene to the middle 90 %
+ * (select the scene to see the frame, or turn on Camera view). Scene 5 plays a
  * looping synthetic video (CF-303, `demo-video.webm` from
  * `scripts/gen-demo-video.ts`): frame-exact while paused or scrubbing, a
  * `<video>` element while playing; the clip itself is silent. A quiet
@@ -341,7 +347,11 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 					svg('svg-badge', 'SVG badge', DEMO_BADGE_ASSET, 'texture', 840, 200, 320, 160),
 					text('svg-caption', 'SVG icons as vectors or textures, recoloured per element', 140, 560, 1000, 40, 700, '#ffffff', 'center')
 				],
-				{ transitionIn: { kind: 'wipe', direction: 'diagonal', durationMs: 700 } }
+				{
+					transitionIn: { kind: 'wipe', direction: 'diagonal', durationMs: 700 },
+					// A subtle camera push-in (CF-309): from the whole scene to the middle 90 % over the scene.
+					camera: { rect: { keyframes: cameraPresetKeyframes('push-in', DEMO_CAMERA_PUSH_MS, { scale: DEMO_CAMERA_PUSH_SCALE }) } }
+				}
 			),
 			scene(
 				'timeline',

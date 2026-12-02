@@ -4,7 +4,11 @@ Inspector (CF-208): the properties of the stage selection, or of the active
 scene and the document when nothing is selected.
 
 - Nothing selected: scene name, duration, background, own canvas size and
-  transition in; document title, size, frame rate and background.
+  transition in; the scene's virtual camera (CF-309: on / off, x, y, width
+  and height in percent of the scene with keyframe buttons for the frame,
+  "Keep scene aspect", a camera move preset with Apply, "Apply storyboard
+  move" when the scene's storyboard names one, "Reset camera"); document
+  title, size, frame rate and background.
 - Elements: name, shown, locked, opacity and blend mode; transform (x, y,
   width, height, scale, rotation, skew, anchor); then by type: shape
   (corner radius, points, inner ratio), fill (none, solid colour with
@@ -134,7 +138,12 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		type Scene,
 		type Transition,
 		type ValueFieldKey,
-		type ValueFields
+		type ValueFields,
+		CAMERA_PRESETS,
+		cameraKeyframes,
+		sceneCameraRect,
+		type CameraPreset,
+		type NormRect
 	} from '@canvasforge/editor';
 	import { tick, untrack } from 'svelte';
 	import ColorField from './ColorField.svelte';
@@ -331,6 +340,62 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 
 	function mixedLabel(label: string): string {
 		return formatMessage(m.mixedField, { label });
+	}
+
+	// Scene camera (CF-309) ---------------------------------------------------
+
+	const cameraOn = $derived(scene?.camera !== undefined);
+	const cameraAnimated = $derived(scene ? cameraKeyframes(scene).length > 0 : false);
+	/** The camera rect shown: at the playhead when keyframed (0 otherwise, so playback recomputes nothing). */
+	const cameraRect = $derived(scene ? sceneCameraRect(scene, cameraAnimated ? localMs : 0) : undefined);
+	const cameraKeyHere = $derived(scene !== undefined && navMs >= 0 && cameraKeyframes(scene).some((frame) => frame.atMs === navMs));
+	let cameraKeepAspect = $state(true);
+	let cameraPresetChoice: CameraPreset | '' = $state('');
+	const storyboardPreset = $derived.by(() => {
+		void scene;
+		return editor.camera.storyboardPreset();
+	});
+
+	function setCameraField(key: keyof NormRect, label: string, value: number): void {
+		const current = editor.camera.rect();
+		const next = { ...current, [key]: value };
+		if (cameraKeepAspect && (key === 'w' || key === 'h')) {
+			// The other side follows, keeping the frame's ratio (the scene aspect for a square rect).
+			if (key === 'w') next.h = (value * current.h) / current.w;
+			else next.w = (value * current.w) / current.h;
+		}
+		let stored: NormRect | undefined;
+		run(() => (stored = editor.camera.setRect(next)));
+		// The frame stays inside the scene (x <= 100 % - width, ...): say so when the typed value was moved.
+		if (stored && Math.abs(stored[key] - value) > 1e-6) {
+			status = formatMessage(m.cameraClamped, { label, value: Math.round(stored[key] * 1e4) / 100 });
+		}
+	}
+
+	function setCameraOn(on: boolean): void {
+		run(() => (on ? editor.camera.enable() : editor.camera.disable()));
+	}
+
+	const cameraFields = $derived<readonly (readonly [keyof NormRect, string])[]>([
+		['x', m.cameraX],
+		['y', m.cameraY],
+		['w', m.cameraWidth],
+		['h', m.cameraHeight]
+	]);
+
+	function applyCameraPreset(preset: CameraPreset | null): void {
+		if (preset === null) return;
+		try {
+			editor.camera.applyPreset(preset);
+			status = formatMessage(m.cameraPresetApplied, { preset: m.cameraPresets[preset] });
+		} catch (error) {
+			status = formatMessage(m.editFailed, { error: error instanceof Error ? error.message : String(error) });
+		}
+	}
+
+	function seekCameraKeyframe(direction: 1 | -1): void {
+		if (editor.camera.seekKeyframe(direction) === null) status = m.timelineNoKeyframes;
+		else status = '';
 	}
 
 	// Scene and document -----------------------------------------------------
@@ -1008,6 +1073,72 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 							</select>
 						</label>
 					{/if}
+				</div>
+			</section>
+		{/if}
+		{#if scene}
+			{@const keyframedHint = cameraAnimated ? `${uid}-keyframed` : undefined}
+			<section class="cf-inspector__section" aria-labelledby="{uid}-camera" data-cf-section="camera">
+				{@render section(m.cameraSection, 'camera')}
+				<div class="cf-inspector__grid">
+					{@render checkbox(m.cameraEnable, cameraOn, playing, setCameraOn)}
+					{#if cameraOn && cameraRect}
+						{#each cameraFields as [key, label] (key)}
+							<NumberField
+								{label}
+								value={Math.round(cameraRect[key] * 1e4) / 1e4}
+								min={key === 'w' || key === 'h' ? 0.05 : 0}
+								max={1}
+								step={0.01}
+								display={100}
+								disabled={playing}
+								mixedText={m.mixed}
+								invalidText={invalidText(label)}
+								keyframed={cameraAnimated}
+								keyframedLabel={formatMessage(m.keyframedField, { label })}
+								describedby={[keyframedHint, `${uid}-camera-hint`].filter(Boolean).join(' ')}
+								oncommit={(value) => setCameraField(key, label, value)}
+							/>
+						{/each}
+						<div class="cf-inspector__keynav cf-inspector__field--wide" data-cf-keynav="camera">
+							<button type="button" class="cf-inspector__keynav-button" aria-label={formatMessage(m.keyframePrevious, { label: m.cameraFrame })} disabled={!cameraAnimated} onclick={() => seekCameraKeyframe(-1)}
+								><span aria-hidden="true">◀</span></button
+							>
+							<button
+								type="button"
+								class="cf-inspector__keynav-button"
+								aria-label={formatMessage(m.keyframeToggle, { label: m.cameraFrame })}
+								aria-pressed={cameraKeyHere}
+								disabled={playing}
+								data-cf-keyframe-toggle="camera"
+								onclick={() => run(() => editor.camera.toggleKeyframe())}><span aria-hidden="true">◆</span></button
+							>
+							<button type="button" class="cf-inspector__keynav-button" aria-label={formatMessage(m.keyframeNext, { label: m.cameraFrame })} disabled={!cameraAnimated} onclick={() => seekCameraKeyframe(1)}
+								><span aria-hidden="true">▶</span></button
+							>
+						</div>
+						{@render checkbox(m.cameraKeepAspect, cameraKeepAspect, playing, (on) => (cameraKeepAspect = on))}
+						{#if Math.abs(cameraRect.w - cameraRect.h) > 1e-6}<p class="cf-inspector__note cf-inspector__field--wide" data-cf-camera-stretched="">{m.cameraStretched}</p>{/if}
+						<p id="{uid}-camera-hint" class="cf-inspector__note cf-inspector__field--wide">{m.cameraHint}</p>
+					{/if}
+					<label class="cf-inspector__field">
+						<span class="cf-inspector__label">{m.cameraPreset}</span>
+						<select class="cf-inspector__select" disabled={playing} value={cameraPresetChoice} data-cf-camera-preset="" onchange={(event) => (cameraPresetChoice = (event.currentTarget as HTMLSelectElement).value as CameraPreset | '')}>
+							<option value="" disabled>{m.cameraPresetChoose}</option>
+							{#each CAMERA_PRESETS as preset (preset)}<option value={preset}>{m.cameraPresets[preset]}</option>{/each}
+						</select>
+					</label>
+					<div class="cf-inspector__actions cf-inspector__field--wide">
+						<button type="button" class="cf-inspector__button" disabled={playing || cameraPresetChoice === ''} data-cf-camera-apply="" onclick={() => applyCameraPreset(cameraPresetChoice === '' ? null : cameraPresetChoice)}>{m.cameraApplyPreset}</button>
+						{#if storyboardPreset !== null}
+							<button type="button" class="cf-inspector__button" disabled={playing} data-cf-camera-storyboard="" onclick={() => applyCameraPreset(storyboardPreset)}
+								>{formatMessage(m.cameraApplyStoryboard, { move: m.cameraPresets[storyboardPreset] })}</button
+							>
+						{/if}
+						{#if cameraOn}
+							<button type="button" class="cf-inspector__button" disabled={playing} data-cf-camera-reset="" onclick={() => run(() => editor.camera.reset())}>{m.cameraReset}</button>
+						{/if}
+					</div>
 				</div>
 			</section>
 		{/if}

@@ -31,8 +31,22 @@ export {
 	type TimelineDragResult,
 	type TimelineDragSpec,
 	type EditorTimeline,
+	type EditorCamera,
+	type CameraDrag,
+	type CameraDragHandle,
+	type CameraDragUpdateOptions,
 	type VideoExportOptions
 } from './editor.js';
+export {
+	CAMERA_NUDGE_STEP,
+	CAMERA_NUDGE_STEP_LARGE,
+	CAMERA_SNAP_PX,
+	adjacentCameraKeyframe,
+	cameraKeyframeAt,
+	cameraValueWithRect,
+	snapCameraCentre,
+	type StageView
+} from './camera.js';
 export {
 	KEYFRAME_PROPERTIES,
 	TIMELINE_SNAP_PX,
@@ -311,7 +325,18 @@ export {
 	type TimelineClock,
 	type TimelineSegment,
 	type Transition,
-	type ValidationIssue
+	type ValidationIssue,
+	CAMERA_PRESETS,
+	CAMERA_PRESET_SCALE,
+	MIN_CAMERA_SIZE,
+	cameraKeyframes,
+	cameraPresetForMove,
+	cameraPresetKeyframes,
+	clampCameraRect,
+	planCameraDrag,
+	sceneCameraRect,
+	type CameraHandle,
+	type CameraPreset
 } from '@canvasforge/core';
 export {
 	RELEASE_MASK_LABEL,

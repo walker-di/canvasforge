@@ -4,7 +4,7 @@
  * scenes whose backgrounds differ visibly, so the edge is seen even where no
  * content crosses it.
  */
-import { effectIssues, parseDocument, resolveAudioSchedule } from '@canvasforge/editor';
+import { effectIssues, parseDocument, resolveAudioSchedule, sceneCameraRect } from '@canvasforge/editor';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEMO_AUDIO_ASSET, DEMO_MODEL_ASSET, DEMO_VIDEO_ASSET, demoDocument } from './demo.js';
@@ -136,5 +136,27 @@ describe('Studio demo 3D (CF-308)', () => {
 		expect(bytes.length).toBeLessThanOrEqual(16 * 1024);
 		expect(bytes.readUInt32LE(0)).toBe(0x46546c67);
 		expect(bytes.includes(Buffer.from('"Orbit"'))).toBe(true);
+	});
+});
+
+describe('Studio demo camera (CF-309)', () => {
+	const document = demoDocument({ regular: 'inter-400.woff2', bold: 'inter-700.woff2' });
+
+	it('pushes the SVG scene camera in subtly without changing the demo length', () => {
+		expect(() => parseDocument(JSON.parse(JSON.stringify(document)))).not.toThrow();
+		const withCamera = document.scenes.filter((item) => item.camera !== undefined);
+		expect(withCamera.map((item) => item.id)).toEqual(['svg']);
+		const scene = withCamera[0]!;
+		expect(sceneCameraRect(scene, 0)).toEqual({ x: 0, y: 0, w: 1, h: 1 });
+		const end = sceneCameraRect(scene, scene.durationMs);
+		expect(end.w).toBeCloseTo(0.9, 6);
+		expect(end.h).toBeCloseTo(0.9, 6);
+		expect(end.x).toBeCloseTo(0.05, 6);
+		expect(end.y).toBeCloseTo(0.05, 6);
+		// Eased: halfway through, the frame is between the two.
+		const mid = sceneCameraRect(scene, scene.durationMs / 2);
+		expect(mid.w).toBeLessThan(1);
+		expect(mid.w).toBeGreaterThan(0.9);
+		expect(document.scenes.reduce((total, item) => total + item.durationMs, 0)).toBe(24000);
 	});
 });

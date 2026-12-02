@@ -10,12 +10,17 @@ still has it on screen). The overlay is focusable, so Tab reaches the stage
 for keyboard editing; its focus ring is drawn outside the canvas, on the
 stage backdrop, so scene colours never hide it.
 
+The scene camera (CF-309) is drawn over the canvas while editing in the
+canvas view (see `CameraFrame`); in the camera view (`editor.camera.setView`)
+the stage shows the output through the camera, view-only, with a note.
+
 Give the stage a size (it fills its flex or grid parent: `min-height: 0`
 on a flex column is enough). A stage sized by its content would grow with
 the canvas.
 -->
 <script lang="ts">
 	import type { Editor, EditorZoom } from '@canvasforge/editor';
+	import CameraFrame from './CameraFrame.svelte';
 	import { formatMessage, resolveMessages, type MessageOverrides } from './messages.js';
 
 	interface Props {
@@ -30,6 +35,8 @@ the canvas.
 	const { editor, zoom = 'fit', messages }: Props = $props();
 
 	let host: HTMLDivElement | undefined = $state();
+	/** The editor's overlay once mounted (the camera frame goes into it). */
+	let overlay: HTMLElement | null = $state(null);
 	const m = $derived(resolveMessages(messages));
 	const scene = $derived($editor.document.scenes[$editor.activeSceneIndex]);
 	const sceneName = $derived(scene?.name || formatMessage(m.untitledScene, { number: $editor.activeSceneIndex + 1 }));
@@ -39,7 +46,9 @@ the canvas.
 		const target = host;
 		if (!target) return;
 		editor.mount(target);
+		overlay = editor.overlay;
 		return () => {
+			overlay = null;
 			// The editor may already be destroyed (unmount is safe then) or mounted elsewhere.
 			if (editor.canvas.parentElement === target) editor.unmount();
 		};
@@ -52,6 +61,12 @@ the canvas.
 
 <div class="cf-stage" role="group" aria-label={formatMessage(m.stage, { scene: sceneName })}>
 	<div class="cf-stage__mount" class:cf-stage__mount--scroll={scrollable} bind:this={host}></div>
+	{#if overlay}
+		<CameraFrame {editor} {overlay} {m} />
+	{/if}
+	{#if $editor.stageView === 'camera' && !$editor.playing}
+		<p class="cf-stage__note" data-cf-camera-view-note="">{m.cameraViewNote}</p>
+	{/if}
 </div>
 
 <style>
@@ -85,6 +100,24 @@ the canvas.
 		   it contrasts with the theme's stage colours, not with whatever the scene shows. */
 		outline: 3px solid var(--cf-focus, #1a5fd1);
 		outline-offset: 3px;
+	}
+
+	.cf-stage__note {
+		position: absolute;
+		top: 6px;
+		left: 50%;
+		z-index: 1;
+		max-width: calc(100% - 16px);
+		margin: 0;
+		padding: 2px 10px;
+		transform: translateX(-50%);
+		border-radius: 4px;
+		background: #111318;
+		color: #ffffff;
+		font-size: 0.75rem;
+		line-height: 1.4;
+		text-align: center;
+		pointer-events: none;
 	}
 
 	.cf-stage__mount :global(canvas) {

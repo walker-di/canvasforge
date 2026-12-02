@@ -295,7 +295,7 @@ describe('Inspector', () => {
 	it('shows scene and document fields with nothing selected', async () => {
 		const editor = await renderStudio();
 		const inspector = host.querySelector('[data-cf-inspector]')!;
-		expect([...inspector.querySelectorAll('[data-cf-section]')].map((item) => item.getAttribute('data-cf-section'))).toEqual(['scene', 'document']);
+		expect([...inspector.querySelectorAll('[data-cf-section]')].map((item) => item.getAttribute('data-cf-section'))).toEqual(['scene', 'camera', 'document']);
 		await commit(field('Duration (ms)'), '2500');
 		expect(editor.getState().document.scenes[0]!.durationMs).toBe(2500);
 		const title = page.getByRole('textbox', { name: 'Title', exact: true }).element() as HTMLInputElement;

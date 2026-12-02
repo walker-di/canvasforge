@@ -93,7 +93,24 @@ import {
 	type TextStylePatch,
 	type TextStyleState,
 	type TextToggle,
-	type TimelineClock
+	type TimelineClock,
+	type Animatable,
+	cameraKeyframes,
+	cameraPresetForMove,
+	cameraPresetKeyframes,
+	clampCameraRect,
+	planCameraDrag,
+	removeCameraKeyframe as coreRemoveCameraKeyframe,
+	sameCameraRect,
+	sceneCameraRect,
+	setCamera as coreSetCamera,
+	setCameraEasing as coreSetCameraEasing,
+	FULL_NORM_RECT,
+	MIN_CAMERA_SIZE,
+	type CameraHandle,
+	type CameraPreset,
+	type Keyframe,
+	type NormRect
 } from '@canvasforge/core';
 import {
 	createInteraction,
@@ -131,6 +148,7 @@ import type { Model3dBridgeApi, Model3dInfo, Model3dWarning } from '@canvasforge
 import { SessionVideos, createGestureAudioContext, documentHasMedia, documentHasVideo, loadMediaModule, type GestureAudioContext, type MediaModule, type MediaModuleLoader } from './media.js';
 import type { AudioPlayer, ExportVideoOptions, LoudnessOptions, MediaPipeline, PlayerAudioContext, VideoExportCapability, VideoExportFormat, VideoExportLimits, VideoExportPlan, VideoExportProgress } from '@canvasforge/video';
 import { insertionLayer, layerHasLocks, type TreeMove } from './panels.js';
+import { adjacentCameraKeyframe, cameraKeyframeAt, cameraValueWithRect, snapCameraCentre, type StageView } from './camera.js';
 import { lockedNodeIds } from './inspector.js';
 import { fileStem, readSvgSource, withDataUrlAssets } from './svg.js';
 import {
@@ -229,6 +247,13 @@ export interface EditorState {
 	 * stage shows the template itself. See {@link Editor.setTemplatePreview}.
 	 */
 	readonly templatePreview: TemplateValues | null;
+	/**
+	 * What the stage draws while editing (CF-309): `canvas` (default) the
+	 * whole scene canvas, `camera` the active scene through its camera (view
+	 * only: the stage interaction is off, as while playing). Playback and
+	 * exports always use the camera. See {@link EditorCamera.setView}.
+	 */
+	readonly stageView: StageView;
 	/**
 	 * Whether {@link EditorExport.video} is running (CF-305): playback is
 	 * paused and `play()` does nothing until it ends. Edits stay possible; the
@@ -412,6 +437,8 @@ export interface SvgExportInput {
 	sceneId: string;
 	/** Scene-local time: the playhead for the active scene, 0 for the others (as `export.png`). */
 	localMs: number;
+	/** Always `true`: exports draw the scene through its camera rect (CF-309; exporter-svg `camera`). */
+	camera: true;
 	/** The measurer the stage lays text out with, so lines break as on the stage. */
 	measurer: TextMeasurer;
 	/** Asset bytes through the editor's loader (`data:` URLs decoded locally); the exporter fetches nothing itself. */
@@ -486,7 +513,8 @@ export interface VideoExportOptions {
 export interface EditorExport {
 	/**
 	 * Draw one scene (the active one at its current local time, any other at
-	 * local time 0; guide layers hidden) and encode it. Runs in the render
+	 * local time 0; guide layers hidden; through the scene's camera, CF-309,
+	 * whatever the stage view) and encode it. Runs in the render
 	 * queue, then the stage view is drawn again.
 	 * @throws CommandError `not_found` (rejects) for an unknown `sceneId`; Error for an invalid `scale`.
 	 */
@@ -495,7 +523,7 @@ export interface EditorExport {
 	readonly svgAvailable: boolean;
 	/**
 	 * Export one scene (the active one at its current local time, any other at
-	 * local time 0; guide layers left out) as an SVG document with the
+	 * local time 0; guide layers left out; through the scene's camera, CF-309) as an SVG document with the
 	 * {@link EditorOptions.svgExporter}. Nodes SVG cannot express are drawn by
 	 * a node rasterizer created for this export and destroyed after it; the
 	 * stage is not touched.
@@ -955,6 +983,111 @@ export interface EditorTimeline {
 	keyframesAtPlayhead(nodeIds: readonly string[], property?: KeyframeProperty): KeyframeRef[];
 }
 
+
+/** Handle of a camera frame drag: the body (`move`) or a corner. */
+export type CameraDragHandle = CameraHandle;
+
+/** Options of one {@link CameraDrag.update}. */
+export interface CameraDragUpdateOptions {
+	/** Keep the frame's aspect while resizing (default `true`; the Studio frees it with Shift). */
+	keepAspect?: boolean;
+	/** Resize around the centre (the Studio uses Alt). */
+	fromCentre?: boolean;
+	/** Snap a moved frame's centre to the scene centre within this distance (normalised units, x and y). Default none. */
+	snap?: { readonly x: number; readonly y: number };
+}
+
+/**
+ * A live drag of the camera frame (CF-309): a store gesture, so every update
+ * shows at once and the whole drag is ONE undo step (label `camera-move` or
+ * `camera-resize`). On an animated camera it writes the keyframe at the
+ * playhead (adding one there when there is none).
+ */
+export interface CameraDrag {
+	/** `true` until `commit` or `cancel` (or an edit elsewhere cancels it). */
+	readonly active: boolean;
+	/** Apply the shift `dx`, `dy` (normalised scene units, from where the drag began; not cumulative). Returns the rect now. */
+	update(dx: number, dy: number, options?: CameraDragUpdateOptions): NormRect;
+	/** End the drag, recording one history entry (or none when nothing changed). Emits `commit`. */
+	commit(): HistoryEntry | null;
+	/** End the drag and restore the document as it was when it began. */
+	cancel(): void;
+}
+
+/**
+ * The virtual camera of the active scene (CF-309): `Scene.camera.rect`, a crop
+ * of the scene canvas in `0..1` units, animatable. Every edit is one undo step
+ * (one store transaction or one gesture; quick repeats of `setRect` /
+ * `nudge` coalesce); a stage or timeline drag and inline text editing end
+ * first. Rects are clamped into the scene (core `clampCameraRect`: at least
+ * `MIN_CAMERA_SIZE` per side). The editor keeps the scene's aspect
+ * (`w === h` in normalised units, so the output is not stretched) unless a
+ * caller frees it (`keepAspect: false`). On an animated camera, rect edits
+ * set the keyframe at the playhead (whole ms, at most `lastPlayheadMs`).
+ */
+export interface EditorCamera {
+	/** Whether the active scene has a camera. */
+	readonly enabled: boolean;
+	/** Whether the active scene's camera is keyframed. */
+	readonly animated: boolean;
+	/** The active scene's camera rect at the playhead (the full frame without a camera). */
+	rect(): NormRect;
+	/** The camera keyframes of the active scene (empty when static or off). */
+	keyframes(): readonly Keyframe<NormRect>[];
+	/** Give the active scene a camera (default the full frame, static; label `camera-enable`). No-op when it has one. */
+	enable(rect?: NormRect): void;
+	/** Remove the active scene's camera (label `camera-disable`): the scene plays uncropped. */
+	disable(): void;
+	/** Reset the camera to the full frame, static, keyframes removed (label `camera-reset`); the camera stays on. */
+	reset(): void;
+	/**
+	 * Set the rect (enabling the camera when off): clamped, then static or the
+	 * keyframe at the playhead (label `camera-set-rect`; quick repeats coalesce).
+	 * `keepAspect` (default `false` here: the fields edit one value at a time)
+	 * makes `h` follow `w`. Returns the stored rect.
+	 */
+	setRect(rect: NormRect, options?: { keepAspect?: boolean }): NormRect;
+	/** Move the frame by `dx`, `dy` (normalised units; keyboard arrows), clamped into the scene. Quick repeats coalesce (label `camera-nudge`). */
+	nudge(dx: number, dy: number): NormRect;
+	/** Scale the frame around its centre by `delta` (normalised width, aspect kept; keyboard), clamped. Quick repeats coalesce (label `camera-nudge`). */
+	resizeBy(delta: number): NormRect;
+	/** Start a drag of the frame (see {@link CameraDrag}); enables the camera when off. A running stage or timeline drag is cancelled first. */
+	beginDrag(handle: CameraDragHandle): CameraDrag;
+	/** Whether the camera has a keyframe at the playhead (whole ms). */
+	keyframeAtPlayhead(): boolean;
+	/**
+	 * The Inspector's keyframe toggle: remove the keyframe at the playhead, or
+	 * add one holding the current rect (a static or absent camera becomes
+	 * animated). Labels `camera-add-keyframe` / `camera-remove-keyframe`.
+	 */
+	toggleKeyframe(): 'added' | 'removed';
+	/** Delete the camera keyframes at `times` (label `camera-delete-keyframes`; the last one left keeps the camera static at its rect). Returns how many were removed. */
+	deleteKeyframes(times: readonly number[]): number;
+	/** Set the easing of the keyframes at `times` (label `camera-easing`). @throws CommandError `invalid`. */
+	setEasing(times: readonly number[], easing: Easing): void;
+	/** Move the playhead to the previous (-1) or next (1) camera keyframe. Returns the scene-local time, or `null`. */
+	seekKeyframe(direction: 1 | -1): number | null;
+	/**
+	 * Replace the camera with a preset (core `cameraPresetKeyframes`: two
+	 * keyframes from the scene start to its last playhead ms, label
+	 * `camera-preset`).
+	 */
+	applyPreset(preset: CameraPreset, options?: { easing?: Easing }): void;
+	/**
+	 * Apply the preset matching the active scene's storyboard camera move
+	 * (`StoryboardMeta.cameraMove`, core `cameraPresetForMove`). Returns the
+	 * preset, or `null` (nothing changed) when the scene has no move or no
+	 * preset expresses it.
+	 */
+	applyStoryboardMove(): CameraPreset | null;
+	/** The preset {@link EditorCamera.applyStoryboardMove} would apply, or `null`. */
+	storyboardPreset(): CameraPreset | null;
+	/** {@link EditorState.stageView}. */
+	readonly view: StageView;
+	/** Switch the stage between the whole canvas and the camera view (not in the document or the history). Ends a stage drag first. */
+	setView(view: StageView): void;
+}
+
 /** The editor controller. See {@link createEditor}. */
 export interface Editor {
 	/** The document store (core `createStore`). Edits made directly on it are picked up like commands. */
@@ -971,6 +1104,8 @@ export interface Editor {
 	readonly export: EditorExport;
 	/** Timeline editing: clip windows, keyframes, easing, keyframe clipboard, drags (CF-306). */
 	readonly timeline: EditorTimeline;
+	/** The active scene's virtual camera: rect, keyframes, presets, frame drags and the stage view (CF-309). */
+	readonly camera: EditorCamera;
 	/**
 	 * The stage interaction (selection, handles, marquee, keyboard commands),
 	 * created on the first {@link Editor.mount} unless `interactive: false`;
@@ -1407,8 +1542,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		const id = interactionState?.textEditing ?? null;
 		return id === null ? [] : [id];
 	};
-	/** The store gesture of a running timeline drag (CF-306), or `null`. */
+	/** The store gesture of a running timeline drag (CF-306) or camera frame drag (CF-309), or `null`. */
 	let timelineGesture: Gesture | null = null;
+	/** What the stage draws while editing (CF-309). */
+	let stageView: StageView = 'canvas';
 	/** The timeline's keyframe clipboard (CF-306). */
 	let keyframeClipboard: KeyframeClipboard | null = null;
 	/** Smart-guide snapping (CF-202); mirrors the interaction's once it exists. */
@@ -1487,6 +1624,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			textEditing: interactionState?.textEditing ?? null,
 			textStyle: interactionState?.textStyle ?? null,
 			templatePreview,
+			stageView,
 			exportingVideo: videoExports > 0,
 			revision
 		});
@@ -1666,6 +1804,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		// Playback follows <video> elements; paused, scrubbing and editing show frame-exact decodes.
 		pipeline?.setMode(clock.playing ? 'preview' : 'exact');
 		if (clock.playing) await renderer.renderAt(clock.timeMs, { hideGuides: true });
+		else if (stageView === 'camera') await renderer.renderScene(activeSceneId, sceneLocalMs, { hideGuides: true, camera: true });
 		else await renderer.renderScene(activeSceneId, sceneLocalMs);
 	}
 
@@ -1761,7 +1900,9 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	}
 
 	function interactionView(): { sceneId: string; localMs: number; displayScale: number; enabled: boolean } {
-		return { sceneId: activeSceneId, localMs: sceneLocalMs, displayScale, enabled: !clock.playing };
+		// The camera view (CF-309) draws the scene cropped and scaled: node coordinates no longer map
+		// 1:1 to the stage, so it is view-only, like playback.
+		return { sceneId: activeSceneId, localMs: sceneLocalMs, displayScale, enabled: !clock.playing && stageView === 'canvas' };
 	}
 
 	/** Refresh the interaction when the view it reads (scene, time, scale, play state) changed. */
@@ -2662,7 +2803,8 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				if (renderer.hiddenNodes().length > 0) renderer.setHiddenNodes([]);
 				if (values !== renderer.templateValues()) renderer.setTemplateValues(values);
 				try {
-					await renderer.renderScene(scene.id, localMs, { hideGuides: true });
+					// Exports always show the output: through the scene camera (CF-309), whatever the stage view.
+					await renderer.renderScene(scene.id, localMs, { hideGuides: true, camera: true });
 					return await renderer.extract({ format: opts.format ?? 'png', scale: scale / resolution });
 				} finally {
 					exporting--;
@@ -2695,6 +2837,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 					document,
 					sceneId,
 					localMs,
+					camera: true,
 					measurer,
 					loadAsset: (asset) => assets.loadBytes(asset),
 					rasterize: (nodeId, request) => {
@@ -3137,10 +3280,230 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		}
 	};
 
+
+	// ---------------------------------------------------------------------
+	// Virtual camera (CF-309)
+
+	/** The active scene as the store sees it now, with the playhead clamped to where keyframes may go. */
+	function cameraScene(): { latest: CFDocument; sceneId: string; scene: Scene; atMs: number; localMs: number } {
+		const { latest, sceneId, scene, localMs } = timelineScene();
+		const atMs = Math.min(Math.max(0, Math.round(localMs)), lastPlayheadMs(latest, sceneId));
+		return { latest, sceneId, scene, atMs, localMs };
+	}
+
+	/**
+	 * Write a camera value (validated by core) unless it is the stored one. Without a `target` the write is its own
+	 * undo step (enable, disable, reset, presets, keyframe add/delete, like CF-306's timeline ops); only nudges and
+	 * repeated `setRect` of the same keyframe pass one, so quick repeats coalesce.
+	 */
+	function writeCamera(sceneId: string, scene: Scene, value: Animatable<NormRect> | null, label: string, target?: string): void {
+		const current = scene.camera?.rect;
+		if (value === null ? current === undefined : current !== undefined && JSON.stringify(current) === JSON.stringify(value)) return;
+		coreSetCamera(store, sceneId, value, { label, target });
+	}
+
+	/** Quick keyboard nudges of one scene's camera coalesce into one undo step (store rule: same label and target within 500 ms, nothing in between). */
+	const nudgeTargetOf = (sceneId: string): string => `camera-nudge:${sceneId}`;
+
+	function setCameraRectAt(rect: NormRect, label: string, target?: string): NormRect {
+		const { sceneId, scene, atMs } = cameraScene();
+		writeCamera(sceneId, scene, cameraValueWithRect(scene, atMs, rect), label, target);
+		return rect;
+	}
+
+	function beginCameraDrag(handle: CameraHandle): CameraDrag {
+		assertAlive();
+		cancelDrag();
+		const { latest: start, sceneId, scene, atMs, localMs } = cameraScene();
+		const sceneIndex = start.scenes.indexOf(scene);
+		const startRect = sceneCameraRect(scene, localMs);
+		const gesture = store.beginGesture(handle === 'move' ? 'camera-move' : 'camera-resize', { target: `camera:${sceneId}` });
+		timelineGesture = gesture;
+		let last = startRect;
+		const drag: CameraDrag = {
+			get active() {
+				return gesture.active;
+			},
+			update(dx, dy, opts = {}) {
+				if (!gesture.active || destroyed) return last;
+				let rect = planCameraDrag(startRect, handle, dx, dy, { keepAspect: opts.keepAspect ?? true, fromCentre: opts.fromCentre ?? false });
+				if (handle === 'move' && opts.snap) rect = snapCameraCentre(rect, opts.snap.x, opts.snap.y).rect;
+				last = rect;
+				// Planned from the start document, so dragging back to the start records nothing.
+				gesture.update((draft) => {
+					const target = (draft as unknown as CFDocument).scenes[sceneIndex] as Scene;
+					target.camera = { rect: cameraValueWithRect(scene, atMs, rect) };
+				});
+				return rect;
+			},
+			commit() {
+				if (!gesture.active) return null;
+				if (timelineGesture === gesture) timelineGesture = null;
+				// A frame dropped where it started records nothing (the document returns to the start one).
+				if (sameCameraRect(last, startRect) && scene.camera) {
+					gesture.cancel();
+					return null;
+				}
+				const entry = gesture.commit();
+				if (entry && !destroyed) {
+					changed();
+					emit('commit', store.get(), entry);
+				}
+				return entry;
+			},
+			cancel() {
+				if (timelineGesture === gesture) timelineGesture = null;
+				gesture.cancel();
+			}
+		};
+		return drag;
+	}
+
+	function storyboardPreset(): CameraPreset | null {
+		const scene = doc.scenes[activeSceneIndex] as Scene;
+		return cameraPresetForMove(scene.storyboard?.cameraMove);
+	}
+
+	function applyCameraPreset(preset: CameraPreset, easing?: Easing): void {
+		assertAlive();
+		cancelDrag();
+		const { latest, sceneId, scene } = cameraScene();
+		const keyframes = cameraPresetKeyframes(preset, Math.max(1, lastPlayheadMs(latest, sceneId)), easing === undefined ? {} : { easing });
+		writeCamera(sceneId, scene, { keyframes }, 'camera-preset');
+	}
+
+	const camera: EditorCamera = {
+		get enabled() {
+			return (doc.scenes[activeSceneIndex] as Scene).camera !== undefined;
+		},
+		get animated() {
+			return cameraKeyframes(doc.scenes[activeSceneIndex] as Scene).length > 0;
+		},
+		rect: () => sceneCameraRect(doc.scenes[activeSceneIndex] as Scene, sceneLocalMs),
+		keyframes: () => cameraKeyframes(doc.scenes[activeSceneIndex] as Scene),
+		enable(rect) {
+			assertAlive();
+			cancelDrag();
+			const { sceneId, scene } = cameraScene();
+			if (scene.camera) return;
+			writeCamera(sceneId, scene, rect ? clampCameraRect(rect) : { ...FULL_NORM_RECT }, 'camera-enable');
+		},
+		disable() {
+			assertAlive();
+			cancelDrag();
+			const { sceneId, scene } = cameraScene();
+			writeCamera(sceneId, scene, null, 'camera-disable');
+		},
+		reset() {
+			assertAlive();
+			cancelDrag();
+			const { sceneId, scene } = cameraScene();
+			writeCamera(sceneId, scene, { ...FULL_NORM_RECT }, 'camera-reset');
+		},
+		setRect(rect, opts = {}) {
+			assertAlive();
+			cancelDrag();
+			const { sceneId, scene, atMs } = cameraScene();
+			// Repeats on the same value (the static rect, or one keyframe) coalesce; a keyframe at another time is a new step.
+			const slot = cameraKeyframes(scene).length > 0 ? `@${atMs}` : '';
+			return setCameraRectAt(clampCameraRect(rect, { keepAspect: opts.keepAspect ?? false }), 'camera-set-rect', `camera-rect:${sceneId}${slot}`);
+		},
+		nudge(dx, dy) {
+			assertAlive();
+			cancelDrag();
+			const { sceneId, scene, localMs } = cameraScene();
+			const current = sceneCameraRect(scene, localMs);
+			const next = planCameraDrag(current, 'move', dx, dy);
+			if (!scene.camera || !sameCameraRect(next, current)) setCameraRectAt(next, 'camera-nudge', nudgeTargetOf(sceneId));
+			return next;
+		},
+		resizeBy(delta) {
+			assertAlive();
+			cancelDrag();
+			const { sceneId, scene, localMs } = cameraScene();
+			const current = sceneCameraRect(scene, localMs);
+			// Around the centre, aspect kept, then moved back inside the scene when it grew past an edge.
+			const w = Math.min(1, Math.max(MIN_CAMERA_SIZE, current.w + (Number.isFinite(delta) ? delta : 0)));
+			const h = Math.min(1, Math.max(MIN_CAMERA_SIZE, (current.h * w) / current.w));
+			const width = (h * current.w) / current.h;
+			const next = clampCameraRect({ x: current.x + current.w / 2 - width / 2, y: current.y + current.h / 2 - h / 2, w: width, h });
+			if (!scene.camera || !sameCameraRect(next, current)) setCameraRectAt(next, 'camera-nudge', nudgeTargetOf(sceneId));
+			return next;
+		},
+		beginDrag: beginCameraDrag,
+		keyframeAtPlayhead() {
+			const { scene, atMs } = cameraScene();
+			return cameraKeyframeAt(scene, atMs);
+		},
+		toggleKeyframe() {
+			assertAlive();
+			cancelDrag();
+			const { sceneId, scene, atMs, localMs } = cameraScene();
+			if (cameraKeyframeAt(scene, atMs)) {
+				coreRemoveCameraKeyframe(store, sceneId, atMs, { label: 'camera-remove-keyframe', target: undefined });
+				return 'removed';
+			}
+			const rect = sceneCameraRect(scene, localMs);
+			const frames = cameraKeyframes(scene);
+			const value: Animatable<NormRect> = frames.length > 0 ? cameraValueWithRect(scene, atMs, rect) : { keyframes: [{ atMs, value: rect }] };
+			writeCamera(sceneId, scene, value, 'camera-add-keyframe');
+			return 'added';
+		},
+		deleteKeyframes(times) {
+			assertAlive();
+			cancelDrag();
+			const { sceneId, scene } = cameraScene();
+			const frames = cameraKeyframes(scene);
+			const wanted = new Set(times);
+			const remaining = frames.filter((frame) => !wanted.has(frame.atMs));
+			const removed = frames.length - remaining.length;
+			if (removed === 0) return 0;
+			const value: Animatable<NormRect> = remaining.length <= 1 ? { ...(remaining[0] ?? frames.find((frame) => wanted.has(frame.atMs))!).value } : { keyframes: remaining };
+			writeCamera(sceneId, scene, value, 'camera-delete-keyframes');
+			return removed;
+		},
+		setEasing(times, easing) {
+			assertAlive();
+			cancelDrag();
+			const { sceneId } = cameraScene();
+			coreSetCameraEasing(store, sceneId, times, easing, { label: 'camera-easing', target: undefined });
+		},
+		seekKeyframe(direction) {
+			assertAlive();
+			const time = adjacentCameraKeyframe(doc.scenes[activeSceneIndex] as Scene, sceneLocalMs, direction);
+			if (time === null) return null;
+			seekLocal(time);
+			return time;
+		},
+		applyPreset(preset, opts = {}) {
+			applyCameraPreset(preset, opts.easing);
+		},
+		applyStoryboardMove() {
+			assertAlive();
+			const preset = storyboardPreset();
+			if (preset !== null) applyCameraPreset(preset);
+			return preset;
+		},
+		storyboardPreset,
+		get view() {
+			return stageView;
+		},
+		setView(view) {
+			assertAlive();
+			if (view !== 'canvas' && view !== 'camera') throw new RangeError(`camera.setView: unknown view "${String(view)}"`);
+			if (view === stageView) return;
+			if (view === 'camera') cancelDrag();
+			stageView = view;
+			requestRender();
+			changed();
+		}
+	};
+
 	const editor: Editor = {
 		store,
 		clock,
 		timeline,
+		camera,
 		renderer,
 		canvas,
 		commands,

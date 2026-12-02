@@ -74,7 +74,7 @@ export type FakeCall =
 	| { kind: 'setDocument'; doc: CFDocument }
 	| { kind: 'applyPatches'; doc: CFDocument; patches: readonly CFPatch[] }
 	| { kind: 'renderAt'; ms: number; hideGuides: boolean }
-	| { kind: 'renderScene'; sceneId: string; localMs: number; hideGuides: boolean }
+	| { kind: 'renderScene'; sceneId: string; localMs: number; hideGuides: boolean; camera?: true }
 	| { kind: 'resize'; width: number; height: number }
 	| { kind: 'extract'; format: string; scale: number }
 	| { kind: 'setHiddenNodes'; ids: string[] }
@@ -169,7 +169,7 @@ export function fakeRendererFactory(): { factory: (options: RendererOptions) => 
 				calls.push({ kind: 'applyPatches', doc, patches });
 			},
 			renderAt: (ms, opts = {}) => render({ kind: 'renderAt', ms, hideGuides: opts.hideGuides ?? false }),
-			renderScene: (sceneId, localMs, opts = {}) => render({ kind: 'renderScene', sceneId, localMs, hideGuides: opts.hideGuides ?? false }),
+			renderScene: (sceneId, localMs, opts = {}) => render({ kind: 'renderScene', sceneId, localMs, hideGuides: opts.hideGuides ?? false, ...(opts.camera ? { camera: true as const } : {}) }),
 			async extract(opts = {}) {
 				calls.push({ kind: 'extract', format: opts.format ?? 'png', scale: opts.scale ?? 1 });
 				return new Blob(['x'], { type: `image/${opts.format ?? 'png'}` });

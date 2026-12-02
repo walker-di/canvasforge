@@ -1,4 +1,4 @@
-import type { AnimatableProperty, BLEND_MODES, EffectRef, FILTER_TYPES, Node, ProceduralPreset, Transition, VariableType } from '@canvasforge/editor';
+import type { AnimatableProperty, BLEND_MODES, EffectRef, FILTER_TYPES, Node, ProceduralPreset, Transition, CameraPreset, VariableType } from '@canvasforge/editor';
 
 /** Every transition kind of the document schema (`Scene.transitionIn.kind`). */
 export type TransitionKind = Transition['kind'];
@@ -68,7 +68,8 @@ const NESTED = [
 	'proceduralParams',
 	'proceduralOptions',
 	'effectPhases',
-	'effectPresets'
+	'effectPresets',
+	'cameraPresets'
 ] as const;
 type NestedKey = (typeof NESTED)[number];
 
@@ -1045,9 +1046,53 @@ export interface Messages {
 	effectPresets: Record<EffectPreset, string>;
 	/** Timeline effect band title (CF-307). Placeholders: `{phase}`, `{effect}`, `{start}`, `{end}`. */
 	timelineEffect: string;
+	/** Inspector section of the scene's virtual camera (CF-309). */
+	cameraSection: string;
+	/** Checkbox turning the scene camera on and off. */
+	cameraEnable: string;
+	/** Camera rect fields (percent of the scene). */
+	cameraX: string;
+	cameraY: string;
+	cameraWidth: string;
+	cameraHeight: string;
+	/** Name of the camera rect in the keyframe buttons (`{label}` of `keyframeToggle`, ...). */
+	cameraFrame: string;
+	/** "Keep scene aspect" checkbox of the camera fields. */
+	cameraKeepAspect: string;
+	/** Note when the camera's width and height differ (the output is stretched). */
+	cameraStretched: string;
+	/** Camera move preset select and its button. */
+	cameraPreset: string;
+	cameraPresetChoose: string;
+	cameraApplyPreset: string;
+	/** Button applying the scene's storyboard camera move. Placeholder: `{move}` (the preset name). */
+	cameraApplyStoryboard: string;
+	cameraReset: string;
+	/** Status after a preset. Placeholder: `{preset}`. */
+	cameraPresetApplied: string;
+	/** Status when a typed camera field was moved back inside the scene. Placeholders: `{label}` (the field), `{value}` (the stored percent). */
+	cameraClamped: string;
+	/** Hint under the camera fields: how the stage frame works. */
+	cameraHint: string;
+	/** Header / stage toggle previewing the stage through the camera. */
+	cameraView: string;
+	/** Note on the stage while the camera view is on (the stage is view-only). */
+	cameraViewNote: string;
+	/** Tag of the camera frame on the stage. */
+	cameraFrameTag: string;
+	/** Accessible name of the stage camera frame. Placeholders: `{x}`, `{y}`, `{w}`, `{h}` (percent). */
+	cameraFrameLabel: string;
+	/** Accessible description of the stage camera frame (keys). */
+	cameraFrameKeys: string;
+	/** Timeline row of the camera keyframes. */
+	cameraTrack: string;
+	/** Title of a camera keyframe diamond on the timeline. Placeholder: `{time}`. */
+	cameraKeyframe: string;
+	/** Camera move preset names. */
+	cameraPresets: Record<CameraPreset, string>;
 }
 
-/** Partial overrides accepted by every component; the records (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`, `proceduralPresets`, `proceduralParams`, `proceduralOptions`, `effectPhases`, `effectPresets`) are merged key by key. */
+/** Partial overrides accepted by every component; the records (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`, `proceduralPresets`, `proceduralParams`, `proceduralOptions`, `effectPhases`, `effectPresets`, `cameraPresets`) are merged key by key. */
 export type MessageOverrides = Partial<Omit<Messages, NestedKey>> & { [K in NestedKey]?: Partial<Messages[K]> };
 
 /** English messages (the default). */
@@ -1635,7 +1680,39 @@ export const en: Messages = Object.freeze({
 		orbit: 'Orbit',
 		bounce: 'Bounce'
 	}),
-	timelineEffect: '{phase} {effect}: {start} to {end}'
+	timelineEffect: '{phase} {effect}: {start} to {end}',
+	cameraSection: 'Camera',
+	cameraEnable: 'Virtual camera',
+	cameraX: 'Camera X (%)',
+	cameraY: 'Camera Y (%)',
+	cameraWidth: 'Camera width (%)',
+	cameraHeight: 'Camera height (%)',
+	cameraFrame: 'camera frame',
+	cameraKeepAspect: 'Keep scene aspect',
+	cameraStretched: 'Width and height differ, so the output is stretched.',
+	cameraPreset: 'Camera move',
+	cameraPresetChoose: 'Choose a move',
+	cameraApplyPreset: 'Apply move',
+	cameraApplyStoryboard: 'Apply storyboard move ({move})',
+	cameraReset: 'Reset camera',
+	cameraPresetApplied: 'Camera move applied: {preset}.',
+	cameraClamped: '{label} was kept inside the scene: {value} %.',
+	cameraHint: 'Drag the frame on the stage to move it, a corner to resize it (Shift frees the aspect, Alt resizes from the centre). Playback and exports show what the frame shows.',
+	cameraView: 'Camera view',
+	cameraViewNote: 'Camera view: the stage shows the output. Turn it off to edit.',
+	cameraFrameTag: 'Camera',
+	cameraFrameLabel: 'Camera frame: {x}% from the left, {y}% from the top, {w}% wide, {h}% high',
+	cameraFrameKeys: 'Arrow keys move the frame (Shift: larger steps); plus and minus resize it.',
+	cameraTrack: 'Camera',
+	cameraKeyframe: 'Camera keyframe at {time}',
+	cameraPresets: Object.freeze({
+		'push-in': 'Push in',
+		'pull-out': 'Pull out',
+		'pan-left': 'Pan left',
+		'pan-right': 'Pan right',
+		'tilt-up': 'Tilt up',
+		'tilt-down': 'Tilt down'
+	})
 });
 
 /** Japanese messages. */
@@ -2223,7 +2300,39 @@ export const ja: Messages = Object.freeze({
 		orbit: '周回',
 		bounce: 'バウンド'
 	}),
-	timelineEffect: '{phase} {effect}: {start} から {end}'
+	timelineEffect: '{phase} {effect}: {start} から {end}',
+	cameraSection: 'カメラ',
+	cameraEnable: 'バーチャルカメラ',
+	cameraX: 'カメラ X (%)',
+	cameraY: 'カメラ Y (%)',
+	cameraWidth: 'カメラの幅 (%)',
+	cameraHeight: 'カメラの高さ (%)',
+	cameraFrame: 'カメラ枠',
+	cameraKeepAspect: 'シーンの縦横比を保つ',
+	cameraStretched: '幅と高さが異なるため、出力が引き伸ばされます。',
+	cameraPreset: 'カメラワーク',
+	cameraPresetChoose: 'カメラワークを選択',
+	cameraApplyPreset: 'カメラワークを適用',
+	cameraApplyStoryboard: '絵コンテのカメラワークを適用 ({move})',
+	cameraReset: 'カメラをリセット',
+	cameraPresetApplied: 'カメラワークを適用しました: {preset}。',
+	cameraClamped: '{label}はシーン内に収まるよう {value}% にしました。',
+	cameraHint: 'ステージ上の枠をドラッグすると移動、角をドラッグするとサイズ変更します (Shift で縦横比を解除、Alt で中心から)。再生と書き出しには枠の中が映ります。',
+	cameraView: 'カメラビュー',
+	cameraViewNote: 'カメラビュー: ステージに出力を表示しています。編集するにはオフにしてください。',
+	cameraFrameTag: 'カメラ',
+	cameraFrameLabel: 'カメラ枠: 左から {x}%、上から {y}%、幅 {w}%、高さ {h}%',
+	cameraFrameKeys: '矢印キーで枠を移動 (Shift で大きく)、プラスとマイナスでサイズ変更します。',
+	cameraTrack: 'カメラ',
+	cameraKeyframe: '{time} のカメラのキーフレーム',
+	cameraPresets: Object.freeze({
+		'push-in': 'プッシュイン',
+		'pull-out': 'プルアウト',
+		'pan-left': '左へパン',
+		'pan-right': '右へパン',
+		'tilt-up': 'ティルトアップ',
+		'tilt-down': 'ティルトダウン'
+	})
 });
 
 /** Brazilian Portuguese messages. */
@@ -2811,7 +2920,39 @@ export const ptBR: Messages = Object.freeze({
 		orbit: 'Órbita',
 		bounce: 'Quicar'
 	}),
-	timelineEffect: '{phase} {effect}: {start} a {end}'
+	timelineEffect: '{phase} {effect}: {start} a {end}',
+	cameraSection: 'Câmera',
+	cameraEnable: 'Câmera virtual',
+	cameraX: 'X da câmera (%)',
+	cameraY: 'Y da câmera (%)',
+	cameraWidth: 'Largura da câmera (%)',
+	cameraHeight: 'Altura da câmera (%)',
+	cameraFrame: 'quadro da câmera',
+	cameraKeepAspect: 'Manter a proporção da cena',
+	cameraStretched: 'Largura e altura diferentes: a saída fica esticada.',
+	cameraPreset: 'Movimento de câmera',
+	cameraPresetChoose: 'Escolha um movimento',
+	cameraApplyPreset: 'Aplicar movimento',
+	cameraApplyStoryboard: 'Aplicar movimento do storyboard ({move})',
+	cameraReset: 'Redefinir câmera',
+	cameraPresetApplied: 'Movimento de câmera aplicado: {preset}.',
+	cameraClamped: '{label} foi mantido dentro da cena: {value} %.',
+	cameraHint: 'Arraste o quadro no palco para movê-lo e um canto para redimensioná-lo (Shift libera a proporção, Alt redimensiona a partir do centro). A reprodução e as exportações mostram o que o quadro mostra.',
+	cameraView: 'Visão da câmera',
+	cameraViewNote: 'Visão da câmera: o palco mostra a saída. Desative para editar.',
+	cameraFrameTag: 'Câmera',
+	cameraFrameLabel: 'Quadro da câmera: {x}% da esquerda, {y}% do topo, {w}% de largura, {h}% de altura',
+	cameraFrameKeys: 'As setas movem o quadro (Shift: passos maiores); mais e menos o redimensionam.',
+	cameraTrack: 'Câmera',
+	cameraKeyframe: 'Quadro-chave da câmera em {time}',
+	cameraPresets: Object.freeze({
+		'push-in': 'Aproximar',
+		'pull-out': 'Afastar',
+		'pan-left': 'Panorâmica à esquerda',
+		'pan-right': 'Panorâmica à direita',
+		'tilt-up': 'Inclinar para cima',
+		'tilt-down': 'Inclinar para baixo'
+	})
 });
 
 /** The shipped dictionaries by BCP 47 tag. */
@@ -2819,7 +2960,7 @@ export const locales: Readonly<Record<'en' | 'ja' | 'pt-BR', Messages>> = Object
 
 /**
  * Merge overrides onto a base dictionary (default {@link en}). The records
- * (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`, `proceduralPresets`, `proceduralParams`, `proceduralOptions`, `effectPhases`, `effectPresets`) are merged key by key; `undefined` values are ignored.
+ * (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`, `proceduralPresets`, `proceduralParams`, `proceduralOptions`, `effectPhases`, `effectPresets`, `cameraPresets`) are merged key by key; `undefined` values are ignored.
  */
 export function resolveMessages(overrides?: MessageOverrides, base: Messages = en): Messages {
 	if (!overrides) return base;

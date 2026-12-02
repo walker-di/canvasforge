@@ -588,3 +588,28 @@ describe('review regressions: blend', () => {
 		});
 	}
 });
+
+describe('renderer: scene camera in renderScene (CF-309)', () => {
+	it('renderScene draws the whole canvas by default and through the camera with `camera: true`, like renderAt', async () => {
+		const renderer = await makeRenderer();
+		const keyframes = { keyframes: [{ atMs: 0, value: { x: 0, y: 0, w: 0.5, h: 0.5 } }, { atMs: 1000, value: { x: 0.5, y: 0.5, w: 0.5, h: 0.5 } }] };
+		renderer.setDocument(doc([scene('s', [rect('r', { width: 32, height: 32 })], { durationMs: 1000, camera: { rect: keyframes } })]));
+		await renderer.renderScene('s', 0);
+		const plain = await renderer.readPixels();
+		expectPixel(plain, 16, 16, [255, 0, 0, 255]);
+		expectPixel(plain, 48, 48, [0, 0, 0, 255]);
+		await renderer.renderScene('s', 0, { camera: true });
+		const cropped = await renderer.readPixels();
+		// The top-left quarter (the red rect) fills the output.
+		expectPixel(cropped, 48, 48, [255, 0, 0, 255]);
+		await renderer.renderAt(0);
+		expect([...(await renderer.readPixels()).pixels]).toEqual([...cropped.pixels]);
+		// Sampled at the scene time: at 1000 ms the bottom-right quarter (black).
+		await renderer.renderScene('s', 1000, { camera: true });
+		expectPixel(await renderer.readPixels(), 16, 16, [0, 0, 0, 255]);
+		// A scene without a camera draws the same either way.
+		renderer.setDocument(doc([scene('s', [rect('r', { width: 32, height: 32 })])]));
+		await renderer.renderScene('s', 0, { camera: true });
+		expectPixel(await renderer.readPixels(), 48, 48, [0, 0, 0, 255]);
+	});
+});

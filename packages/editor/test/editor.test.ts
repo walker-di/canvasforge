@@ -421,7 +421,7 @@ describe('export', () => {
 		expect(blob.type).toBe('image/png');
 		const tail = fake.calls.slice(-2);
 		expect(tail).toEqual([
-			{ kind: 'renderScene', sceneId: 's2', localMs: 500, hideGuides: true },
+			{ kind: 'renderScene', sceneId: 's2', localMs: 500, hideGuides: true, camera: true },
 			{ kind: 'extract', format: 'png', scale: 0.5 }
 		]);
 		await editor.whenIdle();
@@ -429,7 +429,7 @@ describe('export', () => {
 		const jpeg = await editor.export.png({ sceneId: 's3', scale: 4, format: 'jpeg' });
 		expect(jpeg.type).toBe('image/jpeg');
 		expect(fake.calls.slice(-2)).toEqual([
-			{ kind: 'renderScene', sceneId: 's3', localMs: 0, hideGuides: true },
+			{ kind: 'renderScene', sceneId: 's3', localMs: 0, hideGuides: true, camera: true },
 			{ kind: 'extract', format: 'jpeg', scale: 2 }
 		]);
 	});

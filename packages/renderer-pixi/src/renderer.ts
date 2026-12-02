@@ -82,6 +82,13 @@ export interface RendererOptions {
 export interface RenderOptions {
 	/** Hide layers with `role: 'guide'`. Default `false`. */
 	hideGuides?: boolean;
+	/**
+	 * {@link Renderer.renderScene} only: draw the scene through its camera rect
+	 * at `localMs` (as {@link Renderer.renderAt} does), the "camera view" of an
+	 * editor and what image exports show. Default `false`: the whole scene
+	 * canvas, so node coordinates map 1:1. `renderAt` always applies the camera.
+	 */
+	camera?: boolean;
 }
 
 /** Options of {@link Renderer.extract}. */
@@ -191,8 +198,9 @@ export interface Renderer {
 	 */
 	renderAt(ms: number, opts?: RenderOptions): Promise<void>;
 	/**
-	 * Editor view: draw one scene at `localMs`, without transitions and
-	 * without its camera (the whole scene canvas), so node coordinates map 1:1.
+	 * Editor view: draw one scene at `localMs`, without transitions and, unless
+	 * `opts.camera`, without its camera (the whole scene canvas), so node
+	 * coordinates map 1:1.
 	 * @throws Error (rejects) when the scene does not exist or `localMs` is `NaN` or infinite.
 	 */
 	renderScene(sceneId: string, localMs: number, opts?: RenderOptions): Promise<void>;
@@ -308,7 +316,7 @@ interface Model3dRequest {
 
 type Request =
 	| { kind: 'at'; ms: number; hideGuides: boolean }
-	| { kind: 'scene'; sceneId: string; localMs: number; hideGuides: boolean };
+	| { kind: 'scene'; sceneId: string; localMs: number; hideGuides: boolean; camera: boolean };
 
 function* walkNodes(nodes: readonly Node[]): Generator<Node> {
 	for (const node of nodes) {
@@ -1308,7 +1316,8 @@ class PixiRenderer implements Renderer {
 			const into = targets ?? this.targets;
 			if (request.kind === 'scene' || !frame) {
 				const scene = scenes[0] as Scene;
-				this.drawScene(doc, scene, outgoingMs, FULL_NORM_RECT, request.hideGuides, into.frame, videosA, modelsA);
+				const rect = request.kind === 'scene' && request.camera && scene.camera ? sampleNormRect(scene.camera.rect, outgoingMs) : FULL_NORM_RECT;
+				this.drawScene(doc, scene, outgoingMs, rect, request.hideGuides, into.frame, videosA, modelsA);
 				this.evict(doc, [doc.scenes.indexOf(scene)]);
 				return true;
 			}
@@ -1404,7 +1413,7 @@ class PixiRenderer implements Renderer {
 		if (!Number.isFinite(localMs)) {
 			return Promise.reject(new Error(`renderScene: time must be a finite number of ms, got ${localMs}`));
 		}
-		const request: Request = { kind: 'scene', sceneId, localMs, hideGuides: opts.hideGuides ?? false };
+		const request: Request = { kind: 'scene', sceneId, localMs, hideGuides: opts.hideGuides ?? false, camera: opts.camera ?? false };
 		return this.enqueue(() => this.drawRequest(request));
 	}
 

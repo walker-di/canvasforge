@@ -24,6 +24,7 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 -->
 <script lang="ts">
 	import {
+		cameraKeyframes,
 		existingKeyframes,
 		formatTimecode,
 		keyframeKey,
@@ -108,6 +109,14 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 	let status = $state('');
 	/** Keyframes whose easing is being edited, or `null`. */
 	let easingRefs: readonly KeyframeRef[] | null = $state.raw(null);
+	/** Camera keyframe (scene ms) whose easing the editor edits (CF-309), or `null`. */
+	let cameraEasingAt: number | null = $state(null);
+	/** Camera keyframes of the active scene (CF-309): a row above the element rows when the scene has any. */
+	const cameraFrames = $derived(scene ? cameraKeyframes(scene) : []);
+	const cameraRowH = $derived(cameraFrames.length > 0 ? ROW_H : 0);
+	/** Height of the sticky head (ruler, camera row). */
+	const headH = $derived(RULER_H + cameraRowH);
+	const cameraEasingValue = $derived(cameraEasingAt === null ? null : cameraFrames.find((frame) => frame.atMs === cameraEasingAt)?.easing);
 	let easingKey = $state(0);
 	const easingValue = $derived(easingRefs ? keyframesEasing(document, existingKeyframes(document, sceneId, easingRefs)) : null);
 
@@ -421,6 +430,36 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 		easingKey++;
 	}
 
+	/** Keys on a camera keyframe (CF-309): Delete/Backspace removes it, Enter opens the easing editor. */
+	function onCameraKeyKeydown(event: KeyboardEvent, atMs: number): void {
+		if (event.key === 'Delete' || event.key === 'Backspace') {
+			event.preventDefault();
+			event.stopPropagation();
+			if (!canEdit) return;
+			const at = atMs;
+			if (attempt(() => editor.camera.deleteKeyframes([at]))) status = formatMessage(m.timelineDeleted, { count: 1 });
+		} else if (event.key === 'Enter') {
+			event.preventDefault();
+			event.stopPropagation();
+			if (canEdit) cameraEasingAt = atMs;
+		}
+	}
+
+	function applyCameraEasing(easing: Easing): void {
+		const at = cameraEasingAt;
+		if (at === null) return;
+		if (!attempt(() => editor.camera.setEasing([at], easing))) return;
+		const name = typeof easing === 'string' ? { linear: m.easingLinear, ease_in: m.easingEaseIn, ease_out: m.easingEaseOut, ease_in_out: m.easingEaseInOut }[easing] : m.easingCustom;
+		status = formatMessage(m.timelineEasingApplied, { count: 1, easing: name });
+	}
+
+	async function closeCameraEasing(): Promise<void> {
+		const at = cameraEasingAt;
+		cameraEasingAt = null;
+		await tick();
+		canvasEl?.querySelector<HTMLElement>(`[data-cf-camera-keyframe="${at}"]`)?.focus();
+	}
+
 	function closeEasing(): void {
 		easingRefs = null;
 		void focusRow(currentRow?.id);
@@ -490,7 +529,7 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 		const index = rowIndex.get(id) ?? -1;
 		if (reveal && scroller && index >= 0) {
 			const top = index * ROW_H;
-			const view = scroller.clientHeight - RULER_H;
+			const view = scroller.clientHeight - headH;
 			if (top < scroller.scrollTop) scroller.scrollTop = top;
 			else if (top + ROW_H > scroller.scrollTop + view) scroller.scrollTop = top + ROW_H - view;
 		}
@@ -774,8 +813,8 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 		const right = Math.max(box.x0, box.x1) - nameW;
 		const t0 = msOf(left);
 		const t1 = msOf(right);
-		const r0 = Math.max(0, Math.floor((Math.min(box.y0, box.y1) - RULER_H) / ROW_H));
-		const r1 = Math.min(rows.length - 1, Math.floor((Math.max(box.y0, box.y1) - RULER_H) / ROW_H));
+		const r0 = Math.max(0, Math.floor((Math.min(box.y0, box.y1) - headH) / ROW_H));
+		const r1 = Math.min(rows.length - 1, Math.floor((Math.max(box.y0, box.y1) - headH) / ROW_H));
 		const found: KeyframeRef[] = [];
 		const seen: Record<string, true> = {};
 		for (let index = r0; index <= r1; index++) {
@@ -911,7 +950,7 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 			}}
 			data-cf-timeline-scroller=""
 		>
-			<div class="cf-timeline__canvas" bind:this={canvasEl} style:width="{nameW + trackW}px" style:height="{RULER_H + rows.length * ROW_H}px">
+			<div class="cf-timeline__canvas" bind:this={canvasEl} style:width="{nameW + trackW}px" style:height="{headH + rows.length * ROW_H}px">
 				<div class="cf-timeline__ruler-row" style:height="{RULER_H}px">
 					<div class="cf-timeline__corner" style:width="{nameW}px">{time(localMs)}</div>
 					<div
@@ -937,13 +976,39 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 						{/each}
 					</div>
 				</div>
+				{#if cameraFrames.length > 0}
+					<!-- The scene camera's keyframes (CF-309): click seeks, Delete removes, Enter or double-click edits the easing. -->
+					<div class="cf-timeline__camera-row" style:top="{RULER_H}px" style:height="{ROW_H}px" role="group" aria-label={m.cameraTrack} data-cf-timeline-camera="">
+						<div class="cf-timeline__name cf-timeline__camera-name" style:width="{nameW}px"><span class="cf-timeline__label">{m.cameraTrack}</span></div>
+						<div class="cf-timeline__track" style:width="{trackW}px">
+							{#each cameraFrames as frame (frame.atMs)}
+								<button
+									type="button"
+									class="cf-timeline__camera-key"
+									class:cf-timeline__camera-key--current={Math.round(localMs) === frame.atMs}
+									style:left="{xOf(frame.atMs)}px"
+									aria-label={formatMessage(m.cameraKeyframe, { time: time(frame.atMs) })}
+									title={formatMessage(m.cameraKeyframe, { time: time(frame.atMs) })}
+									aria-keyshortcuts="Delete Enter"
+									data-cf-camera-keyframe={frame.atMs}
+									onclick={() => editor.timeline.seekLocal(frame.atMs)}
+									ondblclick={() => {
+										if (canEdit) cameraEasingAt = frame.atMs;
+									}}
+									onkeydown={(event) => onCameraKeyKeydown(event, frame.atMs)}
+									><span class="cf-timeline__diamond{frame.easing !== undefined ? ' cf-timeline__diamond--eased' : ''}" aria-hidden="true"></span></button
+								>
+							{/each}
+						</div>
+					</div>
+				{/if}
 				<div
 					class="cf-timeline__tree"
 					role="tree"
 					aria-label={m.timelineTracks}
 					aria-describedby="{uid}-help"
 					aria-multiselectable="true"
-					style:top="{RULER_H}px"
+					style:top="{headH}px"
 					style:height="{rows.length * ROW_H}px"
 					bind:this={tree}
 					data-cf-timeline-tree=""
@@ -1139,6 +1204,13 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 				{/if}
 			</div>
 		</div>
+		{#if cameraEasingAt !== null && cameraFrames.some((frame) => frame.atMs === cameraEasingAt)}
+			<div class="cf-timeline__popover" use:fitInViewport data-cf-timeline-popover="camera">
+				{#key cameraEasingAt}
+					<EasingEditor value={cameraEasingValue ?? undefined} {m} onapply={applyCameraEasing} onclose={closeCameraEasing} />
+				{/key}
+			</div>
+		{/if}
 		{#if easingRefs !== null && easingValue !== null}
 			<div class="cf-timeline__popover" use:fitInViewport data-cf-timeline-popover="">
 				{#key easingKey}
@@ -1278,6 +1350,49 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 		display: flex;
 		background: var(--cf-panel, #ffffff);
 		border-bottom: 1px solid var(--cf-border, #c9cdd6);
+	}
+
+	.cf-timeline__camera-row {
+		position: sticky;
+		z-index: 3;
+		display: flex;
+		box-sizing: border-box;
+		width: 100%;
+		background: var(--cf-panel, #ffffff);
+		border-bottom: 1px solid var(--cf-border, #c9cdd6);
+	}
+
+	.cf-timeline__camera-name {
+		padding-inline-start: 8px;
+		font-weight: 600;
+	}
+
+	.cf-timeline__camera-key {
+		position: absolute;
+		top: 50%;
+		width: 24px;
+		height: 24px;
+		margin: -12px 0 0 -12px;
+		padding: 0;
+		border: 0;
+		border-radius: 4px;
+		background: transparent;
+		cursor: pointer;
+	}
+
+	.cf-timeline__camera-key:focus-visible {
+		outline: 2px solid var(--cf-focus, #1a5fd1);
+		outline-offset: 0;
+	}
+
+	.cf-timeline__camera-key .cf-timeline__diamond {
+		left: 50%;
+		margin: -5px 0 0 -5px;
+		pointer-events: none;
+	}
+
+	.cf-timeline__camera-key--current .cf-timeline__diamond {
+		background: var(--cf-accent, #3446c7);
 	}
 
 	.cf-timeline__corner {
