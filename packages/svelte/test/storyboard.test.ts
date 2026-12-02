@@ -323,6 +323,24 @@ describe('AnimaticPlayer', () => {
 		component = undefined;
 		expect(target.getState().stageView).toBe('canvas');
 	});
+
+	it('plays template variables with their defaults, not placeholders, and keeps a preview already on', async () => {
+		const target = await renderView('animatic');
+		// No preview was on: the player turns on the defaults (`{}`) and turns them off again when it unmounts.
+		expect(target.getState().templatePreview).toEqual({});
+		unmount(component!);
+		component = undefined;
+		expect(target.getState().templatePreview).toBeNull();
+		// A preview the user set stays as it is, during and after.
+		target.setTemplatePreview({ headline: 'Mine' });
+		const mine = target.getState().templatePreview;
+		component = mount(StoryboardHarness, { target: host, props: { editor: target, view: 'animatic' } });
+		flushSync();
+		expect(target.getState().templatePreview).toBe(mine);
+		unmount(component);
+		component = undefined;
+		expect(target.getState().templatePreview).toBe(mine);
+	});
 });
 
 describe('Studio view switcher', () => {

@@ -2,7 +2,8 @@
 @component
 Animatic player (CF-501): plays the document on the editor's stage through
 the scene cameras (the stage is switched to the camera view while the player
-is mounted, view-only, and back when it unmounts) with captions from
+is mounted, view-only, and back when it unmounts; with no template preview
+on, it shows each variable's default value meanwhile, as an export does) with captions from
 `@canvasforge/storyboard` `animaticCaptions`: each cut's telop (top) and
 dialogue (bottom), timed like the picture (D5/D6), cross-fading during
 transitions.
@@ -76,6 +77,22 @@ announced when the cut changes.
 		return () => {
 			try {
 				if (target.getState().stageView === 'camera') target.camera.setView(previous);
+			} catch {
+				// The editor may already be destroyed.
+			}
+		};
+	});
+
+	// Play the output as an export draws it: with no template preview on, every variable shows its default
+	// (`{}`), not its `{{name}}` placeholder, like the Board and Ekonte pictures. A preview already on is kept.
+	$effect(() => {
+		const target = untrack(() => editor);
+		if (target.getState().templatePreview !== null) return;
+		target.setTemplatePreview({});
+		const ours = target.getState().templatePreview;
+		return () => {
+			try {
+				if (target.getState().templatePreview === ours) target.setTemplatePreview(null);
 			} catch {
 				// The editor may already be destroyed.
 			}
