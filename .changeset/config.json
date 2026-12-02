@@ -7,7 +7,7 @@
 	"access": "public",
 	"baseBranch": "main",
 	"updateInternalDependencies": "patch",
-	"ignore": ["@canvasforge/exporter-svg", "@canvasforge/exporter-pdf"],
+	"ignore": ["@canvasforge/exporter-svg", "@canvasforge/exporter-pdf", "@canvasforge/render-server"],
 	"privatePackages": {
 		"version": false,
 		"tag": false

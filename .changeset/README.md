@@ -15,6 +15,6 @@ Configuration (`config.json`):
 - `baseBranch: main`, `access: public`.
 - `updateInternalDependencies: patch`: when a package is released, packages that depend on it get a patch bump of their dependency range.
 - `privatePackages.version: false`: private workspace packages (the repo root, apps) are never versioned or tagged.
-- `ignore: ["@canvasforge/exporter-svg", "@canvasforge/exporter-pdf"]`: exporter-svg and exporter-pdf (which depends on it) stay at `0.0.0` until their first release; without this, `updateInternalDependencies` would give them a patch bump whenever core is released. An ignored package may be named in a changeset body but not in its frontmatter. Remove a package from the list in the pull request that ships it.
+- `ignore: ["@canvasforge/exporter-svg", "@canvasforge/exporter-pdf", "@canvasforge/render-server"]`: exporter-svg, exporter-pdf (which depends on it) and render-server (which depends on both; its deliverable is the Docker image) stay at `0.0.0` until their first release; without this, `updateInternalDependencies` would give them a patch bump whenever core is released, and Changesets refuses a released package that depends on an ignored one. An ignored package may be named in a changeset body but not in its frontmatter. Remove a package from the list in the pull request that ships it.
 
 Releases are cut by the release workflow (docs/implementation-plan.md §2.14): it opens a "Version packages" pull request (`changeset version`) and publishes on merge. Do not run `changeset version` or `changeset publish` by hand.

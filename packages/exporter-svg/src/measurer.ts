@@ -1,5 +1,8 @@
 import type { TextMeasurer, TextMetrics, TextStyle } from '@canvasforge/core';
-import { parse, type Font } from 'opentype.js';
+// The ES build: the package `main` is a UMD bundle whose named exports Node's ESM loader cannot see
+// (`import { parse } from 'opentype.js'` throws under plain Node; only bundlers read `module`).
+import { parse } from 'opentype.js/dist/opentype.mjs';
+import type { Font } from 'opentype.js';
 import { createGposPairKerning, type PairKerning } from './gpos.js';
 import { num } from './format.js';
 import { detectFontFormat, readFontTable } from './sfnt.js';

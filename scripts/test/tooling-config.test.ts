@@ -14,11 +14,12 @@ describe('changesets config', () => {
 		expect((config.privatePackages as Record<string, unknown>).version).toBe(false);
 	});
 
-	test('exporter-svg and exporter-pdf (which depends on it) are ignored, so a core release cannot bump them past 0.0.0', async () => {
+	test('exporter-svg, exporter-pdf and render-server (which depend on it) are ignored, so a core release cannot bump them past 0.0.0', async () => {
 		const config = await json('.changeset/config.json');
-		expect(config.ignore).toEqual(['@canvasforge/exporter-svg', '@canvasforge/exporter-pdf']);
+		expect(config.ignore).toEqual(['@canvasforge/exporter-svg', '@canvasforge/exporter-pdf', '@canvasforge/render-server']);
 		expect((await json('packages/exporter-svg/package.json')).version).toBe('0.0.0');
 		expect((await json('packages/exporter-pdf/package.json')).version).toBe('0.0.0');
+		expect((await json('packages/render-server/package.json')).version).toBe('0.0.0');
 	});
 
 	test('no changeset mixes an ignored package with released ones (changeset version refuses such a file)', async () => {
@@ -111,5 +112,36 @@ describe('Studio build', () => {
 		}
 		// jsPDF loads them with import() and reports a failed load: the stub fails to load.
 		await expect(import(join(REPO_ROOT, 'apps/studio/src/lib/jspdf-optional.ts'))).rejects.toThrow(/not part of the CanvasForge Studio build/);
+	});
+});
+
+describe('render-server Dockerfile (CF-404)', () => {
+	const runtimeStage = async () => {
+		const text = await readFile(join(REPO_ROOT, 'packages/render-server/Dockerfile'), 'utf8');
+		// Instructions of the last stage, continuation lines joined.
+		const stage = text.split(/^FROM /mu).at(-1)!;
+		return stage
+			.replace(/\\\n/gu, ' ')
+			.split('\n')
+			.map((line) => line.trim())
+			.filter((line) => line !== '' && !line.startsWith('#'));
+	};
+
+	test('downloads the headless shell before copying the per-commit application, so the download stays a cached layer', async () => {
+		const lines = await runtimeStage();
+		const ensure = lines.findIndex((line) => line.startsWith('RUN ') && line.includes('browser ensure'));
+		const app = lines.findIndex((line) => line.startsWith('COPY ') && line.includes('/deploy'));
+		expect(ensure).toBeGreaterThanOrEqual(0);
+		expect(app).toBeGreaterThan(ensure);
+		// Nothing before the download comes from the build stage's compiled sources.
+		const copies = lines.slice(0, ensure).filter((line) => line.startsWith('COPY '));
+		expect(copies.every((line) => line.includes('/fonts/'))).toBe(true);
+	});
+
+	test('runs node under tini, which reaps the orphaned Chrome helpers node as PID 1 would leave as zombies', async () => {
+		const lines = await runtimeStage();
+		expect(lines.find((line) => line.startsWith('RUN apt-get'))).toMatch(/\btini\b/u);
+		expect(lines).toContain('ENTRYPOINT ["/usr/bin/tini", "--"]');
+		expect(lines.at(-1)).toBe('CMD ["node", "dist/server.js"]');
 	});
 });

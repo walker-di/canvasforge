@@ -74,6 +74,19 @@ export default defineConfig({
 				}
 			},
 			{
+				// @canvasforge/render-server (CF-404): renderBundle and the HTTP server in Node. The PNG test drives the real
+				// HyperFrames producer with the headless shell `hyperframes browser ensure` caches; FFmpeg is faked (the Docker
+				// image's real FFmpeg runs in CI's render-server job, packages/render-server/test/docker).
+				resolve: { alias },
+				test: {
+					name: 'render-server',
+					include: ['packages/render-server/test/**/*.test.ts'],
+					exclude: [...configDefaults.exclude, 'packages/render-server/test/docker/**'],
+					environment: 'node',
+					testTimeout: 30_000
+				}
+			},
+			{
 				resolve: { alias },
 				// Browser tests cannot read process.env. Goldens use these to fail on a missing baseline in CI and to
 				// keep text baselines per platform (font rasterisation and sub-pixel advances differ by OS).

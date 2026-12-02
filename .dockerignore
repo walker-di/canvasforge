@@ -1,0 +1,22 @@
+# Build context of packages/render-server/Dockerfile (built from the repository root).
+# Dependencies are installed inside the image from bun.lock; local builds, caches and VCS data stay out.
+.git
+.github
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+**/.svelte-kit
+**/build
+**/coverage
+**/__screenshots__
+**/__actual__
+**/.vitest-attachments
+**/.wrangler
+**/.DS_Store
+.env
+.env.*
+docs
+# Tests are not part of the image (the packages build from src/ only).
+packages/*/test
+apps/*/src
+apps/*/static

@@ -36,7 +36,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 | `@canvasforge/exporter-hyperframes` | [HyperFrames export](packages/exporter-hyperframes/README.md), mode 1: a project whose canvas the CanvasForge runtime draws frame by frame (frame source), `<audio>` elements from the audio model, content-addressed assets, a deterministic zip; single-file 2D/3D runtime bundles with a determinism guard. Mode 2 (editable GSAP) later | In progress |
 | `@canvasforge/exporter-pdf` | [`toPDF`](packages/exporter-pdf/README.md): one PDF page per scene, vector shapes and text as glyph outlines, rasters at the export dpi for what PDF cannot draw, deterministic bytes | In progress |
 | `@canvasforge/storyboard` | Board, ekonte and animatic helpers | Planned |
-| `@canvasforge/render-server` | Server rendering | Planned |
+| `@canvasforge/render-server` | [Server rendering](packages/render-server/README.md) in Node: `renderBundle` turns a `.cfz` bundle into MP4/WebM, PNG/JPEG (HyperFrames producer + FFmpeg), SVG or PDF with limits and typed errors; a token-protected HTTP server and a Docker image | In progress |
 
 ## Develop
 

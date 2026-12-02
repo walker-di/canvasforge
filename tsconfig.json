@@ -1,4 +1,4 @@
 {
   "files": [],
-  "references": [{ "path": "packages/core" }, { "path": "packages/renderer-pixi" }, { "path": "packages/exporter-svg" }, { "path": "packages/exporter-pdf" }, { "path": "packages/exporter-hyperframes" }, { "path": "packages/interaction" }, { "path": "packages/video" }, { "path": "packages/renderer-3d" }, { "path": "packages/editor" }]
+  "references": [{ "path": "packages/core" }, { "path": "packages/renderer-pixi" }, { "path": "packages/exporter-svg" }, { "path": "packages/exporter-pdf" }, { "path": "packages/exporter-hyperframes" }, { "path": "packages/interaction" }, { "path": "packages/video" }, { "path": "packages/renderer-3d" }, { "path": "packages/editor" }, { "path": "packages/render-server" }]
 }

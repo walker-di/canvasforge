@@ -65,6 +65,11 @@ jobs:
       - name: Install Playwright Chromium
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bunx playwright install --with-deps chromium
+      # The render-server PNG test draws through the HyperFrames producer with the headless shell the
+      # pinned CLI caches (its system libraries come with Playwright's Chromium above).
+      - name: Install the HyperFrames headless shell
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bunx hyperframes@0.9.107 browser ensure
       - name: Unit and browser tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run test:all
@@ -75,3 +80,51 @@ jobs:
           name: golden-actuals
           path: packages/renderer-pixi/test/__actual__/
           if-no-files-found: ignore
+
+  # @canvasforge/render-server (CF-404): build the Docker image (linux/amd64, layers cached in the GitHub
+  # Actions cache) and run the integration tests against a running container: health and auth, the S1
+  # 150-frame MP4, stills vs MP4 frames, 429, DELETE, the Studio demo MP4 with audio (FFprobe inside the
+  # container), PNG / JPEG / SVG / PDF / WebM outputs and a rejected remote-URL bundle.
+  render-server-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the render server image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packages/render-server/Dockerfile
+          platforms: linux/amd64
+          tags: canvasforge-render:ci
+          load: true
+          cache-from: type=gha,scope=render-server
+          cache-to: type=gha,mode=max,scope=render-server
+      - name: Start the container
+        run: |
+          TOKEN="$(openssl rand -hex 24)"
+          echo "::add-mask::$TOKEN"
+          echo "CF_RENDER_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+          docker run -d --name cf-render -p 8080:8080 -e TOKEN="$TOKEN" canvasforge-render:ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs cf-render
+          exit 1
+      - name: Integration tests against the container
+        env:
+          CF_RENDER_URL: http://127.0.0.1:8080
+          CF_RENDER_CONTAINER: cf-render
+        run: bunx vitest run --config packages/render-server/vitest.docker.config.ts
+      - name: Container log
+        if: ${{ always() }}
+        run: docker logs cf-render 2>&1 | tail -n 400 || true
+      - name: Image size
+        if: ${{ always() }}
+        run: docker image ls canvasforge-render:ci

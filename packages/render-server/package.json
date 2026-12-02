@@ -1,0 +1,40 @@
+{
+  "name": "@canvasforge/render-server",
+  "version": "0.0.0",
+  "description": "CanvasForge server rendering for Node 22: renderBundle (MP4/WebM, PNG/JPEG, SVG, PDF from a self-contained .cfz bundle) and a small authenticated HTTP server, with a Dockerfile.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/render-server"
+  },
+  "dependencies": {
+    "@canvasforge/core": "workspace:*",
+    "@canvasforge/exporter-hyperframes": "workspace:*",
+    "@canvasforge/exporter-pdf": "workspace:*",
+    "@canvasforge/exporter-svg": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "@hyperframes/engine": "0.9.107",
+    "@hyperframes/producer": "0.9.107",
+    "hono": "^4.13.23",
+    "linkedom": "0.18.15"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "fflate": "^0.8.3"
+  }
+}

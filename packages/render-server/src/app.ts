@@ -1,0 +1,288 @@
+/**
+ * `createServer`: the render HTTP API (plan section 2.12) as a Hono app.
+ *
+ * | Route | Auth | Result |
+ * |---|---|---|
+ * | `POST /render` | bearer | multipart `bundle` (file) + `options` (JSON) → 202 `{ id }`; 429 while a job runs |
+ * | `GET /render/:id` | bearer | `{ id, status, progress, error?, mime?, bytes?, warnings?, seconds? }` |
+ * | `GET /render/:id/output` | bearer | the output file, streamed (409 until the job succeeded) |
+ * | `DELETE /render/:id` | bearer | cancels a running job, or deletes a finished job and its output |
+ * | `GET /health` | none | `{ ok: true, busy }` |
+ *
+ * One job per process: a POST while a job is queued or running gets 429.
+ * Accepting a job discards the previous finished one (and its output file).
+ */
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Readable } from 'node:stream';
+import { Hono, type Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { RenderError } from './errors.js';
+import { resolveLimits, type RenderLimits } from './limits.js';
+import { checkOutput, checkVariables, renderBundle, type RenderBundleInput, type RenderOutput, type RenderProgress, type RenderResult, type RenderWarning } from './render.js';
+
+/** Status of a job. */
+export type JobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+/** What `GET /render/:id` returns. */
+export interface JobInfo {
+	id: string;
+	status: JobStatus;
+	progress: RenderProgress;
+	error?: ReturnType<RenderError['toJSON']>;
+	mime?: string;
+	bytes?: number;
+	warnings?: RenderWarning[];
+	/** Wall-clock seconds from start to end, once finished. */
+	seconds?: number;
+}
+
+/** Options of {@link createServer}. */
+export interface RenderServerOptions {
+	/** The bearer token every route but `/health` requires. Must not be empty. */
+	token: string;
+	/** Where jobs keep temp folders and outputs. Default `<os tmpdir>/canvasforge-render`. */
+	workDir?: string;
+	/** Limits of every job (requests cannot change them). */
+	limits?: Partial<RenderLimits>;
+	/** The renderer (default {@link renderBundle}); tests pass a fake. Gets everything but `workDir`'s choice of output name. */
+	render?: (input: RenderBundleInput) => Promise<RenderResult>;
+	/** Passed through to each render (FFmpeg paths, engine). */
+	renderDefaults?: Pick<RenderBundleInput, 'ffmpeg' | 'engine'>;
+}
+
+/** The server: a Hono app plus its fetch handler and a shutdown. */
+export interface RenderServer {
+	app: Hono;
+	fetch: (request: Request) => Response | Promise<Response>;
+	/** Aborts a running job and deletes the outputs this server still holds. */
+	close(): Promise<void>;
+}
+
+interface Job extends JobInfo {
+	controller: AbortController;
+	startedAt: number;
+	outputPath?: string;
+	/** Settles when the render settles. */
+	done: Promise<void>;
+}
+
+const MULTIPART_OVERHEAD = 1024 * 1024;
+
+/** Constant-time comparison of two secrets of any length (SHA-256 of each, then `timingSafeEqual`). */
+export function safeEqual(a: string, b: string): boolean {
+	const left = createHash('sha256').update(a).digest();
+	const right = createHash('sha256').update(b).digest();
+	return timingSafeEqual(left, right);
+}
+
+function publicInfo(job: Job): JobInfo {
+	return {
+		id: job.id,
+		status: job.status,
+		progress: job.progress,
+		...(job.error ? { error: job.error } : {}),
+		...(job.mime ? { mime: job.mime } : {}),
+		...(job.bytes !== undefined ? { bytes: job.bytes } : {}),
+		...(job.warnings ? { warnings: job.warnings } : {}),
+		...(job.seconds !== undefined ? { seconds: job.seconds } : {})
+	};
+}
+
+function errorBody(c: Context, status: 400 | 401 | 404 | 409 | 413 | 429 | 500, code: string, message: string): Response {
+	return c.json({ error: { code, message } }, status);
+}
+
+/** Parse the `options` form field: `{ output, variables? }`. Throws `RenderError` `invalid_options`. */
+function parseOptions(raw: unknown): { output: RenderOutput; variables?: Record<string, string> } {
+	if (typeof raw !== 'string') throw new RenderError('invalid_options', 'the "options" field must be a JSON string');
+	let value: unknown;
+	try {
+		value = JSON.parse(raw);
+	} catch {
+		throw new RenderError('invalid_options', 'the "options" field is not valid JSON');
+	}
+	if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new RenderError('invalid_options', 'options must be an object');
+	const { output, variables, ...rest } = value as Record<string, unknown>;
+	const unknown = Object.keys(rest);
+	if (unknown.length > 0) throw new RenderError('invalid_options', `unknown option ${JSON.stringify(unknown[0])} (limits are set by the server)`);
+	// Checked here too, so a malformed request gets 400 at once instead of taking the job slot.
+	const checked = checkVariables(variables);
+	return { output: checkOutput(output), ...(checked !== undefined ? { variables: checked } : {}) };
+}
+
+/**
+ * Create the render server. `token` is required; every route but
+ * `/health` needs `Authorization: Bearer <token>` (compared in constant time).
+ */
+export function createServer(options: RenderServerOptions): RenderServer {
+	if (typeof options?.token !== 'string' || options.token.length === 0) throw new TypeError('createServer: token must be a non-empty string');
+	const token = options.token;
+	const limits = resolveLimits(options.limits);
+	const workDir = options.workDir ?? join(tmpdir(), 'canvasforge-render');
+	const render = options.render ?? renderBundle;
+	let current: Job | undefined;
+	let reserving = false;
+
+	const busy = (): boolean => reserving || current?.status === 'queued' || current?.status === 'running';
+	const discard = async (job: Job | undefined): Promise<void> => {
+		if (job?.outputPath) await rm(job.outputPath, { force: true }).catch(() => undefined);
+	};
+
+	const app = new Hono();
+	app.get('/health', (c) => c.json({ ok: true, busy: busy() }));
+
+	const authorize = async (c: Context, next: () => Promise<void>): Promise<Response | void> => {
+		const match = /^Bearer\s+(.+)$/iu.exec(c.req.header('authorization') ?? '');
+		if (!match || !safeEqual(match[1]!.trim(), token)) {
+			c.header('WWW-Authenticate', 'Bearer realm="canvasforge-render"');
+			return errorBody(c, 401, 'unauthorized', 'a valid bearer token is required');
+		}
+		await next();
+	};
+	app.use('/render', authorize);
+	app.use('/render/*', authorize);
+
+	app.post(
+		'/render',
+		async (c, next) => {
+			if (busy()) return errorBody(c, 429, 'busy', 'a render is already running in this process');
+			await next();
+		},
+		bodyLimit({
+			maxSize: limits.maxBundleBytes + MULTIPART_OVERHEAD,
+			onError: (c) => errorBody(c, 413, 'limit_exceeded', `the request is larger than ${limits.maxBundleBytes} bytes plus form overhead`)
+		}),
+		async (c) => {
+			if (busy()) return errorBody(c, 429, 'busy', 'a render is already running in this process');
+			reserving = true;
+			let input: { bundle: Uint8Array; output: RenderOutput; variables?: Record<string, string> };
+			try {
+				const form = await c.req.parseBody();
+				const file = form.bundle;
+				if (!(file instanceof Blob)) throw new RenderError('invalid_options', 'the "bundle" field must be a file');
+				if (file.size > limits.maxBundleBytes) {
+					reserving = false;
+					return errorBody(c, 413, 'limit_exceeded', `the bundle is ${file.size} bytes (max ${limits.maxBundleBytes})`);
+				}
+				const parsed = parseOptions(form.options);
+				input = { bundle: new Uint8Array(await file.arrayBuffer()), ...parsed };
+			} catch (error) {
+				reserving = false;
+				if (error instanceof RenderError) return errorBody(c, 400, error.code, error.message);
+				return errorBody(c, 400, 'invalid_options', 'the body must be multipart/form-data with "bundle" and "options"');
+			}
+			const previous = current;
+			const controller = new AbortController();
+			const job: Job = {
+				id: randomUUID(),
+				status: 'queued',
+				progress: { stage: 'unpack', fraction: 0 },
+				controller,
+				startedAt: Date.now(),
+				done: Promise.resolve()
+			};
+			current = job;
+			reserving = false;
+			await discard(previous);
+			job.done = (async () => {
+				job.status = 'running';
+				try {
+					const result = await render({
+						...options.renderDefaults,
+						bundle: input.bundle,
+						output: input.output,
+						...(input.variables ? { variables: input.variables } : {}),
+						limits,
+						workDir,
+						signal: controller.signal,
+						onProgress: (progress) => {
+							job.progress = progress;
+						}
+					});
+					job.outputPath = result.path;
+					if (controller.signal.aborted) {
+						await discard(job);
+						job.outputPath = undefined;
+						job.status = 'cancelled';
+					} else {
+						job.status = 'succeeded';
+						job.mime = result.mime;
+						job.bytes = result.bytes;
+						job.warnings = result.warnings;
+					}
+				} catch (error) {
+					if (controller.signal.aborted) {
+						job.status = 'cancelled';
+					} else {
+						job.status = 'failed';
+						job.error = error instanceof RenderError ? error.toJSON() : { code: 'render_failed', message: error instanceof Error ? error.message : String(error) };
+					}
+				} finally {
+					job.seconds = Math.round((Date.now() - job.startedAt) / 100) / 10;
+				}
+			})();
+			return c.json({ id: job.id }, 202);
+		}
+	);
+	app.onError((error, c) => {
+		reserving = false;
+		return errorBody(c, 500, 'internal', error instanceof Error ? error.message : 'internal error');
+	});
+
+	const find = (c: Context): Job | undefined => (current && current.id === c.req.param('id') ? current : undefined);
+
+	app.get('/render/:id', (c) => {
+		const job = find(c);
+		if (!job) return errorBody(c, 404, 'not_found', 'no such job');
+		return c.json(publicInfo(job));
+	});
+
+	app.get('/render/:id/output', async (c) => {
+		const job = find(c);
+		if (!job) return errorBody(c, 404, 'not_found', 'no such job');
+		if (job.status !== 'succeeded' || !job.outputPath) return errorBody(c, 409, 'not_ready', `the job is ${job.status}`);
+		const stream = Readable.toWeb(createReadStream(job.outputPath)) as unknown as ReadableStream<Uint8Array>;
+		const extension = job.outputPath.slice(job.outputPath.lastIndexOf('.') + 1);
+		return new Response(stream, {
+			status: 200,
+			headers: {
+				'content-type': job.mime ?? 'application/octet-stream',
+				...(job.bytes !== undefined ? { 'content-length': String(job.bytes) } : {}),
+				'content-disposition': `attachment; filename="canvasforge-${job.id}.${extension}"`,
+				'cache-control': 'no-store'
+			}
+		});
+	});
+
+	app.delete('/render/:id', async (c) => {
+		const job = find(c);
+		if (!job) return errorBody(c, 404, 'not_found', 'no such job');
+		if (job.status === 'queued' || job.status === 'running') {
+			job.controller.abort(new Error('cancelled by DELETE'));
+			await job.done;
+			return c.json(publicInfo(job));
+		}
+		await discard(job);
+		current = undefined;
+		return c.json({ id: job.id, status: 'deleted' });
+	});
+
+	return {
+		app,
+		fetch: (request) => app.fetch(request),
+		async close() {
+			const job = current;
+			if (job && (job.status === 'queued' || job.status === 'running')) {
+				job.controller.abort(new Error('server closed'));
+				await job.done;
+			}
+			await discard(job);
+			current = undefined;
+		}
+	};
+}
+

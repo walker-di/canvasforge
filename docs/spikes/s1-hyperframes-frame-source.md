@@ -34,4 +34,6 @@ The project under test is what CF-401 ships: `exportFrameSourceProject` from `@c
 
 ## To do (CF-404)
 
-Run `hyperframes render` on the 2D fixture for 150 frames inside the render image (Docker, working FFmpeg). Hash frames 0, 37 and 90 of the MP4 against a second render that seeks them out of order, and record the result here.
+The 150-frame check now lives in CI's `render-server-docker` job (`packages/render-server/test/docker/container.test.ts`): the render image renders a 5 s, 30 fps mode 1 project of the 2D fixture to MP4 through `renderBundle` (the HyperFrames 0.9.107 producer), FFprobe in the container counts exactly 150 frames, and stills of frames 90, 37 and 0 rendered out of order (a repeat byte-identical) must each be within SSIM 0.95 of the MP4's frame (pixel-exact hashing is not possible against a lossy H.264 frame).
+
+TODO (orchestrator): once that job has run green, record the run here and change the verdict to pass.
