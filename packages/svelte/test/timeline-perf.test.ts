@@ -1,4 +1,4 @@
-import { createEditor, keyframesOf, type CFDocument, type KeyframeRef, type Node } from '@canvasforge/editor';
+import { createEditor, keyframesOf, type CFDocument, type Editor, type KeyframeRef, type Node } from '@canvasforge/editor';
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import TimelineHarness from './TimelineHarness.svelte';
@@ -18,6 +18,15 @@ declare const __CF_CI__: boolean;
 /** Median per-edit update (ms): one 60 Hz frame locally; CI runners are about twice as slow, so two frames. */
 const TIMELINE_BUDGET_MS = __CF_CI__ ? 32 : 16;
 const TIMELINE_P95_MS = 50;
+/**
+ * A drag or nudge of 600 keyframes is one validated store update over all 300 elements: the core
+ * schema check of every node and the immutable write take about 9 ms locally without any panel
+ * (about 4x that on CI), the cost every 300-element edit pays (CF-208). The timeline must add at
+ * most TIMELINE_BUDGET_MS to it; the whole update has its own guard against regressions (speeding
+ * up the store itself is CF-505).
+ */
+const BULK_MEDIAN_MS = __CF_CI__ ? 64 : 25;
+const BULK_P95_MS = __CF_CI__ ? 120 : 50;
 const NODES = 300;
 const EDITS = 60;
 
@@ -85,6 +94,37 @@ const stats = (times: number[]): { median: number; p95: number } => {
 	return { median: sorted[Math.floor(sorted.length / 2)]!, p95: sorted[Math.floor(sorted.length * 0.95)]! };
 };
 
+/** Drag then nudge a selection over the whole scene (600 keyframes); returns the update times (ms). */
+function bulkEdits(editor: Editor): { drag: number[]; nudge: number[] } {
+	// A selection over the whole scene: the middle x keyframe and the second opacity keyframe of every element.
+	const all: KeyframeRef[] = [];
+	for (const child of editor.getState().document.scenes[0]!.layers[0]!.children) {
+		all.push({ nodeId: child.id, property: 'transform.x', atMs: keyframesOf(child, 'transform.x')[1]!.atMs });
+		all.push({ nodeId: child.id, property: 'opacity', atMs: keyframesOf(child, 'opacity')[1]!.atMs });
+	}
+	expect(all).toHaveLength(2 * NODES);
+	const many = editor.timeline.beginDrag({ kind: 'keyframes', refs: all, anchor: all[0] });
+	const manyUpdates: number[] = [];
+	let dragged: readonly KeyframeRef[] = all;
+	for (let i = 0; i < EDITS + 5; i++) {
+		const start = performance.now();
+		dragged = many.update((i % 20) * 5 - 50, { snap: { pxPerMs: 0.4 } }).refs ?? dragged;
+		flushSync();
+		if (i >= 5) manyUpdates.push(performance.now() - start);
+	}
+	expect(many.commit()?.label).toBe('timeline-move-keyframes');
+	let moved: readonly KeyframeRef[] = editor.timeline.moveKeyframes(dragged, -15).refs;
+	const nudges: number[] = [];
+	for (let i = 0; i < 25; i++) {
+		const start = performance.now();
+		moved = editor.timeline.nudgeKeyframes(moved, i % 2 === 0 ? 1 : -1).refs;
+		flushSync();
+		if (i >= 5) nudges.push(performance.now() - start);
+	}
+	expect(moved).toHaveLength(2 * NODES);
+	return { drag: manyUpdates, nudge: nudges };
+}
+
 describe('timeline performance (CF-306)', () => {
 	it(`edits keyframes within budget with ${NODES} animated elements`, async () => {
 		const scheduler = manualScheduler();
@@ -122,32 +162,7 @@ describe('timeline performance (CF-306)', () => {
 				if (i >= 5) updates.push(performance.now() - start);
 			}
 			drag.commit();
-			// A selection over the whole scene: the middle x keyframe and the last opacity keyframe of every element.
-			const all: KeyframeRef[] = [];
-			for (const child of editor.getState().document.scenes[0]!.layers[0]!.children) {
-				all.push({ nodeId: child.id, property: 'transform.x', atMs: keyframesOf(child, 'transform.x')[1]!.atMs });
-				all.push({ nodeId: child.id, property: 'opacity', atMs: 300 });
-			}
-			expect(all).toHaveLength(2 * NODES);
-			const many = editor.timeline.beginDrag({ kind: 'keyframes', refs: all, anchor: all[0] });
-			const manyUpdates: number[] = [];
-			let dragged: readonly KeyframeRef[] = all;
-			for (let i = 0; i < EDITS + 5; i++) {
-				const start = performance.now();
-				dragged = many.update((i % 20) * 5 - 50, { snap: { pxPerMs: 0.4 } }).refs ?? dragged;
-				flushSync();
-				if (i >= 5) manyUpdates.push(performance.now() - start);
-			}
-			expect(many.commit()?.label).toBe('timeline-move-keyframes');
-			let moved: readonly KeyframeRef[] = editor.timeline.moveKeyframes(dragged, -15).refs;
-			const nudges: number[] = [];
-			for (let i = 0; i < 25; i++) {
-				const start = performance.now();
-				moved = editor.timeline.nudgeKeyframes(moved, i % 2 === 0 ? 1 : -1).refs;
-				flushSync();
-				if (i >= 5) nudges.push(performance.now() - start);
-			}
-			expect(moved).toHaveLength(2 * NODES);
+			const bulk = bulkEdits(editor);
 			// Playback frames: only the playhead moves.
 			let now = 1000;
 			const frames: number[] = [];
@@ -165,18 +180,27 @@ describe('timeline performance (CF-306)', () => {
 			const c = stats(commands);
 			const u = stats(updates);
 			const f = stats(frames);
-			const mu = stats(manyUpdates);
-			const n = stats(nudges);
+			const mu = stats(bulk.drag);
+			const n = stats(bulk.nudge);
+			// The same bulk edits without the timeline: what the store alone costs.
+			if (component) unmount(component);
+			component = undefined;
+			flushSync();
+			const base = bulkEdits(editor);
+			const bmu = stats(base.drag);
+			const bn = stats(base.nudge);
 			console.info(
-				`[cf-306 perf] ${NODES} animated nodes: command median ${c.median.toFixed(2)} / p95 ${c.p95.toFixed(2)} ms, drag update median ${u.median.toFixed(2)} / p95 ${u.p95.toFixed(2)} ms, ${all.length}-keyframe drag update median ${mu.median.toFixed(2)} / p95 ${mu.p95.toFixed(2)} ms, ${all.length}-keyframe nudge median ${n.median.toFixed(2)} ms, playback frame median ${f.median.toFixed(2)} ms`
+				`[cf-306 perf] ${NODES} animated nodes: command median ${c.median.toFixed(2)} / p95 ${c.p95.toFixed(2)} ms, drag update median ${u.median.toFixed(2)} / p95 ${u.p95.toFixed(2)} ms, 600-keyframe drag update median ${mu.median.toFixed(2)} / p95 ${mu.p95.toFixed(2)} ms (store alone ${bmu.median.toFixed(2)}), 600-keyframe nudge median ${n.median.toFixed(2)} ms (store alone ${bn.median.toFixed(2)}), playback frame median ${f.median.toFixed(2)} ms`
 			);
 			expect(c.median).toBeLessThanOrEqual(TIMELINE_BUDGET_MS);
 			expect(c.p95).toBeLessThanOrEqual(TIMELINE_P95_MS);
 			expect(u.median).toBeLessThanOrEqual(TIMELINE_BUDGET_MS);
 			expect(u.p95).toBeLessThanOrEqual(TIMELINE_P95_MS);
-			expect(mu.median).toBeLessThanOrEqual(TIMELINE_BUDGET_MS);
-			expect(mu.p95).toBeLessThanOrEqual(TIMELINE_P95_MS);
-			expect(n.median).toBeLessThanOrEqual(TIMELINE_BUDGET_MS);
+			expect(mu.median - bmu.median).toBeLessThanOrEqual(TIMELINE_BUDGET_MS);
+			expect(n.median - bn.median).toBeLessThanOrEqual(TIMELINE_BUDGET_MS);
+			expect(mu.median).toBeLessThanOrEqual(BULK_MEDIAN_MS);
+			expect(mu.p95).toBeLessThanOrEqual(BULK_P95_MS);
+			expect(n.median).toBeLessThanOrEqual(BULK_MEDIAN_MS);
 			expect(f.median).toBeLessThanOrEqual(TIMELINE_BUDGET_MS);
 		} finally {
 			if (component) unmount(component);
