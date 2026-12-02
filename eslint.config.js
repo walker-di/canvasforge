@@ -178,7 +178,8 @@ export default defineConfig(
 			'.vitest-attachments/**',
 			'**/*.tsbuildinfo',
 			'**/.svelte-kit/**',
-			'apps/*/build/**'
+			'apps/*/build/**',
+			'docs-site/**'
 		]
 	},
 	tseslint.configs.recommended,

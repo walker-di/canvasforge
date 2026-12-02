@@ -19,10 +19,15 @@ import {
 } from './types.js';
 import { EFFECT_AMOUNT_RANGES, EFFECT_PHASE_PRESETS } from './scene/effects.js';
 
+/** Shortest scene, in ms. */
 export const MIN_SCENE_DURATION_MS = 200;
+/** Longest scene (10 minutes), in ms. */
 export const MAX_SCENE_DURATION_MS = 600_000;
+/** Largest canvas or scene side, in pixels. */
 export const MAX_CANVAS_SIDE = 8192;
+/** Most scenes in one document. */
 export const MAX_SCENES = 2000;
+/** Deepest group nesting the schema accepts. */
 export const MAX_NODE_DEPTH = 16;
 
 const id = z.string().min(1).max(160);
@@ -421,6 +426,10 @@ const audioTrack = z.object({
 	clips: z.array(audioClip)
 });
 
+/**
+ * The Zod schema of a {@link CFDocument} (schema 1.0). Prefer {@link parseDocument}, which also returns readable
+ * issues; the published JSON Schema (`docs/schema/canvasforge-document-1.0.json`) is generated from it.
+ */
 export const documentSchema: z.ZodType<CFDocument> = z.object({
 	schemaVersion: z.literal(SCHEMA_VERSION),
 	id,
@@ -447,6 +456,7 @@ export const documentSchema: z.ZodType<CFDocument> = z.object({
 	meta: z.record(z.string(), z.unknown()).optional()
 });
 
+/** One problem found while validating a document or a value, with the path to it. */
 export interface ValidationIssue {
 	/** Dotted path into the document, e.g. `scenes.0.layers.1.children.2.width`. */
 	path: string;
@@ -543,6 +553,7 @@ export function audioTrackFieldIssues(track: unknown): ValidationIssue[] {
 	return issuesOf(audioTrack.safeParse({ ...track, clips: [] }));
 }
 
+/** The outcome of a validation: the parsed value, or the list of issues. */
 export type ParseResult<T> = { ok: true; value: T } | { ok: false; issues: ValidationIssue[] };
 
 function* walkNodes(nodes: readonly Node[], depth: number, path: string): Generator<[Node, number, string]> {

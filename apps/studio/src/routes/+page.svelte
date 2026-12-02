@@ -9,6 +9,7 @@
 	import ProjectActions from '../lib/ProjectActions.svelte';
 	import { demoGreenScreenPng } from '../lib/demo-greenscreen.js';
 	import { demoPhotoPng } from '../lib/demo-photo.js';
+	import { docsUrl } from '../lib/docs-url.js';
 	import demoAudio from '../lib/demo-audio.webm?url';
 	import demoModel from '../lib/demo-model.glb?url';
 	import demoVideo from '../lib/demo-video.webm?url';
@@ -19,6 +20,11 @@
 	import { previewTemplateDefaults } from '../lib/template-preview.js';
 
 	const PRODUCTION_URL = 'https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=studio';
+	/**
+	 * The guides and API reference (CF-504): `docs/` next to the Studio in the Pages build, the hosted site
+	 * elsewhere (see docs-url.ts). `rel="external"` makes it a full page load, since the docs are not a SvelteKit route.
+	 */
+	const DOCS_URL = docsUrl(import.meta.env.VITE_DOCS_URL);
 
 	const fonts = { regular: interRegular, bold: interBold };
 	/**
@@ -217,6 +223,7 @@
 			<Studio document={current.document} assets={current.assets} {options} headingLevel={1} pageShortcuts timelineOpen bind:view bind:editor {onchange}>
 				{#snippet actions()}
 					<ProjectActions onimport={importFile} onexport={exportFile} onreset={reset} {status} {statusProblem} />
+					<a class="docs" href={DOCS_URL} rel="external">Docs</a>
 					<a class="production" href={PRODUCTION_URL} rel="noopener">Used in production: <strong>AI Maker Lab Storyboard</strong></a>
 				{/snippet}
 			</Studio>
@@ -242,12 +249,14 @@
 		font: 1rem system-ui, sans-serif;
 	}
 
+	.docs,
 	.production {
 		color: var(--cf-ink);
 		font-size: 0.875rem;
 		text-underline-offset: 3px;
 	}
 
+	.docs:focus-visible,
 	.production:focus-visible {
 		outline: 3px solid var(--cf-focus);
 		outline-offset: 2px;

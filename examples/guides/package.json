@@ -1,0 +1,40 @@
+{
+  "name": "@canvasforge/example-guides",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The code samples of docs/guides (CF-504): type-checked by `bun run check:docs`, the Node ones also run in the core Vitest project, and quoted into the guides by scripts/docs-snippets.ts.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "check": "tsc -p tsconfig.json && svelte-check --tsconfig ./tsconfig.svelte.json --fail-on-warnings"
+  },
+  "dependencies": {
+    "@canvasforge/core": "workspace:*",
+    "@canvasforge/editor": "workspace:*",
+    "@canvasforge/exporter-hyperframes": "workspace:*",
+    "@canvasforge/exporter-pdf": "workspace:*",
+    "@canvasforge/exporter-svg": "workspace:*",
+    "@canvasforge/interaction": "workspace:*",
+    "@canvasforge/react": "workspace:*",
+    "@canvasforge/render-server": "workspace:*",
+    "@canvasforge/renderer-3d": "workspace:*",
+    "@canvasforge/renderer-pixi": "workspace:*",
+    "@canvasforge/storyboard": "workspace:*",
+    "@canvasforge/svelte": "workspace:*",
+    "@canvasforge/video": "workspace:*",
+    "@hono/node-server": "^2.1.11",
+    "mediabunny": "^1.61.4",
+    "pixi.js": "^8.23.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "svelte": "^5.59.2",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "svelte-check": "^4.7.8",
+    "typescript": "^6.0.3"
+  }
+}

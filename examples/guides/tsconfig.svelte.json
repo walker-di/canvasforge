@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": [],
+    "paths": {
+      "@canvasforge/svelte": ["../../packages/svelte/src/index.ts"]
+    }
+  },
+  "include": ["src/svelte/**/*.ts", "src/svelte/**/*.svelte"],
+  "exclude": []
+}

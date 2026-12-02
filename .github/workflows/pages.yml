@@ -1,4 +1,5 @@
-# CF-503: the example Studio (apps/studio) on GitHub Pages, https://walker-di.github.io/canvasforge/.
+# CF-503: the example Studio (apps/studio) on GitHub Pages, https://walker-di.github.io/canvasforge/,
+# and (CF-504) the guides and API reference under https://walker-di.github.io/canvasforge/docs/.
 # The site lives under /canvasforge, so the build sets BASE_PATH (SvelteKit paths.base, see
 # apps/studio/base-path.ts). Needs Pages enabled once in the repository settings with
 # "GitHub Actions" as the source (an owner step); until then the deploy job fails.
@@ -26,11 +27,17 @@ jobs:
       - run: bun install --frozen-lockfile
       # The Studio bundles the packages' dist/ (the HyperFrames exporter and its runtime bundles among them).
       - name: Build the packages
-        run: bunx tsc -b && bun run build:runtime
+        run: bunx tsc -b && bun run build:runtime && bun run build:svelte
       - name: Build the Studio for /canvasforge
         env:
           BASE_PATH: /canvasforge
+          # The docs are built into build/docs below, so the Studio's Docs link points next to it (relative).
+          VITE_DOCS_URL: docs/
         run: bun run build:studio
+      # The documentation site (docs/guides + typedoc, typedoc.json) in the same artifact, at /canvasforge/docs/.
+      # typedoc documents @canvasforge/svelte from its dist, hence build:svelte above. Warnings fail the build.
+      - name: Build the documentation into the Studio site
+        run: bun run docs:api --out apps/studio/build/docs
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/studio/build

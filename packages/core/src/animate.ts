@@ -1,5 +1,6 @@
 import type { Animatable, Easing, Keyframe, Ms, NormRect } from './types.js';
 
+/** `value` clamped to `0..1` (`NaN` is returned unchanged). */
 export function clamp01(value: number): number {
 	return value < 0 ? 0 : value > 1 ? 1 : value;
 }
@@ -53,10 +54,13 @@ export function ease(easing: Easing | undefined, progress: number): number {
 	return cubicBezier(x1, y1, x2, y2, t);
 }
 
+/** Linear interpolation between two values of a type at `factor` (`0` is `from`, `1` is `to`). */
 export type Lerp<T> = (from: T, to: T, factor: number) => T;
 
+/** {@link Lerp} for numbers. */
 export const lerpNumber: Lerp<number> = (from, to, factor) => from + (to - from) * factor;
 
+/** {@link Lerp} for normalised rectangles (component-wise). */
 export const lerpNormRect: Lerp<NormRect> = (from, to, factor) => ({
 	x: lerpNumber(from.x, to.x, factor),
 	y: lerpNumber(from.y, to.y, factor),
@@ -64,6 +68,7 @@ export const lerpNormRect: Lerp<NormRect> = (from, to, factor) => ({
 	h: lerpNumber(from.h, to.h, factor)
 });
 
+/** Whether an {@link Animatable} value is keyframed rather than a constant. */
 export function isAnimated<T>(value: Animatable<T>): value is { keyframes: Keyframe<T>[] } {
 	return typeof value === 'object' && value !== null && Array.isArray((value as { keyframes?: unknown }).keyframes);
 }
@@ -98,10 +103,12 @@ export function sample<T>(value: Animatable<T>, localMs: Ms, lerp: Lerp<T>): T {
 	return lerp(from.value, to.value, ease(from.easing, progress));
 }
 
+/** The value of an animatable number at a scene-local time (eased between keyframes, held before the first and after the last). */
 export function sampleNumber(value: Animatable<number>, localMs: Ms): number {
 	return sample(value, localMs, lerpNumber);
 }
 
+/** The value of an animatable normalised rectangle (e.g. a scene camera) at a scene-local time. */
 export function sampleNormRect(value: Animatable<NormRect>, localMs: Ms): NormRect {
 	return sample(value, localMs, lerpNormRect);
 }

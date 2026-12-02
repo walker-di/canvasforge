@@ -95,6 +95,7 @@ export {
 	type KeyframePastePlan,
 	type KeyframeProperty,
 	type KeyframeRef,
+	type PropertyChange,
 	type SnapExclusions,
 	type TimelineAudioClip,
 	type TimelineAudioRow,

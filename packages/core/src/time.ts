@@ -2,8 +2,10 @@ import { clamp01, ease, sampleNormRect } from './animate.js';
 import { transitionEasing } from './transition.js';
 import type { CFDocument, Fps, Ms, NormRect, Scene, Transition } from './types.js';
 
+/** The whole canvas as a normalised rectangle (the camera rectangle of a scene without a camera). */
 export const FULL_NORM_RECT: Readonly<NormRect> = Object.freeze({ x: 0, y: 0, w: 1, h: 1 });
 
+/** A scene placed on the document timeline: its index and its document start, end and duration. */
 export interface TimelineSegment {
 	scene: Scene;
 	index: number;
@@ -12,6 +14,7 @@ export interface TimelineSegment {
 	durationMs: Ms;
 }
 
+/** A transition in progress at a resolved frame. */
 export interface ActiveTransition {
 	transition: Exclude<Transition, { kind: 'cut' }>;
 	/** Scene being revealed. It is drawn at its own local time 0 while the transition runs. */
@@ -20,6 +23,7 @@ export interface ActiveTransition {
 	progress: number;
 }
 
+/** What is on screen at a document time: the scene, its local time, its camera and any running transition ({@link resolveFrame}). */
 export interface ResolvedFrame {
 	/** Scene on screen. During a transition this is the outgoing scene. */
 	sceneIndex: number;
@@ -41,6 +45,7 @@ export function resolveTimeline(doc: CFDocument): TimelineSegment[] {
 	return segments;
 }
 
+/** Duration of the whole document: the plain sum of scene durations (D6). */
 export function totalDurationMs(doc: CFDocument): Ms {
 	let total = 0;
 	for (const scene of doc.scenes) total += scene.durationMs;
@@ -88,6 +93,7 @@ export function frameToMs(frame: number, fps: Fps): Ms {
 	return Math.round((Math.floor(frame) * 1000) / fps);
 }
 
+/** Number of frames in a duration at a frame rate (at least 1). */
 export function frameCount(durationMs: Ms, fps: Fps): number {
 	return Math.max(1, Math.round((durationMs * fps) / 1000));
 }

@@ -63,6 +63,8 @@ describe('CI workflow', () => {
 			'bun run build:svelte',
 			'bun run build:examples',
 			'bun run build:studio',
+			'bun run check:docs',
+			'bun run docs:api',
 			'bunx playwright install --with-deps chromium',
 			'bun run test:all'
 		]) {
@@ -87,8 +89,10 @@ describe('CI workflow', () => {
 	test('the root check script runs every gate, including the script type-check', async () => {
 		const scripts = (await json('package.json')).scripts as Record<string, string>;
 		expect(scripts.check).toBe(
-			'tsc -b && bun run typecheck:scripts && bun run typecheck:runtime && bun run typecheck:worker && bun run typecheck:parity && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte'
+			'tsc -b && bun run typecheck:scripts && bun run typecheck:runtime && bun run typecheck:worker && bun run typecheck:parity && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte && bun run check:docs'
 		);
+		// CF-504: the guides' samples type-check and the guides quote them unchanged.
+		expect(scripts['check:docs']).toBe('bun run --cwd examples/guides check && bun scripts/docs-snippets.ts');
 		// The parity suite (CF-407): type-checked against the packages' declarations; its renders are `test:parity`, not `test:all`.
 		expect(scripts['typecheck:parity']).toBe('tsc -p tests/parity/tsconfig.json');
 		expect(scripts['test:parity']).toBe('bun tests/parity/run.ts');
@@ -211,7 +215,7 @@ describe('Studio on GitHub Pages (CF-503)', () => {
 		expect(steps.some((step) => step.run === 'bun install --frozen-lockfile')).toBe(true);
 		expect(packages).toBeGreaterThan(-1);
 		expect(studio).toBeGreaterThan(packages);
-		expect(steps[studio]!.env).toEqual({ BASE_PATH: '/canvasforge' });
+		expect(steps[studio]!.env).toMatchObject({ BASE_PATH: '/canvasforge' }); // plus VITE_DOCS_URL (CF-504, docs-site.test.ts)
 		const upload = steps.findIndex((step) => step.uses?.startsWith('actions/upload-pages-artifact@'));
 		expect(upload).toBeGreaterThan(studio);
 		expect(steps[upload]!.with).toEqual({ path: 'apps/studio/build' });

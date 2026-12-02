@@ -50,7 +50,7 @@ export interface SvgImportOptions {
 	assetId?: string;
 	/** Node name. Default the SVG's `<title>` text, else `"SVG"`. */
 	name?: string;
-	/** Limits for the sanitiser (default {@link SVG_LIMITS}). */
+	/** Limits for the sanitiser (default `SVG_LIMITS`). */
 	limits?: Partial<SvgLimits>;
 }
 

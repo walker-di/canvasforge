@@ -16,7 +16,9 @@ export type ClockMode = 'realtime' | 'manual';
  * a non-finite timestamp (`NaN`, `Infinity`) is skipped.
  */
 export interface FrameScheduler {
+	/** Schedules `cb` for the next frame and returns a handle for `cancel`. */
 	request(cb: (nowMs: number) => void): number;
+	/** Cancels a callback scheduled by `request`. */
 	cancel(handle: number): void;
 }
 
@@ -62,6 +64,7 @@ export interface TimelineClock {
 	 * pauses playback.
 	 */
 	setDuration(durationMs: number): void;
+	/** Turns looping on or off: at the end, playback restarts from 0 instead of pausing. */
 	setLoop(loop: boolean): void;
 	/** Change the speed (finite, `> 0`, else `RangeError`). While playing, playback continues from the current time without a jump. */
 	setRate(rate: number): void;

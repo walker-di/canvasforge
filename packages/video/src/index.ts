@@ -1,6 +1,7 @@
 // Public API of @canvasforge/video (plan section 2.6): video frames (CF-303), audio (CF-304) and export (CF-305).
 export {
 	MAX_LIVE_DECODERS,
+	MAX_PIPELINE_ASSET_BYTES,
 	PREVIEW_MAX_DRIFT_MS,
 	createMediaPipeline,
 	type MediaClock,

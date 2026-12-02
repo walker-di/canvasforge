@@ -1901,7 +1901,7 @@ export function renameAudioTrack(store: DocumentStore, trackId: string, name: st
 
 /**
  * Add a clip to a document audio track, label `add-audio-clip`. See
- * {@link checkClip} for the validation (non-negative whole ms, a sounding
+ * `checkClip` for the validation (non-negative whole ms, a sounding
  * asset, inside the asset when its duration is known).
  * @param index Position in `track.clips` (default last).
  * @returns The clip index.

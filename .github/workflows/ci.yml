@@ -82,6 +82,15 @@ jobs:
       - name: Build apps/studio (SvelteKit static)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run build:studio
+      # CF-504: the guides' samples (examples/guides) type-check and match the quoted blocks in docs/guides.
+      - name: Guide samples (type-check and snippet sync)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run check:docs
+      # CF-504: the guides and the typedoc API reference; typedoc.json treats warnings (a symbol linked but not
+      # exported, a broken link) as errors. Reads the packages' declarations and @canvasforge/svelte's dist.
+      - name: Build the documentation site (typedoc)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run docs:api
       - name: Install Playwright Chromium
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bunx playwright install --with-deps chromium

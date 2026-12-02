@@ -152,7 +152,7 @@ export function fragmentUrlIds(value: string): string[] {
 
 /**
  * Read a declaration list (`a: b; c: d`). Declarations whose property is not
- * in {@link SVG_CSS_PROPERTIES}, whose value is empty or unsafe
+ * in `SVG_CSS_PROPERTIES`, whose value is empty or unsafe
  * ({@link isSafeCssValue}), or that do not parse, are dropped. Values keep
  * `!important` and are trimmed; whitespace runs collapse to one space.
  */

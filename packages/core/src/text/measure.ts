@@ -121,7 +121,7 @@ export function isWideGrapheme(grapheme: string): boolean {
 /**
  * A font-free, fully deterministic measurer: every grapheme cluster advances
  * `fontSize * charEm`, or `fontSize * wideEm` when it is wide (see
- * {@link isWideGrapheme}). Ascent and descent are `fontSize * ascentEm` and
+ * `isWideGrapheme`). Ascent and descent are `fontSize * ascentEm` and
  * `fontSize * descentEm`. Weight, italic and family do not change anything.
  *
  * The width is the sum, over the graphemes in order, of

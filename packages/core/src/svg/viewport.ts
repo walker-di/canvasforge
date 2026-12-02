@@ -131,7 +131,7 @@ export function intrinsicSizeOf(root: XmlElement): SvgIntrinsicSize {
 }
 
 /**
- * Intrinsic size of an SVG document (see {@link intrinsicSizeOf} for the rule).
+ * Intrinsic size of an SVG document (see `intrinsicSizeOf` for the rule).
  * @throws SvgSanitizeError when `xml` is not well-formed.
  */
 export function svgIntrinsicSize(xml: string, limits: Readonly<SvgLimits> = SVG_LIMITS): SvgIntrinsicSize {

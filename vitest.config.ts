@@ -74,9 +74,11 @@ export default defineConfig({
 						'packages/exporter-pdf/test/**/*.test.ts',
 						'packages/storyboard/test/**/*.test.ts',
 						'packages/react/test/**/*.test.ts',
-						'apps/studio/src/**/*.test.ts'
+						'apps/studio/src/**/*.test.ts',
+						// The Node samples of docs/guides (CF-504); the render-server one runs in that project.
+						'examples/guides/test/**/*.test.ts'
 					],
-					exclude: [...configDefaults.exclude, '**/*.browser.test.ts'],
+					exclude: [...configDefaults.exclude, '**/*.browser.test.ts', '**/*.server.test.ts'],
 					environment: 'node',
 					// A test that cold-imports an exporter (dynamic import plus Vite transform) can pass 5 s on a loaded
 					// 4-CPU CI runner while every browser project runs alongside; locally the 5 s default still applies.
@@ -91,7 +93,7 @@ export default defineConfig({
 				test: {
 					name: 'render-server',
 					// apps/render-worker/test/node: the Worker's request checks against render-server's (CF-406).
-					include: ['packages/render-server/test/**/*.test.ts', 'apps/render-worker/test/node/**/*.test.ts'],
+					include: ['packages/render-server/test/**/*.test.ts', 'apps/render-worker/test/node/**/*.test.ts', 'examples/guides/test/**/*.server.test.ts'],
 					exclude: [...configDefaults.exclude, 'packages/render-server/test/docker/**'],
 					environment: 'node',
 					testTimeout: 30_000
@@ -259,7 +261,8 @@ export default defineConfig({
 				resolve: { alias },
 				test: {
 					name: 'editor',
-					include: ['packages/editor/test/**/*.browser.test.ts'],
+					// examples/guides: the browser samples of docs/guides (CF-504) on the real editor.
+					include: ['packages/editor/test/**/*.browser.test.ts', 'examples/guides/test/**/*.browser.test.ts'],
 					testTimeout: browserTestTimeout,
 
 					browser: {

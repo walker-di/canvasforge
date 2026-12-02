@@ -56,7 +56,28 @@ export type FilterType = (typeof FILTER_TYPES)[number];
 /** Names of the keyframable properties of the Timeline (CF-306): core's animatable properties, plus `blur` for a blur filter's radius. */
 export type KeyframePropertyName = AnimatableProperty | 'blur';
 
-/** Keys of {@link Messages} whose values are records (merged key by key by {@link resolveMessages}). */
+/**
+ * Keys of {@link Messages} whose values are records: {@link resolveMessages} merges them key by key, so a
+ * partial group in {@link MessageOverrides} keeps the other keys.
+ */
+export type NestedKey =
+	| 'transitions'
+	| 'nodeTypes'
+	| 'elementKinds'
+	| 'blendModes'
+	| 'filterNames'
+	| 'variableTypes'
+	| 'keyframeProperties'
+	| 'proceduralPresets'
+	| 'proceduralParams'
+	| 'proceduralOptions'
+	| 'effectPhases'
+	| 'effectPresets'
+	| 'cameraPresets'
+	| 'shotSizes'
+	| 'cameraAngles'
+	| 'cameraMoves';
+
 const NESTED = [
 	'transitions',
 	'nodeTypes',
@@ -74,8 +95,10 @@ const NESTED = [
 	'shotSizes',
 	'cameraAngles',
 	'cameraMoves'
-] as const;
-type NestedKey = (typeof NESTED)[number];
+] as const satisfies readonly NestedKey[];
+// Every nested key is listed (the array and the union stay the same set).
+const NESTED_COMPLETE: Exclude<NestedKey, (typeof NESTED)[number]> extends never ? true : false = true;
+void NESTED_COMPLETE;
 
 /**
  * Every user-visible string and `aria-label` of the components. Strings may

@@ -12,3 +12,4 @@ __screenshots__/
 __actual__/
 .svelte-kit/
 tests/parity/out/
+docs-site/

@@ -510,8 +510,8 @@ export function minClipMs(fps: number): number {
 // ---------------------------------------------------------------------------
 // Node edits
 
-/** One property's new value. */
-interface PropertyChange {
+/** One property's new value, as {@link animatableEdits} takes it. */
+export interface PropertyChange {
 	readonly nodeId: string;
 	readonly property: KeyframeProperty;
 	readonly value: Animatable<number>;

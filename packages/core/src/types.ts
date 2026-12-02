@@ -10,8 +10,11 @@
  * - Colours are `#rrggbb` or `#rrggbbaa`.
  */
 
+/** A stable id (scene, layer, node, asset, track). Unique inside one document. */
 export type Id = string;
+/** A time or duration in integer milliseconds (D5). Frame time is `floor(frame) * 1000 / fps`. */
 export type Ms = number;
+/** A colour as `#rrggbb` or `#rrggbbaa`. */
 export type Color = string;
 
 /** Rectangle with components in `0..1`, relative to the scene canvas. */
@@ -25,8 +28,10 @@ export interface NormRect {
 /** The named easings (every `Easing` but a custom `cubicBezier`). */
 export const EASING_PRESETS = ['linear', 'ease_in', 'ease_out', 'ease_in_out'] as const;
 
+/** How a value moves between two keyframes: a named preset or a CSS-style cubic Bézier `[x1, y1, x2, y2]`. */
 export type Easing = (typeof EASING_PRESETS)[number] | { cubicBezier: [number, number, number, number] };
 
+/** One value of an animated property at a scene-local time. */
 export interface Keyframe<T> {
 	/** Scene-local time. */
 	atMs: Ms;
@@ -35,6 +40,10 @@ export interface Keyframe<T> {
 	easing?: Easing | undefined;
 }
 
+/**
+ * A property that is either a constant or animated by keyframes (sorted by `atMs`). Read it at a time with
+ * {@link sampleNumber} / {@link sampleNormRect}; edit it with the store commands ({@link setKeyframe}, ...).
+ */
 export type Animatable<T> = T | { keyframes: Keyframe<T>[] };
 
 /** Reference to an `image` template variable (`ImageNode.assetId`), replaced before rendering. */
@@ -42,9 +51,15 @@ export interface Var {
 	var: string;
 }
 
+/** The kinds of asset a document can reference. */
 export const ASSET_KINDS = ['image', 'video', 'audio', 'svg', 'model3d', 'font'] as const;
+/** One of {@link ASSET_KINDS}. */
 export type AssetKind = (typeof ASSET_KINDS)[number];
 
+/**
+ * A media file the document uses, listed once in `CFDocument.assets` and referenced by id from nodes, fonts and
+ * audio clips. A `.cfz` bundle stores the bytes under `assets/` and rewrites `src` to `asset:<path>`.
+ */
 export interface AssetRef {
 	id: Id;
 	kind: AssetKind;
@@ -59,6 +74,7 @@ export interface AssetRef {
 	hasAudio?: boolean | undefined;
 }
 
+/** A font face the document's text uses, loaded from a `font` asset. Exports never fall back to system fonts. */
 export interface FontRef {
 	family: string;
 	weight: number;
@@ -112,12 +128,17 @@ export interface ColorVars {
 	stroke?: string | undefined;
 }
 
+/** The frame rates a document can declare. */
 export const FPS_VALUES = [24, 25, 30, 50, 60] as const;
+/** One of {@link FPS_VALUES}. */
 export type Fps = (typeof FPS_VALUES)[number];
 
+/** Shot sizes for storyboard metadata, from extreme wide shot to insert. */
 export const SHOT_SIZES = ['EWS', 'WS', 'MLS', 'MS', 'MCU', 'CU', 'ECU', 'INSERT'] as const;
+/** One of {@link SHOT_SIZES}. */
 export type ShotSize = (typeof SHOT_SIZES)[number];
 
+/** Camera angles for storyboard metadata. */
 export const CAMERA_ANGLES = [
 	'eye',
 	'high',
@@ -128,8 +149,10 @@ export const CAMERA_ANGLES = [
 	'ots',
 	'pov'
 ] as const;
+/** One of {@link CAMERA_ANGLES}. */
 export type CameraAngle = (typeof CAMERA_ANGLES)[number];
 
+/** Named camera moves for storyboard metadata (a scene `camera` can play the matching preset, core `cameraPresetForMove`). */
 export const CAMERA_MOVE_TYPES = [
 	'static',
 	'pan_left',
@@ -145,6 +168,7 @@ export const CAMERA_MOVE_TYPES = [
 	'handheld',
 	'follow'
 ] as const;
+/** One of {@link CAMERA_MOVE_TYPES}. */
 export type CameraMoveType = (typeof CAMERA_MOVE_TYPES)[number];
 
 /** Pre-production metadata carried by a scene (storyboard / ekonte / animatic views). */
@@ -161,6 +185,7 @@ export interface StoryboardMeta {
 	ux?: { stage?: string | undefined; emotion?: string | undefined; touchpoint?: string | undefined } | undefined;
 }
 
+/** Transition kinds that take a duration and an optional easing. The `*3d` kinds draw on a 3D mesh. */
 export const TIMED_TRANSITION_KINDS = [
 	'crossfade',
 	'zoom',
@@ -170,7 +195,9 @@ export const TIMED_TRANSITION_KINDS = [
 	'flip3d',
 	'door3d'
 ] as const;
+/** Transition kinds that also take a direction. */
 export const DIRECTIONAL_TRANSITION_KINDS = ['slide', 'wipe'] as const;
+/** Directions of a slide or wipe transition. */
 export const TRANSITION_DIRECTIONS = ['left', 'right', 'up', 'down', 'diagonal'] as const;
 
 /**
@@ -188,10 +215,12 @@ export type Transition =
 			easing?: Easing | undefined;
 	  };
 
+/** A fill: a solid {@link Color} or a linear / radial gradient (`angle` in degrees for linear gradients). */
 export type Paint =
 	| Color
 	| { type: 'linear' | 'radial'; stops: { offset: number; color: Color }[]; angle?: number | undefined };
 
+/** An outline: colour, width in canvas pixels, optional dash pattern, caps and joins. */
 export interface Stroke {
 	color: Color;
 	width: number;
@@ -277,6 +306,7 @@ export interface NodeMask {
 	inverse?: boolean | undefined;
 }
 
+/** Animation presets an {@link EffectRef} can play (entrance, loop or exit). */
 export const EFFECT_PRESETS = [
 	'fade',
 	'slide_up',
@@ -289,6 +319,10 @@ export const EFFECT_PRESETS = [
 	'bounce'
 ] as const;
 
+/**
+ * A preset animation on a node: `in` plays at the start of the node's visible window, `out` at its end, `loop`
+ * repeats in between. Effects add to the keyframed transform and opacity (core `evalEffects`).
+ */
 export interface EffectRef {
 	phase: 'in' | 'loop' | 'out';
 	preset: (typeof EFFECT_PRESETS)[number];
@@ -297,6 +331,11 @@ export interface EffectRef {
 	amount?: number | undefined;
 }
 
+/**
+ * Where a node sits in its parent: position of the anchor in canvas pixels, scale, rotation and skew in degrees,
+ * and the anchor as a fraction of the node box (`0.5, 0.5` is the centre). Every component but the anchor can
+ * be keyframed.
+ */
 export interface NodeTransform {
 	x: Animatable<number>;
 	y: Animatable<number>;
@@ -309,8 +348,10 @@ export interface NodeTransform {
 	anchorY: number;
 }
 
+/** Blend modes a node can draw with. */
 export const BLEND_MODES = ['normal', 'multiply', 'screen', 'add', 'overlay'] as const;
 
+/** Fields every node shares: id, visibility, lock, transform, opacity, blend mode, filters, mask, clip window and effects. */
 export interface NodeBase {
 	id: Id;
 	name?: string | undefined;
@@ -328,6 +369,7 @@ export interface NodeBase {
 	effects?: EffectRef[] | undefined;
 }
 
+/** Character style of a text node (`TextNode.base`) and of its style runs. */
 export interface TextStyle {
 	fontFamily: string;
 	fontSize: number;
@@ -347,16 +389,19 @@ export interface TextRun {
 	style: Partial<TextStyle>;
 }
 
+/** Paragraph style of a text node: alignment and line height (a multiple of the font size). */
 export interface ParagraphStyle {
 	align: 'left' | 'center' | 'right' | 'justify';
 	lineHeight: number;
 }
 
+/** A group: its children draw in order inside its transform, opacity and clip window. */
 export interface GroupNode extends NodeBase {
 	type: 'group';
 	children: Node[];
 }
 
+/** A rectangle, ellipse, polygon or star of `width` x `height`, with fill and stroke. */
 export interface ShapeNode extends NodeBase {
 	type: 'shape';
 	shape: 'rect' | 'ellipse' | 'polygon' | 'star';
@@ -371,6 +416,7 @@ export interface ShapeNode extends NodeBase {
 	colorVars?: ColorVars | undefined;
 }
 
+/** A vector path from SVG path data (`d`), with fill and stroke. */
 export interface PathNode extends NodeBase {
 	type: 'path';
 	d: string;
@@ -380,6 +426,11 @@ export interface PathNode extends NodeBase {
 	colorVars?: ColorVars | undefined;
 }
 
+/**
+ * Rich text: a plain `text` string with a base style and style `runs` over UTF-16 ranges, laid out by the shared
+ * text layout of core (D7), so the renderer, SVG and PDF break lines the same way. `{{name}}` placeholders are
+ * text template variables.
+ */
 export interface TextNode extends NodeBase {
 	type: 'text';
 	width: number;
@@ -393,6 +444,7 @@ export interface TextNode extends NodeBase {
 	colorVars?: Pick<ColorVars, 'fill'> | undefined;
 }
 
+/** A raster image (or an `image` template variable) drawn into `width` x `height` with `fit`, an optional crop and tint. */
 export interface ImageNode extends NodeBase {
 	type: 'image';
 	assetId: Id | Var;
@@ -403,6 +455,7 @@ export interface ImageNode extends NodeBase {
 	tint?: Color | undefined;
 }
 
+/** A sanitised SVG asset drawn as vectors (`vector`, when the preflight allows it) or as a texture, with optional colour remapping. */
 export interface SvgNode extends NodeBase {
 	type: 'svg';
 	assetId: Id;
@@ -443,6 +496,7 @@ export interface VideoNode extends NodeBase {
 	fadeOutMs?: Ms | undefined;
 }
 
+/** A sound in a scene: an `audio` asset played from `trimInMs` with a keyframable volume and fades. It has no box on the stage. */
 export interface AudioNode extends NodeBase {
 	type: 'audio';
 	assetId: Id;
@@ -453,6 +507,11 @@ export interface AudioNode extends NodeBase {
 	fadeOutMs?: Ms | undefined;
 }
 
+/**
+ * A 3D object (a primitive or a glTF / GLB / OBJ asset) drawn by `@canvasforge/renderer-3d` into its
+ * `width` x `height` box, with keyframable rotation, an optional auto spin, a camera, a material override and an
+ * animation clip driven by scene time.
+ */
 export interface Model3dNode extends NodeBase {
 	type: 'model3d';
 	width: number;
@@ -478,6 +537,7 @@ export interface Model3dNode extends NodeBase {
 	clipName?: string | undefined;
 }
 
+/** A seeded procedural drawing (bar chart, particles, spectrum), deterministic for a scene time. */
 export interface ProceduralNode extends NodeBase {
 	type: 'procedural';
 	width: number;
@@ -487,6 +547,7 @@ export interface ProceduralNode extends NodeBase {
 	params: Record<string, number | string>;
 }
 
+/** Any node of a layer or group, told apart by `type`. */
 export type Node =
 	| GroupNode
 	| ShapeNode
@@ -499,8 +560,10 @@ export type Node =
 	| Model3dNode
 	| ProceduralNode;
 
+/** The `type` of a {@link Node}. */
 export type NodeType = Node['type'];
 
+/** A layer of a scene: an ordered list of nodes (later nodes draw on top) with visibility, lock and opacity. */
 export interface Layer {
 	id: Id;
 	name: string;
@@ -512,6 +575,11 @@ export interface Layer {
 	children: Node[];
 }
 
+/**
+ * A page / cut of the document: its own duration, background, optional size override, the transition into it
+ * (played over the tail of the previous scene, D6), an optional animated camera rectangle, layers and storyboard
+ * notes.
+ */
 export interface Scene {
 	id: Id;
 	name: string;
@@ -525,6 +593,7 @@ export interface Scene {
 	storyboard?: StoryboardMeta | undefined;
 }
 
+/** A clip on a document audio track: an `audio` asset placed at a document time, trimmed, with a volume and fades. */
 export interface AudioClip {
 	assetId: Id;
 	startMs: Ms;
@@ -535,14 +604,21 @@ export interface AudioClip {
 	fadeOutMs?: Ms | undefined;
 }
 
+/** A document-level audio track (music, voice-over) that plays across scenes. */
 export interface AudioTrack {
 	id: Id;
 	name: string;
 	clips: AudioClip[];
 }
 
+/** The schema version this build of core writes. Older documents are upgraded by {@link migrate}. */
 export const SCHEMA_VERSION = '1.0' as const;
 
+/**
+ * The canonical CanvasForge document: canvas size, frame rate, fonts, assets, template variables, scenes and
+ * document audio tracks. It is plain JSON; check it with `parseDocument` and edit it through a store
+ * (`createStore`) to get undo and redo.
+ */
 export interface CFDocument {
 	schemaVersion: typeof SCHEMA_VERSION;
 	id: Id;

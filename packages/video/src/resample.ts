@@ -90,7 +90,7 @@ function yieldToEventLoop(): Promise<void> {
  * (the tests check it), and on downsampling content above the output
  * Nyquist is removed instead of aliasing. Output length `ceil(length × toRate / fromRate)`.
  * Deterministic (fixed-order float arithmetic, no clock); yields to the event
- * loop every {@link SLICE} output samples so the page stays responsive.
+ * loop every `SLICE` output samples so the page stays responsive.
  * Equal rates return copies.
  */
 export async function resampleChannels(channels: readonly Float32Array[], fromRate: number, toRate: number): Promise<Float32Array[]> {

@@ -31,7 +31,7 @@ export function App({ initial }: { initial: CFDocument }) {
 }
 ```
 
-The whole editor with selection, text, image and PNG / MP4 export is [`examples/react-minimal`](../../examples/react-minimal/README.md), in under 80 lines.
+The whole editor with selection, text, image and PNG / MP4 export is [`examples/react-minimal`](https://github.com/walker-di/canvasforge/blob/main/examples/react-minimal/README.md), in under 80 lines.
 
 ## Loading, StrictMode and server rendering
 

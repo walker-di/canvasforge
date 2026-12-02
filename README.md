@@ -10,6 +10,8 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 
 **[Open the CanvasForge Studio](https://walker-di.github.io/canvasforge/)**, the example editor in `apps/studio`: a six-cut showcase (vectors, video and filters, data and particles, 3D, kinetic type, storyboard and HyperFrames) to edit, play and export as PNG, SVG, PDF, MP4 / WebM, HyperFrames or a `.cfz` bundle, saved only in your browser. It is published to GitHub Pages by `.github/workflows/pages.yml`; until the first deploy, run it locally with `bun run dev:studio`. Used in production: **[AI Maker Lab Storyboard](https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=readme)**.
 
+**[Documentation](https://walker-di.github.io/canvasforge/docs/)**: guides (getting started, the document model, editing, animation, 3D, video and audio, exporting, storyboards, templates, Svelte and React, security, migrating from Konva or Fabric.js, self-hosting the render server) and the API reference of every package. The guides are Markdown in [docs/guides](docs/guides/README.md), readable on GitHub too; the site is published with the Studio.
+
 **Status: early development.** `@canvasforge/core` (document schema, store with undo/redo, timeline, effects, text layout, bundles, templates), `@canvasforge/renderer-pixi` (PixiJS renderer with filters, a chroma key, masks and image export) and `@canvasforge/exporter-svg` (`toSVG`: a scene as standalone SVG markup, drawn like the renderer, in a browser or on a server) `@canvasforge/exporter-pdf` (`toPDF`: one vector PDF page per scene) and `@canvasforge/exporter-hyperframes` (a document as a HyperFrames project whose canvas the CanvasForge runtime draws frame by frame) exist, with direct manipulation on the stage (`@canvasforge/interaction`: selection, handles, marquee, grouping, smart guides, crop, masks, keyboard commands), a first editor controller (`@canvasforge/editor`), headless storyboard helpers (`@canvasforge/storyboard`), Svelte 5 bindings with Board, Ekonte and Animatic views (`@canvasforge/svelte`), React bindings (`@canvasforge/react`, with `examples/react-minimal`) and an example Studio app (`apps/studio`). Nothing is published to npm yet. The [implementation plan](docs/implementation-plan.md) lists what is coming and in what order.
 
 ## What it will do
@@ -71,8 +73,11 @@ bun run test
 
 `bun run schema:gen` regenerates the JSON Schema after a schema change.
 
+`bun run docs:api` builds the documentation site (the guides plus the typedoc API reference, `typedoc.json`) into `docs-site/`; it needs `bun run build` first and fails on any typedoc warning. Guide code samples are quoted from the compiled files in [examples/guides](examples/guides): `bun run check:docs` type-checks them and checks the guides against them, and `bun run docs:snippets` rewrites the quoted blocks after a sample changes.
+
 ## Documents
 
+- [Guides](docs/guides/README.md)
 - [Product requirements](docs/prd.md)
 - [ADR-0001: rendering architecture](docs/adr/0001-rendering-architecture.md)
 - [Implementation plan](docs/implementation-plan.md)

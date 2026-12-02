@@ -387,7 +387,7 @@ export function sanitizeSvgDetailed(xml: string, limits: Partial<SvgLimits> = {}
  * - The root must be `<svg>` in the SVG namespace, or unprefixed with no
  *   namespace declared at all (SVG pasted from HTML); otherwise `not_svg`.
  *   Elements in another namespace (by prefix or default namespace) are dropped.
- * - Only {@link SVG_ELEMENTS} are kept (with subtrees); `<a>` becomes `<g>`.
+ * - Only `SVG_ELEMENTS` are kept (with subtrees); `<a>` becomes `<g>`.
  *   Only {@link SVG_ATTRIBUTES} without a namespace are kept, plus
  *   `xml:space`. Event handlers (`on*`, any case, any namespace) and any
  *   attribute containing `javascript:`, `vbscript:`, `data:text/html` or
@@ -401,7 +401,7 @@ export function sanitizeSvgDetailed(xml: string, limits: Partial<SvgLimits> = {}
  * - Attribute values with a `url(...)` that is not `url(#id)`, a backslash
  *   (a CSS escape) or a CSS resource function (`image()`, `image-set()`,
  *   `-webkit-image-set()`, `cross-fade()`, `element()`, `paint()`, `src()`)
- *   are dropped. `style` attributes keep only {@link SVG_CSS_PROPERTIES} with
+ *   are dropped. `style` attributes keep only `SVG_CSS_PROPERTIES` with
  *   safe values (no escapes, comments, `@`, script URLs, resource functions,
  *   non-fragment `url()`). `<style>` (type `text/css` or none) keeps only
  *   plain rules with the same declarations and selectors made of SVG element

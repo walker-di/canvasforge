@@ -6,6 +6,7 @@
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import Page from '../routes/+page.svelte';
+import { HOSTED_DOCS_URL } from './docs-url.js';
 import { STUDIO_DB_NAME } from './persistence.js';
 
 let component: ReturnType<typeof mount> | undefined;
@@ -41,4 +42,25 @@ it('opens the showcase in the Design view with the template preview on (the cove
 	);
 	await vi.waitFor(() => expect(toggle.checked).toBe(true));
 	expect(location.hash).toBe('');
+});
+
+it('links the documentation next to the Studio (CF-504) and the production user', async () => {
+	await deleteDatabase();
+	host = document.createElement('div');
+	document.body.appendChild(host);
+	component = mount(Page, { target: host });
+	flushSync();
+	const docs = await vi.waitFor(
+		() => {
+			const found = host!.querySelector<HTMLAnchorElement>('a.docs');
+			expect(found).not.toBeNull();
+			return found!;
+		},
+		{ timeout: 10_000 }
+	);
+	// No VITE_DOCS_URL here (as in dev:studio and a plain build:studio): no local docs/, so the hosted site, not a 404.
+	expect(docs.getAttribute('href')).toBe(HOSTED_DOCS_URL);
+	expect(docs.rel).toBe('external');
+	expect(docs.textContent).toBe('Docs');
+	expect(host.querySelector<HTMLAnchorElement>('a.production')?.href).toBe('https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=studio');
 });

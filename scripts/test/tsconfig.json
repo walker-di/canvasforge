@@ -11,5 +11,5 @@
 		"allowImportingTsExtensions": true,
 		"types": ["bun"]
 	},
-	"include": ["../check-deps.ts", "../check-determinism.ts", "../build-hyperframes-runtime.ts", "../lint-hyperframes-fixtures.ts", "../synthetic-gltf.ts", "../gen-demo-model.ts", "./*.ts", "../../eslint.config.js"]
+	"include": ["../check-deps.ts", "../check-determinism.ts", "../build-hyperframes-runtime.ts", "../lint-hyperframes-fixtures.ts", "../synthetic-gltf.ts", "../gen-demo-model.ts", "../docs-snippets.ts", "../typedoc-plugin-own-members.mjs", "./*.ts", "../../eslint.config.js"]
 }

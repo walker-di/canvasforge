@@ -57,7 +57,7 @@ const DIGIT = /^\p{Nd}/u;
  *
  * A boundary between two `Intl.Segmenter('und', { granularity: 'word' })`
  * segments is an opportunity when the previous segment ends with, or the next
- * starts with, breaking whitespace (see {@link isBreakingSpace}). Between any
+ * starts with, breaking whitespace (see `isBreakingSpace`). Between any
  * two graphemes where either side is CJK there is an opportunity too. After a
  * hyphen-minus `-` that is followed by another grapheme there is one
  * ("well-|known", "(a)-|(b)"), except for a numeric sign: a `-` directly

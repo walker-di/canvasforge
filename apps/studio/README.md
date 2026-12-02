@@ -1,6 +1,6 @@
 # CanvasForge Studio (example app)
 
-A SvelteKit app (static build, not published) whose one page renders `<Studio>` from [`@canvasforge/svelte`](../../packages/svelte/README.md) on the **six-cut showcase** (CF-503, `src/lib/showcase.ts`), published to GitHub Pages at <https://walker-di.github.io/canvasforge/> by [`.github/workflows/pages.yml`](../../.github/workflows/pages.yml). The header links to the first production user: "Used in production: **AI Maker Lab Storyboard**".
+A SvelteKit app (static build, not published) whose one page renders `<Studio>` from [`@canvasforge/svelte`](../../packages/svelte/README.md) on the **six-cut showcase** (CF-503, `src/lib/showcase.ts`), published to GitHub Pages at <https://walker-di.github.io/canvasforge/> by [`.github/workflows/pages.yml`](../../.github/workflows/pages.yml). The header links to the documentation (**Docs**, the guides and API reference of CF-504: `docs/` next to the Studio in the Pages build, which sets `VITE_DOCS_URL=docs/`; the hosted <https://walker-di.github.io/canvasforge/docs/> in `dev:studio` and other builds, which have no local docs) and to the first production user: "Used in production: **AI Maker Lab Storyboard**".
 
 ![The Studio with the showcase open](../../docs/images/studio-showcase.webp)
 
@@ -64,7 +64,7 @@ BASE_PATH=/canvasforge bun run build:studio
 
 ## GitHub Pages
 
-[`.github/workflows/pages.yml`](../../.github/workflows/pages.yml) runs on every push to `main` and by hand (workflow_dispatch): it builds the packages and the Studio with `BASE_PATH=/canvasforge`, uploads `build/` with `actions/upload-pages-artifact` and deploys it with `actions/deploy-pages` (permissions `pages: write`, `id-token: write`; one deployment at a time). The repository's Pages setting must use "GitHub Actions" as its source; a repository admin turns that on once.
+[`.github/workflows/pages.yml`](../../.github/workflows/pages.yml) runs on every push to `main` and by hand (workflow_dispatch): it builds the packages and the Studio with `BASE_PATH=/canvasforge`, builds the documentation site (`bun run docs:api`, the guides and the typedoc API reference) into `build/docs/`, uploads `build/` with `actions/upload-pages-artifact` and deploys it with `actions/deploy-pages` (permissions `pages: write`, `id-token: write`; one deployment at a time). The repository's Pages setting must use "GitHub Actions" as its source; a repository admin turns that on once.
 
 ## Type-check
 

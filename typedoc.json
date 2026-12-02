@@ -1,0 +1,80 @@
+{
+	"$schema": "https://typedoc.org/schema.json",
+	"name": "CanvasForge",
+	"entryPointStrategy": "packages",
+	"entryPoints": [
+		"packages/*"
+	],
+	"packageOptions": {
+		"entryPoints": [
+			"src/index.ts"
+		]
+	},
+	"out": "docs-site",
+	"readme": "docs/guides/README.md",
+	"projectDocuments": [
+		"docs/guides/getting-started.md",
+		"docs/guides/document-model.md",
+		"docs/guides/editing.md",
+		"docs/guides/timeline-and-animation.md",
+		"docs/guides/3d-nodes.md",
+		"docs/guides/video-and-audio.md",
+		"docs/guides/exporting.md",
+		"docs/guides/storyboard.md",
+		"docs/guides/templates-and-variables.md",
+		"docs/guides/framework-bindings.md",
+		"docs/guides/security.md",
+		"docs/guides/migrating-from-konva.md",
+		"docs/guides/migrating-from-fabric.md",
+		"docs/guides/self-hosting-render-server.md"
+	],
+	"hostedBaseUrl": "https://walker-di.github.io/canvasforge/docs/",
+	"navigationLinks": {
+		"Studio": "https://walker-di.github.io/canvasforge/",
+		"GitHub": "https://github.com/walker-di/canvasforge"
+	},
+	"customFooterHtml": "Used in production: <a href=\"https://ai-maker-lab.com/storyboard?utm_source=canvasforge&amp;utm_medium=docs\">AI Maker Lab Storyboard</a>",
+	"customFooterHtmlDisableWrapper": false,
+	"sourceLinkTemplate": "https://github.com/walker-di/canvasforge/blob/main/{path}#L{line}",
+	"gitRevision": "main",
+	"excludeExternals": true,
+	"excludePrivate": true,
+	"excludeInternal": true,
+	"externalSymbolLinkMappings": {
+		"pixi.js": {
+			"*": "https://pixijs.download/release/docs/index.html"
+		},
+		"three": {
+			"*": "https://threejs.org/docs/"
+		}
+	},
+	"highlightLanguages": [
+		"bash",
+		"css",
+		"dockerfile",
+		"html",
+		"javascript",
+		"json",
+		"jsonc",
+		"jsx",
+		"sh",
+		"shell",
+		"svelte",
+		"text",
+		"ts",
+		"tsx",
+		"typescript",
+		"xml",
+		"yaml"
+	],
+	"validation": {
+		"notExported": true,
+		"invalidLink": true,
+		"rewrittenLink": false,
+		"notDocumented": false
+	},
+	"treatWarningsAsErrors": true,
+	"plugin": [
+		"./scripts/typedoc-plugin-own-members.mjs"
+	]
+}
