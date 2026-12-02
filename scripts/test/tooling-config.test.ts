@@ -118,6 +118,10 @@ describe('parity workflow (CF-407)', () => {
 		expect(workflow).toMatch(/schedule:\n\s+- cron: /u);
 		expect(workflow).toContain('types: [labeled, opened, synchronize, reopened]');
 		expect(workflow).toContain("contains(github.event.pull_request.labels.*.name, 'parity')");
+		// Pushes to main that touch the suite or a renderer run it too (a path filter keeps unrelated pushes off it).
+		const parsed = Bun.YAML.parse(workflow) as { on: { push?: { branches: string[]; paths: string[] } } };
+		expect(parsed.on.push?.branches).toEqual(['main']);
+		expect(parsed.on.push?.paths).toEqual(expect.arrayContaining(['fixtures/parity/**', 'tests/parity/**', 'packages/renderer-pixi/src/**', 'packages/render-server/**']));
 		expect(workflow).toMatch(/workflow_dispatch:\n\s+inputs:\n\s+update_baselines:/u);
 		// The server is the render-server image (same Dockerfile and cache as ci.yml); the client runs in its own image.
 		expect(workflow).toContain('file: packages/render-server/Dockerfile');

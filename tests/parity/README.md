@@ -64,7 +64,7 @@ Environment variables:
 
 ## In CI (Docker)
 
-[`.github/workflows/parity.yml`](../../.github/workflows/parity.yml) runs nightly, on pull requests labelled `parity` and by hand (`workflow_dispatch`); the main `ci.yml` does not run it (it runs only the suite's unit tests, `tests/parity/test`, in the `parity` vitest project). Both sides render in Docker:
+[`.github/workflows/parity.yml`](../../.github/workflows/parity.yml) runs nightly, on pull requests labelled `parity`, on pushes to `main` that touch `fixtures/parity`, `tests/parity`, a renderer (core, renderer-pixi, renderer-3d, video, exporter-hyperframes sources) or the render server, and by hand (`workflow_dispatch`); the main `ci.yml` does not run it (it runs only the suite's unit tests, `tests/parity/test`, in the `parity` vitest project). Both sides render in Docker:
 
 0. the packages are built on the runner (`tsc -b` for the workspace packages' `dist/`, `build:runtime` for the HyperFrames runtime bundles), since a fresh checkout has neither;
 1. the render-server image is built from `packages/render-server/Dockerfile` (the same image and cache as ci.yml's `render-server-docker` job) and started;

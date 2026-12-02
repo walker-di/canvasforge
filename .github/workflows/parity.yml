@@ -3,7 +3,7 @@
 # render-server image, HyperFrames producer + headless Chrome), compared with SSIM: >= 0.99 for stills, >= 0.98 for
 # frames that went through a video codec; scored by tests/parity/ssim.ts and FFmpeg's `ssim` filter in the container.
 # Both sides render in Docker, so the gate compares them live and needs no committed baseline. Runs nightly, on pull
-# requests labelled `parity`, and by hand; `update_baselines` uploads the Docker renders for a maintainer to commit
+# requests labelled `parity`, on pushes to main that touch the suite or a renderer, and by hand; `update_baselines` uploads the Docker renders for a maintainer to commit
 # under tests/parity/baselines (then later runs also gate drift against them). The main CI (ci.yml) does not run it.
 name: parity
 on:
@@ -11,6 +11,19 @@ on:
     - cron: '17 3 * * *'
   pull_request:
     types: [labeled, opened, synchronize, reopened]
+  # Changes on main to the suite, its scenes or either side's renderer run it at once instead of waiting for the night.
+  push:
+    branches: [main]
+    paths:
+      - 'fixtures/parity/**'
+      - 'tests/parity/**'
+      - 'packages/core/src/**'
+      - 'packages/renderer-pixi/src/**'
+      - 'packages/renderer-3d/src/**'
+      - 'packages/video/src/**'
+      - 'packages/exporter-hyperframes/src/**'
+      - 'packages/render-server/**'
+      - '.github/workflows/parity.yml'
   workflow_dispatch:
     inputs:
       update_baselines:
