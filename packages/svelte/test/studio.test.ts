@@ -389,6 +389,123 @@ describe('<Studio>', () => {
 	});
 });
 
+describe('<Studio> Export PDF (CF-403)', () => {
+	async function mountWith(options: Record<string, unknown>, locale?: typeof ja, document: CFDocument = twoScenes()): Promise<Editor> {
+		const box: { editor: Editor | undefined } = { editor: undefined };
+		component = mount(Harness, {
+			target: host,
+			props: {
+				document,
+				assets: noAssets,
+				fonts: noFonts,
+				options: { resolution: 1, scheduler: manualScheduler(), ...options },
+				...(locale ? { messages: locale } : {}),
+				onready: (editor: Editor) => {
+					box.editor = editor;
+				}
+			}
+		});
+		await vi.waitFor(() => expect(box.editor).toBeDefined(), { timeout: 10_000 });
+		flushSync();
+		await box.editor!.whenIdle();
+		return box.editor!;
+	}
+
+	const documentRegion = (): HTMLElement | null => host.querySelector('[data-cf-status="document"]');
+
+	/** A fake exporter module: one page per scene, `warnings` returned as given, held until `release()`. */
+	function fakePdf(warnings: { sceneId: string; nodeId: string; reason: string; message: string }[] = []) {
+		let release: () => void = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const toPDFDetailed = vi.fn(async (document: CFDocument, options: { onProgress?: (p: { done: number; total: number; sceneId?: string }) => void }) => {
+			options.onProgress?.({ done: 0, total: document.scenes.length, sceneId: document.scenes[0]?.id });
+			await gate;
+			options.onProgress?.({ done: document.scenes.length, total: document.scenes.length });
+			return { bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46]), pages: document.scenes.map((scene) => ({ sceneId: scene.id, atMs: 0, widthPt: 48, heightPt: 36 })), warnings };
+		});
+		const module = {
+			toPDFDetailed,
+			documentOutlineMeasurer: async () => ({ measurer: { measure: () => ({ width: 1, ascent: 1, descent: 0 }) }, families: [], skipped: [] })
+		};
+		return { loader: vi.fn(async () => module), toPDFDetailed, release: () => release() };
+	}
+
+	function captureDownloads(): { name: string; blob: Blob }[] {
+		const downloads: { name: string; blob: Blob }[] = [];
+		let lastBlob: Blob | undefined;
+		vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+			lastBlob = blob as Blob;
+			return 'blob:test';
+		});
+		vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+		vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+			downloads.push({ name: this.download, blob: lastBlob as Blob });
+		});
+		return downloads;
+	}
+
+	it('is absent without a pdf loader', async () => {
+		await mountWith({});
+		await expect.element(page.getByRole('button', { name: 'Export PNG' })).toBeVisible();
+		expect(page.getByRole('button', { name: 'Export PDF' }).query()).toBeNull();
+	});
+
+	it('downloads <title>.pdf from the keyboard, busy while it runs, with progress, result and failures in the status line', async () => {
+		const pdf = fakePdf();
+		await mountWith({ pdf: pdf.loader });
+		const downloads = captureDownloads();
+		const button = page.getByRole('button', { name: 'Export PDF' });
+		expect(pdf.loader).not.toHaveBeenCalled();
+		(button.element() as HTMLButtonElement).focus();
+		await userEvent.keyboard('{Enter}');
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('Exporting PDF: page 1 of 2…'));
+		expect(button.element().getAttribute('aria-busy')).toBe('true');
+		expect((button.element() as HTMLButtonElement).disabled).toBe(true);
+		pdf.release();
+		await vi.waitFor(() => expect(downloads).toHaveLength(1));
+		expect(downloads[0]?.name).toBe('two-scenes.pdf');
+		expect(downloads[0]?.blob.type).toBe('application/pdf');
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('Exported two-scenes.pdf (2 pages)'));
+		expect(button.element().getAttribute('aria-busy')).toBe('false');
+
+		pdf.toPDFDetailed.mockRejectedValueOnce(Object.assign(new Error('svg2pdf failed'), { code: 'failed' }));
+		await userEvent.click(button);
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('Export failed: svg2pdf failed'));
+		expect(downloads).toHaveLength(1);
+	});
+
+	it('says "1 page" for a one-scene document (en and pt-BR)', async () => {
+		const pdf = fakePdf();
+		pdf.release();
+		const one = twoScenes();
+		const single: CFDocument = { ...one, scenes: one.scenes.slice(0, 1) };
+		await mountWith({ pdf: pdf.loader }, undefined, single);
+		captureDownloads();
+		await userEvent.click(page.getByRole('button', { name: 'Export PDF' }));
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('Exported two-scenes.pdf (1 page)'));
+		if (component) unmount(component);
+		component = undefined;
+		await mountWith({ pdf: pdf.loader }, ptBR, single);
+		await userEvent.click(page.getByRole('button', { name: ptBR.exportPdf }));
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('two-scenes.pdf exportado (1 página)'));
+	});
+
+	it('lists the elements that look different in the PDF (not the rasterized ones), in Japanese', async () => {
+		const pdf = fakePdf([
+			{ sceneId: 'red', nodeId: 'red-fill', reason: 'blend_dropped', message: 'x' },
+			{ sceneId: 'red', nodeId: 'red-fill', reason: 'mask_approximated', message: 'y' },
+			{ sceneId: 'blue', nodeId: 'blue-fill', reason: 'rasterized', message: 'z' }
+		]);
+		pdf.release();
+		await mountWith({ pdf: pdf.loader }, ja);
+		captureDownloads();
+		await userEvent.click(page.getByRole('button', { name: ja.exportPdf }));
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe(formatMessage(ja.exportPdfWarnings, { name: 'two-scenes.pdf', count: 1, names: ja.nodeTypes.shape })));
+	});
+});
+
 describe('<Studio> Export SVG (CF-207)', () => {
 	async function mountWith(options: Record<string, unknown>): Promise<Editor> {
 		const box: { editor: Editor | undefined } = { editor: undefined };

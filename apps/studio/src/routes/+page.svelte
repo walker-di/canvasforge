@@ -1,9 +1,10 @@
 <script lang="ts">
-	import { createMemoryAssetLoader, type CFDocument, type SvgExporter } from '@canvasforge/editor';
+	import { createMemoryAssetLoader, type CFDocument, type PdfModuleLoader, type SvgExporter } from '@canvasforge/editor';
 	import { documentFontFaces, toSVGDetailed } from '@canvasforge/exporter-svg';
 	import { Studio } from '@canvasforge/svelte';
-	import interBold from '@fontsource/inter/files/inter-latin-700-normal.woff2?url';
-	import interRegular from '@fontsource/inter/files/inter-latin-400-normal.woff2?url';
+	// WOFF (not WOFF2): the PDF export outlines text from the document's font files, and opentype.js reads WOFF 1.0.
+	import interBold from '@fontsource/inter/files/inter-latin-700-normal.woff?url';
+	import interRegular from '@fontsource/inter/files/inter-latin-400-normal.woff?url';
 	import { demoGreenScreenPng } from '../lib/demo-greenscreen.js';
 	import { demoPhotoPng } from '../lib/demo-photo.js';
 	import demoAudio from '../lib/demo-audio.webm?url';
@@ -37,7 +38,12 @@
 			...input,
 			fontFaces: await documentFontFaces(input.document, { sceneId: input.sceneId, loadAsset: input.loadAsset })
 		});
-	const options = { svgExporter };
+	/**
+	 * Export PDF (CF-403): the exporter (with jsPDF and svg2pdf.js) is a chunk of its own, loaded on the
+	 * first PDF export only (plan D17).
+	 */
+	const pdf: PdfModuleLoader = () => import('@canvasforge/exporter-pdf');
+	const options = { svgExporter, pdf };
 </script>
 
 <svelte:head>

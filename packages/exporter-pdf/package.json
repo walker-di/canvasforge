@@ -1,0 +1,35 @@
+{
+  "name": "@canvasforge/exporter-pdf",
+  "version": "0.0.0",
+  "description": "CanvasForge PDF export: one vector page per scene through exporter-svg, svg2pdf.js and jsPDF.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/exporter-pdf"
+  },
+  "dependencies": {
+    "@canvasforge/core": "workspace:*",
+    "@canvasforge/exporter-svg": "workspace:*",
+    "jspdf": "^4.2.1",
+    "svg2pdf.js": "^2.9.0"
+  },
+  "devDependencies": {
+    "@canvasforge/renderer-pixi": "workspace:*",
+    "@fontsource/inter": "^5.3.0",
+    "linkedom": "0.18.15",
+    "pdfjs-dist": "6.5.438",
+    "pixi.js": "^8.23.0"
+  }
+}

@@ -162,6 +162,7 @@ import { insertionLayer, layerHasLocks, type TreeMove } from './panels.js';
 import { adjacentCameraKeyframe, cameraKeyframeAt, cameraValueWithRect, snapCameraCentre, type StageView } from './camera.js';
 import { lockedNodeIds } from './inspector.js';
 import { fileStem, readSvgSource, withDataUrlAssets } from './svg.js';
+import type { PdfExportProgress, PdfExportWarningInfo, PdfModule, PdfModuleLoader, PdfPageInfo, PdfSkippedFont } from './pdf.js';
 import {
 	adjacentKeyframeTime,
 	copyKeyframes as copyTimelineKeyframes,
@@ -326,6 +327,16 @@ export interface EditorOptions {
 	 * Without it `export.svg` rejects and `export.svgAvailable` is `false`.
 	 */
 	svgExporter?: SvgExporter;
+	/**
+	 * Loader of the PDF exporter behind {@link EditorExport.pdf} (CF-403, plan
+	 * section 2.8). The editor does not depend on `@canvasforge/exporter-pdf`
+	 * (plan section 2.1): the host passes
+	 * `pdf: () => import('@canvasforge/exporter-pdf')`, so the exporter, jsPDF
+	 * and svg2pdf.js load on the first PDF export only. Without it
+	 * `export.pdf` rejects with code `unsupported` and `export.pdfAvailable`
+	 * is `false`.
+	 */
+	pdf?: PdfModuleLoader;
 	/** `internal` (default): the store keeps undo/redo. `external`: the host owns history; `undo`/`redo` return `false`. */
 	history?: 'internal' | 'external';
 	/** Device px per scene px of the canvas. Finite and `> 0`. Default `globalThis.devicePixelRatio` or 1. */
@@ -496,6 +507,37 @@ export interface SvgExportOptions {
 	variables?: TemplateValues | null;
 }
 
+/** Options of {@link EditorExport.pdf} (CF-403). */
+export interface PdfExportOptions {
+	/** Scenes to export, one page each, in this order. Default every scene in document order. */
+	sceneIds?: readonly string[];
+	/** Raster density of what is drawn from rasters (filters, tints, video, 3D, text without font outlines). Default 300; 36..1200. */
+	dpi?: number;
+	/**
+	 * Scene-local time of each page, ms: one value for every scene or one per
+	 * scene id (others use 0). Default: the active scene at the playhead, every
+	 * other scene at 0 (as `export.png` and `export.svg`).
+	 */
+	atMs?: number | Readonly<Record<string, number>>;
+	/** Template values to bake in, as {@link SvgExportOptions.variables} (default the stage preview, `null` the template view). */
+	variables?: TemplateValues | null;
+	/** Aborts the export (it rejects with code `aborted`). Destroying the editor aborts it too. */
+	signal?: AbortSignal;
+	onProgress?: (progress: PdfExportProgress) => void;
+}
+
+/** Result of {@link EditorExport.pdf}. */
+export interface PdfExportOutput {
+	/** The file, `application/pdf`. */
+	blob: Blob;
+	/** One entry per page: scene id, time drawn and size in PDF points (1 scene px = 0.75 pt). */
+	pages: readonly PdfPageInfo[];
+	/** Nodes drawn differently from the document (rasters, dropped blend modes, approximated masks...). */
+	warnings: readonly PdfExportWarningInfo[];
+	/** Document fonts that could not be outlined (WOFF2, missing): text in those families was drawn from rasters. */
+	skippedFonts: readonly PdfSkippedFont[];
+}
+
 /** Options of {@link EditorExport.hyperframes} (CF-401, CF-402). */
 export interface HyperFramesExportOptions {
 	/**
@@ -574,6 +616,22 @@ export interface EditorExport {
 	 * @throws Error (rejects) without an `svgExporter` or after `destroy`; CommandError `not_found` for an unknown `sceneId`; the exporter's errors.
 	 */
 	svg(opts?: SvgExportOptions): Promise<SvgExportOutput>;
+	/** Whether {@link EditorExport.pdf} can be tried (a `pdf` loader was passed, see {@link EditorOptions.pdf}). */
+	readonly pdfAvailable: boolean;
+	/**
+	 * Export scenes as a PDF, one page per scene sized to the scene (CF-403,
+	 * `@canvasforge/exporter-pdf` `toPDFDetailed`), from the committed document
+	 * of this moment (a stage drag is cancelled first; the stage is not
+	 * touched). Text is vector: glyph outlines of the document's font files
+	 * (TrueType, OpenType or WOFF; WOFF2 cannot be outlined), laid out with the
+	 * stage's measurer so lines break as on the stage. What svg2pdf.js cannot
+	 * draw is drawn by a node rasterizer created for this export at `dpi`
+	 * (renderer-pixi `createNodeRasterizer`, video frames and 3D models
+	 * included) and destroyed after it. Loads the exporter on first use.
+	 * @throws (rejects) Error with `code` `'unsupported'` without a `pdf` loader or when it fails, `'aborted'` when aborted or destroyed;
+	 * exporter-pdf `PdfExportError` (`invalid`, `unknown_scene`, `too_large`, `failed`...); core `TemplateError` for invalid explicit `variables`.
+	 */
+	pdf(opts?: PdfExportOptions): Promise<PdfExportOutput>;
 	/**
 	 * The current document as JSON, indented with 2 spaces: always the
 	 * template (variables and placeholders kept), never preview values.
@@ -2892,6 +2950,84 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			// Draw the stage view again afterwards (the export replaced the canvas content).
 			result.then(requestRender, requestRender);
 			return result;
+		},
+		pdfAvailable: options.pdf !== undefined,
+		async pdf(opts = {}) {
+			assertAlive();
+			const unsupported = (message: string): Error => Object.assign(new Error(message), { code: 'unsupported' });
+			const loader = options.pdf;
+			if (!loader) throw unsupported('export.pdf: no pdf loader was passed to createEditor');
+			opts.signal?.throwIfAborted();
+			cancelDrag();
+			const values = exportValues(opts.variables);
+			const snapshot = store.get();
+			// Explicit values were checked strictly by exportValues; preview values apply leniently, as on the stage.
+			const document = values === null ? snapshot : resolveTemplate(snapshot, values);
+			const atMs = opts.atMs ?? { [activeSceneId]: sceneLocalMs };
+			// The export's own signal: aborted by the caller's signal or by destroy().
+			const controller = new AbortController();
+			const abort = (reason: unknown): void => controller.abort(reason);
+			const onCallerAbort = (): void => abort(opts.signal?.reason);
+			opts.signal?.addEventListener('abort', onCallerAbort, { once: true });
+			videoExportAborts.add(abort);
+			let rasterizer: NodeRasterizer | undefined;
+			try {
+				let module: PdfModule;
+				try {
+					module = await loader();
+				} catch (error) {
+					throw unsupported(`export.pdf: the exporter could not be loaded: ${error instanceof Error ? error.message : String(error)}`);
+				}
+				if (!module || typeof module.toPDFDetailed !== 'function' || typeof module.documentOutlineMeasurer !== 'function') throw unsupported('export.pdf: the module has no toPDFDetailed / documentOutlineMeasurer');
+				assertAlive();
+				const loadAsset = (asset: AssetRef): Promise<Uint8Array> => assets.loadBytes(asset);
+				// Glyph outlines from the document's font files, placed by the stage's layout (D7).
+				const fonts = await module.documentOutlineMeasurer(document, { loadAsset, layout: measurer });
+				const media = documentHasVideo(document) ? await ensureMedia() : undefined;
+				// 3D nodes rasterise through a bridge of the rasterizer's own (CF-308).
+				const model3d = documentHasModel3d(document) ? await loadModel3d() : undefined;
+				assertAlive();
+				controller.signal.throwIfAborted();
+				const result = await module.toPDFDetailed(document, {
+					...(opts.sceneIds ? { sceneIds: opts.sceneIds } : {}),
+					...(opts.dpi !== undefined ? { dpi: opts.dpi } : {}),
+					atMs,
+					measurer: fonts.measurer,
+					loadAsset,
+					title: document.title,
+					signal: controller.signal,
+					...(opts.onProgress ? { onProgress: opts.onProgress } : {}),
+					rasterize: (nodeId, request) => {
+						// One rasterizer at the export's dpi (dpi / 96); each node at its own scale on the page on top.
+						const scale = request.scale !== undefined && Number.isFinite(request.scale) && request.scale > 0 ? request.scale : 1;
+						rasterizer ??= createNodeRasterizer({
+							assets,
+							measurer,
+							renderer: factory,
+							resolution: request.pixelRatio / scale,
+							...(options.fonts ? { fonts: options.fonts } : {}),
+							// Video nodes rasterise their frame-exact decode at `localMs`.
+							...(media ? { video: (internal: Renderer) => media.createMediaPipeline({ renderer: internal, assets, mode: 'exact' }) } : {}),
+							...(model3d ? { model3d: () => model3d.module.createModel3dBridge({ three: model3d.three }) } : {})
+						});
+						return rasterizer.rasterize(document, request.sceneId, nodeId, request.localMs, request.box, scale);
+					}
+				});
+				assertAlive();
+				const bytes = result.bytes;
+				const blob = new Blob([bytes.buffer instanceof ArrayBuffer ? (bytes as Uint8Array<ArrayBuffer>) : new Uint8Array(bytes)], { type: 'application/pdf' });
+				return { blob, pages: result.pages, warnings: result.warnings, skippedFonts: fonts.skipped };
+			} catch (error) {
+				// Aborted (by the caller or destroy()) before the exporter saw it: report it as the exporter does.
+				if (controller.signal.aborted && !(error && typeof error === 'object' && 'code' in error && (error as { code: unknown }).code === 'aborted')) {
+					throw Object.assign(new Error('the PDF export was aborted', { cause: controller.signal.reason }), { code: 'aborted' });
+				}
+				throw error;
+			} finally {
+				rasterizer?.destroy();
+				opts.signal?.removeEventListener('abort', onCallerAbort);
+				videoExportAborts.delete(abort);
+			}
 		},
 		svgAvailable: options.svgExporter !== undefined,
 		async svg(opts = {}) {

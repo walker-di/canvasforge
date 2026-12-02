@@ -66,7 +66,7 @@ export const DEPENDENCY_GRAPH = Object.freeze({
 	interaction: { workspace: ['core', 'renderer-pixi'], node: false },
 	video: { workspace: ['core', 'renderer-pixi'], node: false, externals: ['mediabunny'], peers: ['mediabunny'] },
 	'exporter-svg': { workspace: ['core'], node: false, externals: ['opentype.js', 'fflate'] },
-	'exporter-pdf': { workspace: ['core', 'exporter-svg'], node: false },
+	'exporter-pdf': { workspace: ['core', 'exporter-svg'], node: false, externals: ['jspdf', 'svg2pdf.js'] },
 	'exporter-hyperframes': { workspace: ['core'], node: false },
 	storyboard: { workspace: ['core'], node: false },
 	editor: { workspace: ['core', 'renderer-pixi', 'interaction', 'video', 'renderer-3d', 'exporter-hyperframes'], node: false },

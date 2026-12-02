@@ -57,9 +57,9 @@ function svg(id: string, name: string, assetId: string, mode: 'vector' | 'textur
 
 /** Font files of the demo document, by asset id (URLs the asset loader fetches). */
 export interface DemoFonts {
-	/** Inter 400 (woff2). */
+	/** Inter 400 (WOFF: the PDF export outlines text from it; opentype.js cannot read WOFF2). */
 	regular: string;
-	/** Inter 700 (woff2). */
+	/** Inter 700 (WOFF). */
 	bold: string;
 }
 
@@ -170,8 +170,8 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 			{ family: 'Inter', weight: 700, style: 'normal', assetId: 'inter-700' }
 		],
 		assets: {
-			'inter-400': { id: 'inter-400', kind: 'font', src: fonts.regular, mime: 'font/woff2' },
-			'inter-700': { id: 'inter-700', kind: 'font', src: fonts.bold, mime: 'font/woff2' },
+			'inter-400': { id: 'inter-400', kind: 'font', src: fonts.regular, mime: 'font/woff' },
+			'inter-700': { id: 'inter-700', kind: 'font', src: fonts.bold, mime: 'font/woff' },
 			[DEMO_PHOTO_ASSET]: { id: DEMO_PHOTO_ASSET, kind: 'image', src: 'asset:demo-photo.png', mime: 'image/png', width: DEMO_PHOTO_WIDTH, height: DEMO_PHOTO_HEIGHT },
 			[DEMO_GREEN_SCREEN_ASSET]: {
 				id: DEMO_GREEN_SCREEN_ASSET,

@@ -3,7 +3,10 @@
 Minimal editor shell: a header bar (title, Undo, Redo, Export PNG, Export
 JSON, Export SVG (only when `options.svgExporter` is set, CF-207: downloads
 `<title>-scene-<n>.svg` of the active scene; the status line reports
-elements drawn differently from the stage and failures), Export video (CF-305:
+elements drawn differently from the stage and failures), Export PDF (only
+when `options.pdf` is set, CF-403: downloads `<title>.pdf`, one page per
+scene, `aria-busy` while it runs; the status line shows the page being
+drawn, the result and elements that look different in the PDF), Export video (CF-305:
 a dialog with MP4 / WebM, progress and Cancel, downloading `<title>.mp4` or
 `.webm` of the whole document; see `ExportVideo`), Export HyperFrames (CF-401,
 CF-402, unless the editor's HyperFrames export is off: a dialog with the mode,
@@ -666,6 +669,45 @@ to undo/redo (always with `history: 'external'`).
 		}
 	}
 
+	let exportingPdf = $state(false);
+	const pdfAvailable = $derived(editor?.export.pdfAvailable ?? false);
+
+	/** Warning reasons where the PDF looks like the stage (a raster of the node; a malformed path draws nothing on the stage either). */
+	const PDF_SAME_LOOK = new Set(['rasterized', 'path_invalid']);
+
+	async function exportPdf(): Promise<void> {
+		const current = editor;
+		if (!current || exporting) return;
+		exporting = true;
+		exportingPdf = true;
+		status = m.exporting;
+		// Named and reported from the document of this moment, like the other exports.
+		const exported = current.getState().document;
+		const name = `${fileStem()}.pdf`;
+		try {
+			const { blob, pages, warnings } = await current.export.pdf({
+				onProgress: ({ done, total }) => {
+					if (done < total) status = formatMessage(m.exportPdfProgress, { page: done + 1, total });
+				}
+			});
+			download(blob, name);
+			const differing = [...new Set(warnings.filter((warning) => !PDF_SAME_LOOK.has(warning.reason)).map(({ nodeId }) => nodeId))];
+			const names = differing.map((nodeId) => {
+				const node = findNode(exported, nodeId)?.node;
+				return node?.name || (node ? typeName(node) : nodeId);
+			});
+			status =
+				differing.length === 0
+					? formatMessage(m.exportPdfDone, { name, pages: pages.length })
+					: formatMessage(m.exportPdfWarnings, { name, count: differing.length, names: names.join(', ') });
+		} catch (error) {
+			status = formatMessage(m.exportFailed, { error: errorText(error) });
+		} finally {
+			exporting = false;
+			exportingPdf = false;
+		}
+	}
+
 	let exportingHyperframes = $state(false);
 	/** Aborts the running HyperFrames export (its Cancel button; the editable mode's raster phase can take minutes). */
 	let hyperframesAbort: AbortController | undefined;
@@ -795,6 +837,9 @@ to undo/redo (always with `history: 'external'`).
 			<button type="button" class="cf-studio__button" disabled={!editor} onclick={exportJson}>{m.exportJson}</button>
 			{#if svgExportAvailable}
 				<button type="button" class="cf-studio__button" disabled={!editor || exporting} onclick={exportSvg}>{m.exportSvg}</button>
+			{/if}
+			{#if pdfAvailable}
+				<button type="button" class="cf-studio__button" data-cf-export-pdf="" disabled={!editor || exporting} aria-busy={exportingPdf} onclick={exportPdf}>{m.exportPdf}</button>
 			{/if}
 			{#if editor}
 				<ExportVideo {editor} {m} fileStem={fileStem()} buttonClass="cf-studio__export-video" disabled={exporting} />

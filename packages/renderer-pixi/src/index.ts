@@ -9,7 +9,7 @@ export {
 	type RendererOptions,
 	type RendererStats
 } from './renderer.js';
-export { createNodeRasterizer, type NodeRasterizer, type NodeRasterizerOptions, type RasterBox } from './rasterize-node.js';
+export { MAX_RASTER_SIDE, createNodeRasterizer, type NodeRasterizer, type NodeRasterizerOptions, type RasterBox } from './rasterize-node.js';
 export { createBrowserFontLoader, fontRequestKey, type AssetLoader, type FontLoader, type FontRequest } from './fonts.js';
 export { CANVAS_MEASURER_CACHE_LIMIT, createCanvasMeasurer, cssFontString, sanitizeFontFamily } from './measure.js';
 export {

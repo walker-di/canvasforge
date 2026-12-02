@@ -4,7 +4,7 @@
 import type { CFDocument, ImageNode, ProceduralNode } from '@canvasforge/core';
 import { GlobalResourceRegistry } from 'pixi.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createNodeRasterizer, createRenderer, type NodeRasterizer, type PixelData } from '../src/index.js';
+import { MAX_RASTER_SIDE, createNodeRasterizer, createRenderer, type NodeRasterizer, type PixelData } from '../src/index.js';
 import { cleanup, doc, expectPixel, identity, makeRenderer, memoryAssets, pngBytes, rect, scene, type RGBA } from './helpers.js';
 
 const rasterizers: NodeRasterizer[] = [];
@@ -111,6 +111,23 @@ describe('createNodeRasterizer', () => {
 		rasterizer.destroy();
 		expect(rasterizer.stats()).toEqual({ scenesRetained: 0, texturesLive: 0, managedTextures: 0, videoTextures: 0, model3dTextures: 0, model3dPrepared: 0 });
 		await expect(rasterizer.rasterize(document, 's', 'pic', 0, { x: 0, y: 0, width: 16, height: 16 })).rejects.toThrow(/destroyed/u);
+	});
+
+	it('draws a call at resolution * scale, capped at MAX_RASTER_SIDE device px per side', async () => {
+		const rasterizer = make({ resolution: 2 });
+		const box = { x: 0, y: 0, width: 20, height: 10 };
+		const scaled = await decode(await rasterizer.rasterize(twoTone(), 's', 'g', 0, box, 1.5));
+		expect([scaled.width, scaled.height]).toEqual([60, 30]);
+		expectPixel(scaled, 10, 15, [255, 0, 0, 255]);
+		expectPixel(scaled, 50, 15, [0, 0, 255, 255]);
+		// The next call without a scale is back at the rasterizer's resolution.
+		const plain = await decode(await rasterizer.rasterize(twoTone(), 's', 'g', 0, box));
+		expect([plain.width, plain.height]).toEqual([40, 20]);
+		// 2000 x 10 node px at 2 x 4 = 16000 device px wide: scaled down to fit 4096.
+		const wide = await decode(await rasterizer.rasterize(twoTone(), 's', 'left', 0, { x: 0, y: 0, width: 2000, height: 10 }, 4));
+		expect(wide.width).toBe(MAX_RASTER_SIDE);
+		expect(wide.height).toBeLessThan(80);
+		await expect(rasterizer.rasterize(twoTone(), 's', 'g', 0, box, 0)).rejects.toThrow(/scale/u);
 	});
 
 	it('leaves another live renderer drawing after destroy (Pixi global pools are not released)', async () => {

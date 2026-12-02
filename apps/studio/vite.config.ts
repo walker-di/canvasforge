@@ -25,7 +25,10 @@ export default defineConfig({
 			// Loaded by the editor with a dynamic import for documents with 3D (CF-308): it and Three become chunks of their own.
 			{ find: /^@canvasforge\/renderer-3d$/, replacement: source('renderer-3d') },
 			{ find: /^@canvasforge\/exporter-svg$/, replacement: source('exporter-svg') },
-			{ find: /^@canvasforge\/svelte$/, replacement: source('svelte') }
+			{ find: /^@canvasforge\/svelte$/, replacement: source('svelte') },
+			// jsPDF's optional dependencies (its html() and addSvgAsImage(), unused by exporter-pdf):
+			// a stub, so they are not bundled or shipped (see src/lib/jspdf-optional.ts).
+			{ find: /^(?:html2canvas|canvg|dompurify)$/, replacement: fileURLToPath(new URL('./src/lib/jspdf-optional.ts', import.meta.url)) }
 		]
 	}
 });

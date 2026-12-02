@@ -24,6 +24,8 @@ export {
 	type SvgExporter,
 	type SvgExportInput,
 	type SvgExportOptions,
+	type PdfExportOptions,
+	type PdfExportOutput,
 	type HyperFramesExportOptions,
 	type SvgExportOutput,
 	type SvgExportWarningInfo,
@@ -114,6 +116,7 @@ export {
 	type TemplateVariableRow
 } from './templates.js';
 export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
+export type { PdfExportProgress, PdfExportWarningInfo, PdfModule, PdfModuleLoader, PdfModuleRasterRequest, PdfPageInfo, PdfSkippedFont } from './pdf.js';
 export { withDataUrlAssets } from './svg.js';
 export { documentHasAudio, documentHasMedia, documentHasVideo, loadMediaModule, type MediaModule, type MediaModuleLoader } from './media.js';
 export {

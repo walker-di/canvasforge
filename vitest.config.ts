@@ -10,6 +10,8 @@ const interactionSource = fileURLToPath(new URL('./packages/interaction/src/inde
 const videoSource = fileURLToPath(new URL('./packages/video/src/index.ts', import.meta.url));
 const renderer3dSource = fileURLToPath(new URL('./packages/renderer-3d/src/index.ts', import.meta.url));
 const exporterHyperframesSource = fileURLToPath(new URL('./packages/exporter-hyperframes/src/index.ts', import.meta.url));
+const exporterSvgSource = fileURLToPath(new URL('./packages/exporter-svg/src/index.ts', import.meta.url));
+const exporterPdfSource = fileURLToPath(new URL('./packages/exporter-pdf/src/index.ts', import.meta.url));
 // Tests run against package sources, not the (possibly stale) dist builds.
 const alias = {
 	'@canvasforge/core': coreSource,
@@ -18,7 +20,9 @@ const alias = {
 	'@canvasforge/editor': editorSource,
 	'@canvasforge/video': videoSource,
 	'@canvasforge/renderer-3d': renderer3dSource,
-	'@canvasforge/exporter-hyperframes': exporterHyperframesSource
+	'@canvasforge/exporter-hyperframes': exporterHyperframesSource,
+	'@canvasforge/exporter-svg': exporterSvgSource,
+	'@canvasforge/exporter-pdf': exporterPdfSource
 };
 /**
  * Headless Chromium with software WebGL (SwiftShader), one provider per browser project. `webgpu` also
@@ -53,6 +57,7 @@ export default defineConfig({
 		expect: { requireAssertions: true },
 		projects: [
 			{
+				resolve: { alias },
 				test: {
 					name: 'core',
 					include: [
@@ -61,6 +66,7 @@ export default defineConfig({
 						'packages/interaction/test/**/*.test.ts',
 						'packages/editor/test/**/*.test.ts',
 						'packages/exporter-hyperframes/test/**/*.test.ts',
+						'packages/exporter-pdf/test/**/*.test.ts',
 						'apps/studio/src/**/*.test.ts'
 					],
 					exclude: [...configDefaults.exclude, '**/*.browser.test.ts'],
@@ -131,6 +137,24 @@ export default defineConfig({
 				test: {
 					name: 'exporter-svg',
 					include: ['packages/exporter-svg/test/**/*.browser.test.ts'],
+					testTimeout: browserTestTimeout,
+
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: browserProvider(),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 800, height: 600 }
+					}
+				}
+			},
+			{
+				// toPDF (CF-403): the PDF opened and drawn by pdf.js, compared with the Pixi render of the same scene.
+				resolve: { alias },
+				define: { __CF_CI__: JSON.stringify(Boolean(process.env.CI)), __CF_PLATFORM__: JSON.stringify(process.platform) },
+				test: {
+					name: 'exporter-pdf',
+					include: ['packages/exporter-pdf/test/**/*.browser.test.ts'],
 					testTimeout: browserTestTimeout,
 
 					browser: {

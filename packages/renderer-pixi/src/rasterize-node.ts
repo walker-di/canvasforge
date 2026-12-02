@@ -54,17 +54,25 @@ export interface NodeRasterizer {
 	 * so its animation runs from the window start as on the stage, and draws
 	 * its chart, particles or spectrum; a 3D node shows its model at `localMs`
 	 * when a `model3d` bridge is attached, see {@link NodeRasterizerOptions.model3d}). Calls are serialised.
-	 * @throws Error (rejects) for an unknown scene or node, an empty box, or after `destroy`.
+	 *
+	 * `scale` (default 1, finite and `> 0`) multiplies the resolution for this
+	 * call only: the raster is `box * resolution * scale` device px (text and
+	 * texture-mode SVGs drawn at that density), e.g. for a node shown larger
+	 * than its own px. Each side is capped at {@link MAX_RASTER_SIDE} device px
+	 * (the whole raster scaled down to fit): compare the image size with
+	 * `box * resolution * scale` to detect it.
+	 * @throws Error (rejects) for an unknown scene or node, an empty box, an invalid `scale`, or after `destroy`.
 	 */
-	rasterize(doc: CFDocument, sceneId: string, nodeId: string, localMs: number, box: RasterBox): Promise<string>;
+	rasterize(doc: CFDocument, sceneId: string, nodeId: string, localMs: number, box: RasterBox, scale?: number): Promise<string>;
 	/** Resource counters of the internal renderer (zeros before the first raster). */
 	stats(): RendererStats;
 	/** Release the internal renderer (its GL context and every texture). Idempotent. */
 	destroy(): void;
 }
 
-/** Largest raster side, device px (as texture-mode SVGs). */
-const MAX_SIDE = 4096;
+/** Largest raster side of {@link NodeRasterizer.rasterize}, device px (as texture-mode SVGs). */
+export const MAX_RASTER_SIDE = 4096;
+const MAX_SIDE = MAX_RASTER_SIDE;
 
 const EMPTY_STATS: RendererStats = { scenesRetained: 0, texturesLive: 0, managedTextures: 0, videoTextures: 0, model3dTextures: 0, model3dPrepared: 0 };
 
@@ -124,8 +132,9 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 		return created;
 	}
 
-	async function run(doc: CFDocument, sceneId: string, nodeId: string, localMs: number, box: RasterBox): Promise<string> {
+	async function run(doc: CFDocument, sceneId: string, nodeId: string, localMs: number, box: RasterBox, scale: number): Promise<string> {
 		if (destroyed) throw new Error('node rasterizer destroyed');
+		if (!(Number.isFinite(scale) && scale > 0)) throw new Error(`rasterize: scale must be a finite number > 0, got ${scale}`);
 		const sceneIndex = doc.scenes.findIndex((candidate) => candidate.id === sceneId);
 		const scene = doc.scenes[sceneIndex];
 		if (!scene) throw new Error(`rasterize: scene "${sceneId}" is not in the document`);
@@ -135,7 +144,7 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 			throw new Error(`rasterize: the box of node "${nodeId}" is empty`);
 		}
 		// Whole canvas px per side (capped), with the node scaled so the box fills it exactly.
-		const fit = Math.min(1, MAX_SIDE / (box.width * resolution), MAX_SIDE / (box.height * resolution));
+		const fit = Math.min(1, MAX_SIDE / (box.width * resolution * scale), MAX_SIDE / (box.height * resolution * scale));
 		const width = Math.max(1, Math.ceil(box.width * fit));
 		const height = Math.max(1, Math.ceil(box.height * fit));
 		const scaleX = width / box.width;
@@ -166,7 +175,7 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 		try {
 			target.setDocument({ ...doc, scenes: [isolatedScene] });
 			await target.renderScene(scene.id, localMs);
-			return await blobToDataUrl(await target.extract({ format: 'png' }));
+			return await blobToDataUrl(await target.extract(scale === 1 ? { format: 'png' } : { format: 'png', scale }));
 		} finally {
 			// Keep nothing of this node alive between calls.
 			if (!destroyed) target.setDocument({ ...doc, scenes: [{ ...isolatedScene, layers: [] }] });
@@ -174,8 +183,8 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 	}
 
 	return {
-		rasterize(doc, sceneId, nodeId, localMs, box) {
-			const result = queue.then(() => run(doc, sceneId, nodeId, localMs, box));
+		rasterize(doc, sceneId, nodeId, localMs, box, scale = 1) {
+			const result = queue.then(() => run(doc, sceneId, nodeId, localMs, box, scale));
 			queue = result.catch(() => undefined);
 			return result;
 		},

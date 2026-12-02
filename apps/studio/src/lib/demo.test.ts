@@ -24,7 +24,7 @@ function contrast(a: string, b: string): number {
 }
 
 describe('Studio demo transitions', () => {
-	const document = demoDocument({ regular: 'inter-400.woff2', bold: 'inter-700.woff2' });
+	const document = demoDocument({ regular: 'inter-400.woff', bold: 'inter-700.woff' });
 
 	it('shows several 2D kinds and every 3D kind', () => {
 		const kinds = document.scenes.map((scene) => scene.transitionIn?.kind).filter((kind) => kind !== undefined);
@@ -44,7 +44,7 @@ describe('Studio demo transitions', () => {
 });
 
 describe('Studio demo video (CF-303)', () => {
-	const document = demoDocument({ regular: 'inter-400.woff2', bold: 'inter-700.woff2' });
+	const document = demoDocument({ regular: 'inter-400.woff', bold: 'inter-700.woff' });
 
 	it('plays the synthetic WebM clip in a valid document', () => {
 		expect(() => parseDocument(JSON.parse(JSON.stringify(document)))).not.toThrow();
@@ -63,7 +63,7 @@ describe('Studio demo video (CF-303)', () => {
 });
 
 describe('Studio demo music (CF-304)', () => {
-	const document = demoDocument({ regular: 'inter-400.woff2', bold: 'inter-700.woff2' });
+	const document = demoDocument({ regular: 'inter-400.woff', bold: 'inter-700.woff' });
 
 	it('plays one quiet bed across the whole demo as a document track with fades, and the video stays silent', () => {
 		expect(() => parseDocument(JSON.parse(JSON.stringify(document)))).not.toThrow();
@@ -88,7 +88,7 @@ describe('Studio demo music (CF-304)', () => {
 });
 
 describe('Studio demo timeline (CF-306)', () => {
-	const document = demoDocument({ regular: 'inter-400.woff2', bold: 'inter-700.woff2' });
+	const document = demoDocument({ regular: 'inter-400.woff', bold: 'inter-700.woff' });
 
 	it('has animated elements with clip windows in a valid document', () => {
 		expect(() => parseDocument(JSON.parse(JSON.stringify(document)))).not.toThrow();
@@ -101,7 +101,7 @@ describe('Studio demo timeline (CF-306)', () => {
 });
 
 describe('Studio demo data (CF-307)', () => {
-	const document = demoDocument({ regular: 'inter-400.woff2', bold: 'inter-700.woff2' });
+	const document = demoDocument({ regular: 'inter-400.woff', bold: 'inter-700.woff' });
 
 	it('has a chart, particles and a spectrum with in, loop and out effects in a valid document', () => {
 		expect(() => parseDocument(JSON.parse(JSON.stringify(document)))).not.toThrow();
@@ -118,7 +118,7 @@ describe('Studio demo data (CF-307)', () => {
 });
 
 describe('Studio demo 3D (CF-308)', () => {
-	const document = demoDocument({ regular: 'inter-400.woff2', bold: 'inter-700.woff2' });
+	const document = demoDocument({ regular: 'inter-400.woff', bold: 'inter-700.woff' });
 
 	it('layers a spinning primitive and the animated glTF between 2D nodes and the video, in a valid 24 s document', () => {
 		expect(() => parseDocument(JSON.parse(JSON.stringify(document)))).not.toThrow();
@@ -140,7 +140,7 @@ describe('Studio demo 3D (CF-308)', () => {
 });
 
 describe('Studio demo camera (CF-309)', () => {
-	const document = demoDocument({ regular: 'inter-400.woff2', bold: 'inter-700.woff2' });
+	const document = demoDocument({ regular: 'inter-400.woff', bold: 'inter-700.woff' });
 
 	it('pushes the SVG scene camera in subtly without changing the demo length', () => {
 		expect(() => parseDocument(JSON.parse(JSON.stringify(document)))).not.toThrow();

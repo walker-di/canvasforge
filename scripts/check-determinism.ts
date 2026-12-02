@@ -114,6 +114,8 @@ export const DETERMINISM_SCOPES: readonly DeterminismScope[] = [
 	{ dir: 'packages/renderer-pixi/src', exclude: [] },
 	{ dir: 'packages/renderer-3d/src', exclude: [] },
 	{ dir: 'packages/exporter-svg/src', exclude: [] },
+	// The PDF exporter: a fixed creation date and file id, so the same input gives the same bytes (CF-403).
+	{ dir: 'packages/exporter-pdf/src', exclude: [] },
 	// Not render code, but it writes keyframes at the stage time and must never read a wall clock (CF-201).
 	{ dir: 'packages/interaction/src', exclude: [] },
 	// Not render code, but it drives renders: time must come from the TimelineClock (CF-107).

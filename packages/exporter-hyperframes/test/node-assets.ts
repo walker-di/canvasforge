@@ -64,10 +64,11 @@ export function nodeFixtures(): NodeFixture[] {
 		},
 		{
 			name: 'studio',
-			document: demoDocument({ regular: 'asset:inter-400.woff2', bold: 'asset:inter-700.woff2' }),
+			document: demoDocument({ regular: 'asset:inter-400.woff', bold: 'asset:inter-700.woff' }),
 			assets: tableLoader({
-				'inter-400': interFont('inter-latin-400-normal.woff2'),
-				'inter-700': font,
+				// The Studio demo ships WOFF (CF-403: the PDF export outlines text from the font files).
+				'inter-400': interFont('inter-latin-400-normal.woff'),
+				'inter-700': interFont('inter-latin-700-normal.woff'),
 				[DEMO_PHOTO_ASSET]: demoPhotoPng(),
 				[DEMO_GREEN_SCREEN_ASSET]: demoGreenScreenPng(),
 				[DEMO_VIDEO_ASSET]: studioFile('demo-video.webm'),

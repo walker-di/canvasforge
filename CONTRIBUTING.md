@@ -51,7 +51,7 @@ The guard scripts, their tests (`scripts/test/`) and `eslint.config.js` sit outs
 
 - a package imports a third-party module that is not in its `dependencies` or `peerDependencies` (devDependencies do not count, because consumers never install them);
 - a package imports, or declares, an `@canvasforge/*` package outside its allowed edges;
-- a package imports a third-party module its graph row forbids (for example `pixi.js`, `@pixi/*`, `three-*` or `@mediabunny/*` in core) or does not allow (renderer-pixi may use only `pixi.js` and `pixi-filters`; exporter-svg only `opentype.js`);
+- a package imports a third-party module its graph row forbids (for example `pixi.js`, `@pixi/*`, `three-*` or `@mediabunny/*` in core) or does not allow (renderer-pixi may use only `pixi.js` and `pixi-filters`; exporter-svg only `opentype.js` and `fflate`; exporter-pdf only `jspdf` and `svg2pdf.js`);
 - browser-side code imports a Node built-in (`node:*`, `fs`, …). Only `render-server` may. The built-in list is Node's, hard-coded, so `ws` or `undici` count as ordinary packages that must be declared;
 - any package imports a Bun runtime module (`bun`, `bun:*`) or a URL or protocol specifier (`https:`, `npm:`, `jsr:`, `data:`, …);
 - a `package.json` is not valid JSON or not an object;
@@ -92,7 +92,7 @@ Public packages are versioned with [Changesets](https://github.com/changesets/ch
 bun run changeset
 ```
 
-Before `1.0.0`, features and breaking changes are `minor` bumps and fixes are `patch` bumps. Commit the generated `.changeset/*.md` file with your change. Versioning (`changeset version`) and publishing happen in the release workflow only; never run them by hand. `@canvasforge/exporter-svg` is in the config's `ignore` list until its first release, so a core release does not bump it. See `.changeset/README.md`.
+Before `1.0.0`, features and breaking changes are `minor` bumps and fixes are `patch` bumps. Commit the generated `.changeset/*.md` file with your change. Versioning (`changeset version`) and publishing happen in the release workflow only; never run them by hand. `@canvasforge/exporter-svg` and `@canvasforge/exporter-pdf` are in the config's `ignore` list until their first release, so a core release does not bump them. See `.changeset/README.md`.
 
 ## Architecture rules
 

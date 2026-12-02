@@ -14,10 +14,11 @@ describe('changesets config', () => {
 		expect((config.privatePackages as Record<string, unknown>).version).toBe(false);
 	});
 
-	test('exporter-svg is ignored, so a core release cannot bump it past 0.0.0', async () => {
+	test('exporter-svg and exporter-pdf (which depends on it) are ignored, so a core release cannot bump them past 0.0.0', async () => {
 		const config = await json('.changeset/config.json');
-		expect(config.ignore).toEqual(['@canvasforge/exporter-svg']);
+		expect(config.ignore).toEqual(['@canvasforge/exporter-svg', '@canvasforge/exporter-pdf']);
 		expect((await json('packages/exporter-svg/package.json')).version).toBe('0.0.0');
+		expect((await json('packages/exporter-pdf/package.json')).version).toBe('0.0.0');
 	});
 
 	test('no changeset mixes an ignored package with released ones (changeset version refuses such a file)', async () => {
@@ -98,5 +99,17 @@ describe('CI workflow', () => {
 		expect(own.build).toBe('svelte-package -i src -o dist');
 		expect(own.prepack).toBe(own.build);
 		expect(svelte.files).toContain('dist');
+	});
+});
+
+describe('Studio build', () => {
+	test("maps jsPDF's optional dependencies (html2canvas, canvg, dompurify) to a stub, so the build ships none of their code", async () => {
+		const config = (await import(join(REPO_ROOT, 'apps/studio/vite.config.ts'))).default as { resolve: { alias: { find: RegExp | string; replacement: string }[] } };
+		for (const name of ['html2canvas', 'canvg', 'dompurify']) {
+			const alias = config.resolve.alias.find((entry) => (typeof entry.find === 'string' ? entry.find === name : entry.find.test(name)));
+			expect(alias?.replacement).toBe(join(REPO_ROOT, 'apps/studio/src/lib/jspdf-optional.ts'));
+		}
+		// jsPDF loads them with import() and reports a failed load: the stub fails to load.
+		await expect(import(join(REPO_ROOT, 'apps/studio/src/lib/jspdf-optional.ts'))).rejects.toThrow(/not part of the CanvasForge Studio build/);
 	});
 });

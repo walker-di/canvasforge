@@ -283,6 +283,7 @@ describe('defaults', () => {
 			{ dir: 'packages/renderer-pixi/src', exclude: [] },
 			{ dir: 'packages/renderer-3d/src', exclude: [] },
 			{ dir: 'packages/exporter-svg/src', exclude: [] },
+			{ dir: 'packages/exporter-pdf/src', exclude: [] },
 			{ dir: 'packages/interaction/src', exclude: [] },
 			{ dir: 'packages/editor/src', exclude: [] },
 			{ dir: 'packages/video/src', exclude: [] },

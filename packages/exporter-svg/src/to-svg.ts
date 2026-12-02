@@ -135,6 +135,13 @@ export interface RasterizeRequest {
 	 * blend mode and mask (the SVG applies those) but with its filters.
 	 */
 	box: Rect;
+	/**
+	 * Output px per node px where the image is drawn: the larger axis scale
+	 * of the node's transform with its groups, the scene camera and the
+	 * `width` / `height` output size (`1` for an unscaled node without a
+	 * camera zoom). A raster of `box * scale` px matches the output 1:1.
+	 */
+	scale: number;
 }
 
 /** A font embedded as an `@font-face` rule (see {@link ToSvgOptions.fontFaces}). */
@@ -177,6 +184,15 @@ export interface ToSvgOptions {
 	 * placeholders and reported in the warnings.
 	 */
 	rasterize?: (nodeId: string, request: RasterizeRequest) => Promise<string>;
+	/**
+	 * Draw these nodes through {@link ToSvgOptions.rasterize} too, although
+	 * SVG can express them: for a consumer of the SVG that cannot draw some
+	 * of its features (`@canvasforge/exporter-pdf` rasterizes nodes with
+	 * filters this way, as svg2pdf.js draws no SVG filters). Called once per
+	 * drawn node, groups included (a group that returns `true` is drawn as one
+	 * raster with its children). Ignored without `rasterize`.
+	 */
+	rasterizeIf?: (node: Node) => boolean;
 	/**
 	 * Bytes of an asset (image and svg nodes). The exporter never fetches
 	 * anything itself: an asset whose `src` is a `data:` URL is decoded
@@ -333,17 +349,20 @@ function hasRendererFilters(node: Node): boolean {
 	return (node.filters ?? []).some((filter) => !isNeutralFilter(filter));
 }
 
+/** Which nodes are drawn from a raster: those SVG cannot express, and those the caller asks for (`rasterizeIf`). */
+type RasterTest = (node: Node) => boolean;
+
 /** A drawn element of its own in the SVG: a leaf, a rasterised node or a filtered group. */
-function isUnit(node: Node): boolean {
-	return node.type !== 'group' || needsRaster(node) || hasRendererFilters(node);
+function isUnit(node: Node, raster: RasterTest = needsRaster): boolean {
+	return node.type !== 'group' || raster(node) || hasRendererFilters(node);
 }
 
 /** Whether a non-normal blend mode reaches a compositing unit inside `group` (whose own blend is `blend`). */
-function blendsInside(group: Node, blend: NonNullable<Node['blendMode']>): boolean {
+function blendsInside(group: Node, blend: NonNullable<Node['blendMode']>, raster: RasterTest = needsRaster): boolean {
 	if (group.type !== 'group') return false;
 	for (const child of group.children) {
 		const own = child.blendMode ?? blend;
-		if (isUnit(child) ? own !== 'normal' : blendsInside(child, own)) return true;
+		if (isUnit(child, raster) ? own !== 'normal' : blendsInside(child, own, raster)) return true;
 	}
 	return false;
 }
@@ -439,6 +458,20 @@ class Exporter {
 			});
 		}
 	}
+
+	private readonly forced = new Map<Node, boolean>();
+	/** Whether the node is drawn from a raster: SVG cannot express it, or `rasterizeIf` asks for it (with a `rasterize` callback). */
+	private readonly needsRaster = (node: Node): boolean => {
+		if (needsRaster(node)) return true;
+		const test = this.options.rasterizeIf;
+		if (!test || !this.options.rasterize) return false;
+		let forced = this.forced.get(node);
+		if (forced === undefined) {
+			forced = test(node) === true;
+			this.forced.set(node, forced);
+		}
+		return forced;
+	};
 
 	private warn(node: Node, reason: SvgExportWarningReason, message: string): void {
 		this.warnings.push({ nodeId: node.id, type: node.type, reason, message });
@@ -877,7 +910,8 @@ class Exporter {
 		return element('g', [['data-canvasforge-placeholder', node.type]], `${element('title', [], escapeText(`${name}: ${reason}`))}${fill}${outline}`);
 	}
 
-	private async rasterized(node: Node, alpha: number): Promise<string> {
+	/** `world`: the node's px to output px before the output size (camera included). */
+	private async rasterized(node: Node, alpha: number, world: Matrix): Promise<string> {
 		const content = node.type === 'group' ? this.contentBounds(node) : normalizedBox((node as { width: number }).width, (node as { height: number }).height);
 		// The raster keeps the node's filters, so it must also cover what a blur or shadow draws outside the box.
 		const pad = content.width > 0 && content.height > 0 ? this.filterPad(node.filters ?? []) : 0;
@@ -886,11 +920,13 @@ class Exporter {
 			this.warn(node, reason, message);
 			return this.placeholder(node, content, alpha, message);
 		};
-		const what = node.type === 'video' || node.type === 'model3d' ? `a ${node.type} node` : 'a chroma key';
+		const what = node.type === 'video' || node.type === 'model3d' ? `a ${node.type} node` : needsRaster(node) ? 'a chroma key' : 'this node for the target (rasterizeIf)';
 		if (!this.options.rasterize) return fallback('not_expressible', `SVG cannot express ${what}; pass a rasterize callback to embed a raster`);
 		let href: string;
 		try {
-			href = await this.options.rasterize(node.id, { sceneId: this.scene.id, localMs: this.localMs, box: { ...box } });
+			const axis = Math.max(Math.hypot(world[0], world[1]), Math.hypot(world[2], world[3])) * this.outputScale;
+			const scale = Number.isFinite(axis) && axis > 0 ? axis : 1;
+			href = await this.options.rasterize(node.id, { sceneId: this.scene.id, localMs: this.localMs, box: { ...box }, scale });
 		} catch (error) {
 			return fallback('rasterize_failed', `rasterize failed: ${error instanceof Error ? error.message : String(error)}`);
 		}
@@ -1267,8 +1303,8 @@ class Exporter {
 		const local = this.local(node);
 		const world = multiplyMatrix(context.world, local);
 		const blend = node.blendMode ?? context.blend;
-		const raster = needsRaster(node);
-		const unit = isUnit(node);
+		const raster = this.needsRaster(node);
+		const unit = isUnit(node, this.needsRaster);
 		const filters = node.filters ?? [];
 		// Scene-space filter: needs the parent transform to be invertible.
 		const sceneWorld = this.cameraless(world);
@@ -1276,9 +1312,9 @@ class Exporter {
 		const sceneSpace = !raster && parentInverse !== null && this.blursNow(filters) && !isSimilarity(sceneWorld);
 		const contentDepth = context.depth + (sceneSpace ? 2 : 1);
 		const pending = this.masks.links.has(node.id) ? [node, ...context.masks] : context.masks;
-		const applyMasks = unit || pending.length === 0 || !blendsInside(node, blend);
+		const applyMasks = unit || pending.length === 0 || !blendsInside(node, blend, this.needsRaster);
 		let content: string;
-		if (raster) content = await this.rasterized(node, alpha);
+		if (raster) content = await this.rasterized(node, alpha, world);
 		else if (node.type === 'group') {
 			const child: NodeContext = { world, alpha, blend: unit ? 'normal' : blend, masks: applyMasks ? [] : pending, depth: contentDepth };
 			const parts: string[] = [];

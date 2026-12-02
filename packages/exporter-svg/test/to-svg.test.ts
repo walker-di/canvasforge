@@ -156,7 +156,7 @@ describe('toSVG snapshots (one per node type and feature)', () => {
 		});
 		const rasterize = vi.fn(async () => dataUrl('image/png', PICTURE_PNG));
 		const ok = await toSVGDetailed(document, 's1', { rasterize, localMs: 120 });
-		expect(rasterize).toHaveBeenCalledWith('keyed', { sceneId: 's1', localMs: 120, box: { x: 0, y: 0, width: 30, height: 20 } });
+		expect(rasterize).toHaveBeenCalledWith('keyed', { sceneId: 's1', localMs: 120, box: { x: 0, y: 0, width: 30, height: 20 }, scale: 1 });
 		expect(ok.warnings).toEqual([]);
 		expect(ok.svg).toContain('<image ');
 		expectSafe(ok.svg);
@@ -166,6 +166,23 @@ describe('toSVG snapshots (one per node type and feature)', () => {
 			expect(failed.svg).toContain('data-canvasforge-placeholder');
 			expectSafe(failed.svg);
 		}
+	});
+
+	it('rasterize: request.scale is the output px per node px (node and group scale, camera zoom, output size)', async () => {
+		const keyed = (id: string, transform = {}): Node => image(id, 'pic', { width: 30, height: 20, filters: [{ type: 'chroma_key', color: '#00ff00', similarity: 0.3, smoothness: 0.1, spill: 0.1 }] }, transform);
+		const document = doc([scene('s1', [layer('l', [keyed('plain'), keyed('scaled', { scaleX: 2, scaleY: 0.5 }), group('g', [keyed('inner', { scaleX: 1.5, scaleY: 1.5 })], {}, { scaleX: 2, scaleY: 2 })])], { camera: { rect: { x: 0, y: 0, w: 0.5, h: 0.5 } } as never })], {
+			assets: { pic: imageAsset('pic') }
+		});
+		const scales = new Map<string, number>();
+		const rasterize = async (nodeId: string, request: { scale: number }): Promise<string> => {
+			scales.set(nodeId, request.scale);
+			return dataUrl('image/png', PICTURE_PNG);
+		};
+		await toSVGDetailed(document, 's1', { rasterize });
+		expect(Object.fromEntries(scales)).toEqual({ plain: 1, scaled: 2, inner: 3 });
+		// Through the camera (half the scene: x2) and an output twice the scene size (x2).
+		await toSVGDetailed(document, 's1', { rasterize, camera: true, width: 320, height: 240 });
+		expect(Object.fromEntries(scales)).toEqual({ plain: 4, scaled: 8, inner: 12 });
 	});
 
 	it('camera, size override, transparent background and guide layers', async () => {

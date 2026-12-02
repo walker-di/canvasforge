@@ -96,6 +96,14 @@ export interface Messages {
 	exportSvg: string;
 	/** Status after an SVG export that drew some elements as placeholders or skipped them. Placeholders: `{count}`, `{names}` (element names, comma separated). */
 	exportSvgWarnings: string;
+	/** Export PDF button (CF-403: every scene, one page each; shown only when the editor options carry a `pdf` loader). */
+	exportPdf: string;
+	/** Status while the PDF export draws a page. Placeholders: `{page}` (1-based), `{total}`. */
+	exportPdfProgress: string;
+	/** Status after a PDF export. Placeholders: `{name}` (file name), `{pages}`. */
+	exportPdfDone: string;
+	/** Status after a PDF export that drew some elements differently (blend modes, filters without a raster, approximated masks). Placeholders: `{name}`, `{count}`, `{names}`. */
+	exportPdfWarnings: string;
 	/** Status while an export runs. */
 	exporting: string;
 	/** Status after a failed export. Placeholder: `{error}`. */
@@ -1160,6 +1168,10 @@ export const en: Messages = Object.freeze({
 	exportJson: 'Export JSON',
 	exportSvg: 'Export SVG',
 	exportSvgWarnings: 'SVG exported; {count} element(s) could not be drawn as in the editor: {names}',
+	exportPdf: 'Export PDF',
+	exportPdfProgress: 'Exporting PDF: page {page} of {total}…',
+	exportPdfDone: 'Exported {name} ({pages, plural, one {# page} other {# pages}})',
+	exportPdfWarnings: 'Exported {name}; {count} element(s) look different in the PDF: {names}',
 	exporting: 'Exporting…',
 	exportFailed: 'Export failed: {error}',
 	exportHyperframes: 'Export HyperFrames',
@@ -1807,6 +1819,10 @@ export const ja: Messages = Object.freeze({
 	exportJson: 'JSON を書き出す',
 	exportSvg: 'SVG を書き出す',
 	exportSvgWarnings: 'SVG を書き出しました。{count} 個の要素はエディターと同じには描けませんでした: {names}',
+	exportPdf: 'PDF を書き出す',
+	exportPdfProgress: 'PDF を書き出し中: {page} / {total} ページ…',
+	exportPdfDone: '{name} を書き出しました ({pages} ページ)',
+	exportPdfWarnings: '{name} を書き出しました。{count} 個の要素は PDF で見た目が異なります: {names}',
 	exporting: '書き出し中…',
 	exportFailed: '書き出しに失敗しました: {error}',
 	exportHyperframes: 'HyperFrames を書き出す',
@@ -2454,6 +2470,10 @@ export const ptBR: Messages = Object.freeze({
 	exportJson: 'Exportar JSON',
 	exportSvg: 'Exportar SVG',
 	exportSvgWarnings: 'SVG exportado; {count} elemento(s) não puderam ser desenhados como no editor: {names}',
+	exportPdf: 'Exportar PDF',
+	exportPdfProgress: 'Exportando PDF: página {page} de {total}…',
+	exportPdfDone: '{name} exportado ({pages, plural, one {# página} other {# páginas}})',
+	exportPdfWarnings: '{name} exportado; {count} elemento(s) ficam diferentes no PDF: {names}',
 	exporting: 'Exportando…',
 	exportFailed: 'Falha ao exportar: {error}',
 	exportHyperframes: 'Exportar HyperFrames',
