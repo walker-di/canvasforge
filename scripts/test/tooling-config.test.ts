@@ -51,6 +51,7 @@ describe('CI workflow', () => {
 			'bun run typecheck:scripts',
 			'bun run typecheck:runtime',
 			'bun run typecheck:worker',
+			'bun run typecheck:parity',
 			'bun run dry-run:worker',
 			'bun run build:runtime',
 			'bun run schema:check',
@@ -85,8 +86,11 @@ describe('CI workflow', () => {
 	test('the root check script runs every gate, including the script type-check', async () => {
 		const scripts = (await json('package.json')).scripts as Record<string, string>;
 		expect(scripts.check).toBe(
-			'tsc -b && bun run typecheck:scripts && bun run typecheck:runtime && bun run typecheck:worker && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte'
+			'tsc -b && bun run typecheck:scripts && bun run typecheck:runtime && bun run typecheck:worker && bun run typecheck:parity && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte'
 		);
+		// The parity suite (CF-407): type-checked against the packages' declarations; its renders are `test:parity`, not `test:all`.
+		expect(scripts['typecheck:parity']).toBe('tsc -p tests/parity/tsconfig.json');
+		expect(scripts['test:parity']).toBe('bun tests/parity/run.ts');
 		// apps/render-worker (CF-406): its own tsconfig (Workers types) and a credential-free Wrangler dry run.
 		expect(scripts['typecheck:worker']).toBe('tsc -p apps/render-worker/tsconfig.json');
 		expect(scripts['dry-run:worker']).toBe('bun run --cwd apps/render-worker dry-run');
@@ -105,6 +109,66 @@ describe('CI workflow', () => {
 		expect(own.build).toBe('svelte-package -i src -o dist');
 		expect(own.prepack).toBe(own.build);
 		expect(svelte.files).toContain('dist');
+	});
+});
+
+describe('parity workflow (CF-407)', () => {
+	test('runs nightly, on `parity`-labelled pull requests and by hand, with both sides in Docker and the report uploaded', async () => {
+		const workflow = await readFile(join(REPO_ROOT, '.github/workflows/parity.yml'), 'utf8');
+		expect(workflow).toMatch(/schedule:\n\s+- cron: /u);
+		expect(workflow).toContain('types: [labeled, opened, synchronize, reopened]');
+		expect(workflow).toContain("contains(github.event.pull_request.labels.*.name, 'parity')");
+		expect(workflow).toMatch(/workflow_dispatch:\n\s+inputs:\n\s+update_baselines:/u);
+		// The server is the render-server image (same Dockerfile and cache as ci.yml); the client runs in its own image.
+		expect(workflow).toContain('file: packages/render-server/Dockerfile');
+		expect(workflow).toContain('cache-from: type=gha,scope=render-server');
+		expect(workflow).toContain('file: tests/parity/client.Dockerfile');
+		expect(workflow).toMatch(/docker run --rm [^\n]*\n?[^\n]*canvasforge-parity-client:ci bun tests\/parity\/run.ts --only client/u);
+		expect(workflow).toContain('bun tests/parity/run.ts --only server');
+		expect(workflow).toContain('bun tests/parity/run.ts --only compare');
+		expect(workflow).toContain("CF_PARITY_DOCKER: '1'");
+		expect(workflow).toContain('name: parity-report');
+		expect(workflow).toContain('name: parity-baselines');
+		// The main CI does not run the renders.
+		const ci = await readFile(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
+		expect(ci).not.toContain('test:parity');
+		expect(ci).not.toContain('tests/parity/run.ts');
+	});
+
+	test('builds the packages (dist/ and the HyperFrames runtime) before any vitest step: a fresh checkout has no dist/', async () => {
+		const workflow = Bun.YAML.parse(await readFile(join(REPO_ROOT, '.github/workflows/parity.yml'), 'utf8')) as { jobs: Record<string, { steps: { run?: string }[] }> };
+		const steps = workflow.jobs.parity!.steps;
+		const build = steps.findIndex((step) => step.run?.includes('tsc -b') && step.run.includes('build:runtime'));
+		const first = steps.findIndex((step) => step.run?.includes('tests/parity/run.ts'));
+		expect(build).toBeGreaterThan(-1);
+		expect(first).toBeGreaterThan(build);
+	});
+
+	test('nightly, manual and pull-request runs never cancel each other, and other labels do not restart a run', async () => {
+		type Concurrency = { group: string; 'cancel-in-progress': unknown };
+		const workflow = Bun.YAML.parse(await readFile(join(REPO_ROOT, '.github/workflows/parity.yml'), 'utf8')) as { concurrency?: unknown; jobs: Record<string, { if: string; concurrency: Concurrency }> };
+		// Workflow-level concurrency would let a skipped `labeled` run cancel a running one.
+		expect(workflow.concurrency).toBeUndefined();
+		const job = workflow.jobs.parity!;
+		const group = job.concurrency.group;
+		// The schedule and workflow_dispatch both have github.ref = refs/heads/main: the event name keeps them apart.
+		const resolve = (event: string, pr: string, ref: string): string => group.replace('${{ github.event_name }}', event).replace('${{ github.event.pull_request.number || github.ref }}', pr || ref);
+		expect(group.match(/\$\{\{/gu)?.length).toBe(2);
+		expect(resolve('schedule', '', 'refs/heads/main')).not.toBe(resolve('workflow_dispatch', '', 'refs/heads/main'));
+		expect(resolve('pull_request', '42', 'refs/pull/42/merge')).toBe(resolve('pull_request', '42', 'refs/pull/42/merge'));
+		expect(job.concurrency['cancel-in-progress']).toBe("${{ github.event_name == 'pull_request' }}");
+		expect(job.if).toContain("github.event.action != 'labeled' || github.event.label.name == 'parity'");
+	});
+
+	test('the render-server image context leaves the suite out but keeps its manifest for the frozen install', async () => {
+		const ignore = (await readFile(join(REPO_ROOT, '.dockerignore'), 'utf8')).split('\n');
+		expect(ignore).toContain('fixtures');
+		expect(ignore).toContain('tests/**');
+		expect(ignore.indexOf('!tests/parity/package.json')).toBeGreaterThan(ignore.indexOf('tests/**'));
+		const root = await json('package.json');
+		expect(root.workspaces).toContain('tests/parity');
+		const suite = await json('tests/parity/package.json');
+		expect(suite.private).toBe(true);
 	});
 });
 

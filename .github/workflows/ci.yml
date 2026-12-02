@@ -27,6 +27,10 @@ jobs:
       - name: Type-check the HyperFrames runtime
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run typecheck:runtime
+      # The parity suite (CF-407) and its golden scenes; reads the packages' declarations that `tsc -b` writes.
+      - name: Type-check the parity suite
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run typecheck:parity
       # apps/render-worker (CF-406): Worker types, then a Wrangler dry run that validates wrangler.jsonc and
       # bundles the Worker without credentials. `--containers-rollout=none` skips the image build (Docker); the
       # image itself is built and tested by the render-server-docker job below.
@@ -95,7 +99,9 @@ jobs:
   # @canvasforge/render-server (CF-404): build the Docker image (linux/amd64, layers cached in the GitHub
   # Actions cache) and run the integration tests against a running container: health and auth, the S1
   # 150-frame MP4, stills vs MP4 frames, 429, DELETE, the Studio demo MP4 with audio (FFprobe inside the
-  # container), PNG / JPEG / SVG / PDF / WebM outputs and a rejected remote-URL bundle.
+  # container), PNG / JPEG / SVG / PDF / WebM outputs and a rejected remote-URL bundle; and the FFmpeg input guard with
+  # the image's real FFmpeg on synthetic MP4 / MP3 / WAV / Ogg media and the `-t` cut (test/docker/media-guard.test.ts).
+  # The client-vs-server parity suite (CF-407) is .github/workflows/parity.yml (nightly and on `parity`-labelled PRs).
   render-server-docker:
     runs-on: ubuntu-latest
     timeout-minutes: 45

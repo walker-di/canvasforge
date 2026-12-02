@@ -1,0 +1,22 @@
+{
+  "name": "@canvasforge/parity-tests",
+  "version": "0.0.0",
+  "private": true,
+  "description": "CanvasForge parity suite (CF-407): the 20 golden scenes of fixtures/parity drawn by the client (renderer-pixi in Chromium) and the server (render-server in Docker), compared with SSIM.",
+  "license": "MIT",
+  "type": "module",
+  "devDependencies": {
+    "@canvasforge/core": "workspace:*",
+    "@canvasforge/render-server": "workspace:*",
+    "@canvasforge/renderer-3d": "workspace:*",
+    "@canvasforge/renderer-pixi": "workspace:*",
+    "@canvasforge/video": "workspace:*",
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/noto-sans-jp": "^5.3.1",
+    "@types/node": "^22",
+    "@types/three": "0.187.0",
+    "mediabunny": "^1.61.4",
+    "pixi.js": "^8.23.0",
+    "three": "0.187.0"
+  }
+}

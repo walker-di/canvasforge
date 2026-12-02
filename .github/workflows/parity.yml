@@ -1,0 +1,124 @@
+# Parity suite (CF-407, plan section 2.14): the 20 golden scenes of fixtures/parity drawn by the client (renderer-pixi in
+# Playwright's Chromium, SwiftShader WebGL, in the tests/parity/client.Dockerfile container) and by the server (the
+# render-server image, HyperFrames producer + headless Chrome), compared with SSIM: >= 0.99 for stills, >= 0.98 for
+# frames that went through a video codec; scored by tests/parity/ssim.ts and FFmpeg's `ssim` filter in the container.
+# Both sides render in Docker, so the gate compares them live and needs no committed baseline. Runs nightly, on pull
+# requests labelled `parity`, and by hand; `update_baselines` uploads the Docker renders for a maintainer to commit
+# under tests/parity/baselines (then later runs also gate drift against them). The main CI (ci.yml) does not run it.
+name: parity
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  pull_request:
+    types: [labeled, opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      update_baselines:
+        description: Upload the Docker client and server renders as the `parity-baselines` artifact
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  parity:
+    # A `labeled` event runs only for the `parity` label itself (other labels on a `parity` pull request do not restart it).
+    if: ${{ github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'parity') && (github.event.action != 'labeled' || github.event.label.name == 'parity')) }}
+    # Job-level (a skipped job never cancels anything) and per event: a nightly run and a manual run (e.g. `update_baselines`)
+    # on the same branch never cancel each other; only a newer push to the same pull request cancels its older run.
+    concurrency:
+      group: parity-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      # The fixtures import the Studio's picture generators, whose tsconfig extends SvelteKit's generated one.
+      - name: Generate the Studio's SvelteKit types
+        run: bunx svelte-kit sync
+        working-directory: apps/studio
+      # The packages' dist/ (exports of the workspace packages) and the HyperFrames runtime bundles: a fresh checkout has
+      # neither, and the in-process server backend needs the runtime.
+      - name: Build the packages
+        run: bunx tsc -b && bun run build:runtime
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the render server image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packages/render-server/Dockerfile
+          platforms: linux/amd64
+          tags: canvasforge-render:ci
+          load: true
+          cache-from: type=gha,scope=render-server
+          cache-to: type=gha,mode=max,scope=render-server
+      - name: Build the parity client image
+        uses: docker/build-push-action@v6
+        with:
+          context: tests/parity
+          file: tests/parity/client.Dockerfile
+          platforms: linux/amd64
+          tags: canvasforge-parity-client:ci
+          load: true
+          cache-from: type=gha,scope=parity-client
+          cache-to: type=gha,mode=max,scope=parity-client
+      - name: Start the render server container
+        run: |
+          TOKEN="$(openssl rand -hex 24)"
+          echo "::add-mask::$TOKEN"
+          echo "CF_PARITY_SERVER_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+          docker run -d --name cf-render -p 8080:8080 -e TOKEN="$TOKEN" canvasforge-render:ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs cf-render
+          exit 1
+      - id: client
+        name: Client renders (Chromium in Docker)
+        run: |
+          docker run --rm --shm-size=1g --user "$(id -u):$(id -g)" -e HOME=/tmp -e CI=1 \
+            -v "$PWD:/repo" -w /repo canvasforge-parity-client:ci bun tests/parity/run.ts --only client
+      - id: server
+        name: Server renders (render-server container)
+        if: ${{ !cancelled() }}
+        env:
+          CF_PARITY_SERVER_URL: http://127.0.0.1:8080
+          CF_PARITY_CONTAINER: cf-render
+          CF_PARITY_DOCKER: '1'
+        run: bun tests/parity/run.ts --only server
+      - name: Compare (SSIM gate)
+        if: ${{ !cancelled() && steps.client.outcome != 'skipped' }}
+        env:
+          CF_PARITY_CONTAINER: cf-render
+          CF_PARITY_DOCKER: '1'
+        run: bun tests/parity/run.ts --only compare
+      - name: Job summary
+        if: ${{ always() }}
+        run: cat tests/parity/out/report/report.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload the parity report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-report
+          path: |
+            tests/parity/out/report/
+            tests/parity/out/client/
+            tests/parity/out/server/
+            tests/parity/out/server-video/
+          if-no-files-found: ignore
+      - name: Upload Docker baselines
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.update_baselines && steps.client.outcome == 'success' && steps.server.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: parity-baselines
+          path: |
+            tests/parity/out/client/*.png
+            tests/parity/out/server/*.png
+          if-no-files-found: error
+      - name: Container log
+        if: ${{ always() }}
+        run: docker logs cf-render 2>&1 | tail -n 200 || true

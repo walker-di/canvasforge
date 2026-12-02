@@ -11,3 +11,4 @@ __screenshots__/
 .vitest-attachments/
 __actual__/
 .svelte-kit/
+tests/parity/out/

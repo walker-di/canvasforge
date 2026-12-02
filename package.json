@@ -4,18 +4,20 @@
   "type": "module",
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "tests/parity"
   ],
   "scripts": {
     "build": "tsc -b && bun run build:runtime && bun run build:svelte",
     "build:runtime": "bun scripts/build-hyperframes-runtime.ts",
     "build:svelte": "bun run --cwd packages/svelte build",
-    "check": "tsc -b && bun run typecheck:scripts && bun run typecheck:runtime && bun run typecheck:worker && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte",
+    "check": "tsc -b && bun run typecheck:scripts && bun run typecheck:runtime && bun run typecheck:worker && bun run typecheck:parity && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte",
     "test": "vitest run --project core",
     "schema:gen": "bun scripts/gen-schema.ts",
     "schema:check": "bun scripts/gen-schema.ts --check",
     "test:browser": "vitest run --project renderer-pixi --project renderer-pixi-gpu --project renderer-3d --project video --project exporter-svg --project exporter-pdf --project exporter-hyperframes --project interaction --project editor --project svelte",
     "test:all": "vitest run",
+    "test:parity": "bun tests/parity/run.ts",
     "lint": "eslint .",
     "check:deps": "bun scripts/check-deps.ts",
     "check:determinism": "bun scripts/check-determinism.ts",
@@ -24,6 +26,7 @@
     "typecheck:scripts": "tsc -p scripts/test/tsconfig.json",
     "typecheck:runtime": "tsc -p packages/exporter-hyperframes/runtime/tsconfig.json",
     "typecheck:worker": "tsc -p apps/render-worker/tsconfig.json",
+    "typecheck:parity": "tsc -p tests/parity/tsconfig.json",
     "dry-run:worker": "bun run --cwd apps/render-worker dry-run",
     "changeset": "changeset",
     "check:svelte": "bun run --cwd packages/svelte check && bun run --cwd apps/studio check",

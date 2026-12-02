@@ -20,3 +20,8 @@ docs
 packages/*/test
 apps/*/src
 apps/*/static
+# The parity suite and its fixtures (CF-407) are not part of the image; the suite's package.json stays, since the
+# frozen workspace install needs every manifest of bun.lock.
+fixtures
+tests/**
+!tests/parity/package.json

@@ -91,6 +91,17 @@ export default defineConfig({
 					testTimeout: 30_000
 				}
 			},
+			{
+				// The parity suite's own unit tests (CF-407): the SSIM implementation and the golden scene fixtures. The renders
+				// themselves run with `bun run test:parity` (tests/parity/vitest.config.ts), locally or in the Docker job.
+				resolve: { alias },
+				test: {
+					name: 'parity',
+					include: ['tests/parity/test/**/*.test.ts'],
+					environment: 'node',
+					testTimeout: process.env.CI ? 20_000 : 10_000
+				}
+			},
 			// apps/render-worker (CF-406): Worker and RenderJob tests in the Workers runtime (Miniflare, fake container).
 			'apps/render-worker/vitest.config.ts',
 			{

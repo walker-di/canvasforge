@@ -57,6 +57,8 @@ bun run test
 
 `bun run test:browser` runs the renderer, SVG export parity, interaction, editor and Svelte component tests in headless Chromium (install it once with `bunx playwright install chromium`).
 
+`bun run test:parity` draws the 20 golden scenes of `fixtures/parity` with the client renderer and with the render server and compares them with SSIM ([tests/parity](tests/parity/README.md)); locally it is a development check, and the gate runs in Docker in the `parity` workflow.
+
 `bun run dev:studio` starts the example Studio app ([apps/studio](apps/studio/README.md)); `bun run build:studio` builds it as a static site.
 
 `bun run dry-run:worker` bundles the render Worker and validates its `wrangler.jsonc` without an account ([apps/render-worker](apps/render-worker/README.md)).
