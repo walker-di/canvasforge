@@ -6,7 +6,7 @@ import { performance } from 'node:perf_hooks';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { strToU8, zipSync } from 'fflate';
 import { afterEach, describe, expect, it } from 'vitest';
-import { frameToMs, packBundle, resolveFrame, scenePosterMs, writeZip, type CFDocument } from '@canvasforge/core';
+import { frameToMs, packBundle, resolveFrame, scenePosterMs, sha256Hex, writeZip, type CFDocument } from '@canvasforge/core';
 import { stillFrame } from '../src/render.js';
 import { DEFAULT_RENDER_LIMITS, RenderError, renderBundle, resolveLimits, type RenderBundleInput, type RenderProgress } from '../src/index.js';
 import { alive, fakeEngine, fakeFfmpeg, fixtureBundle, list, outlinable2dBundle, tempDir, TINY_PNG } from './helpers.js';
@@ -40,7 +40,23 @@ describe('limits', () => {
 			maxFps: 30,
 			maxDurationMs: 180_000,
 			maxBundleBytes: 150 * 1024 * 1024,
-			maxWallClockMs: 900_000
+			maxWallClockMs: 900_000,
+			maxEntries: 2000,
+			maxAssetBytes: 100 * 1024 * 1024,
+			maxDocumentBytes: 16 * 1024 * 1024,
+			maxNodes: 10_000,
+			maxKeyframes: 100_000,
+			maxTextLength: 1_000_000,
+			maxAssets: 2000,
+			maxScenes: 2000,
+			maxAudioClips: 5000,
+			maxAssetSide: 16_384,
+			maxAssetPixels: 40_000_000,
+			maxFontBytes: 32 * 1024 * 1024,
+			maxSourceVideoWidth: 3840,
+			maxSourceVideoHeight: 2160,
+			maxSourceVideoDurationMs: 1_800_000,
+			maxSourceAudioDurationMs: 1_800_000
 		});
 		expect(resolveLimits({ maxFps: 24 }).maxFps).toBe(24);
 		for (const bad of [{ maxFps: 0 }, { maxFps: 2.5 }, { maxDurationMs: Number.NaN }, { nope: 1 } as never]) {
@@ -232,7 +248,7 @@ describe('options and limits', () => {
 	});
 });
 
-describe('malicious bundles (minimal; the full suite is CF-405)', () => {
+describe('malicious bundles (the first CF-404 cases; the full suite is security.test.ts)', () => {
 	const docWithSrc = (src: string): CFDocument => {
 		const base: CFDocument = {
 			schemaVersion: '1.0',
@@ -275,10 +291,16 @@ describe('malicious bundles (minimal; the full suite is CF-405)', () => {
 	it('rejects a bundle whose entries expand past the limit (declared sizes, before inflating)', async () => {
 		const dir = await workDir();
 		const doc = docWithSrc('asset:assets/a.png');
-		const bundle = await packBundle(doc, async () => new Uint8Array(4096));
+		const bundle = await packBundle(doc, async () => {
+			const png = new Uint8Array(4096);
+			png.set(TINY_PNG);
+			return png;
+		});
 		const error = await rejection(renderBundle({ bundle, output: { kind: 'svg' }, workDir: dir, limits: { maxBundleBytes: bundle.length - 1 } }));
 		expect(error.code).toBe('limit_exceeded');
-		const zipped = zipSync({ 'document.json': strToU8(JSON.stringify(doc)), 'assets/a.png': new Uint8Array(200_000) }, { level: 9 });
+		const zeros = new Uint8Array(200_000);
+		const name = `assets/${await sha256Hex(zeros)}.png`;
+		const zipped = zipSync({ 'document.json': strToU8(JSON.stringify(docWithSrc(`asset:${name}`))), [name]: zeros }, { level: 9 });
 		expect(zipped.length).toBeLessThan(10_000);
 		const bomb = await rejection(renderBundle({ bundle: zipped, output: { kind: 'svg' }, workDir: dir, limits: { maxBundleBytes: 100_000 } }));
 		expect(bomb.code).toBe('limit_exceeded');
@@ -346,9 +368,12 @@ describe('video and image steps (fake engine, fake FFmpeg)', () => {
 		const args = (await readFile(ff.log, 'utf8')).trim().split('\n').map((line) => JSON.parse(line) as string[]);
 		expect(args).toHaveLength(1);
 		const transcode = args[0]!;
-		for (const [flag, value] of [['-c:v', 'libvpx-vp9'], ['-r', '30'], ['-fps_mode', 'cfr'], ['-g', '30'], ['-keyint_min', '30'], ['-f', 'webm'], ['-pix_fmt', 'yuv420p']]) {
-			expect(transcode[transcode.indexOf(flag!) + 1], flag).toBe(value);
+		for (const [flag, value] of [['-c:v', 'libvpx-vp9'], ['-r', '30'], ['-fps_mode', 'cfr'], ['-g', '30'], ['-keyint_min', '30'], ['-pix_fmt', 'yuv420p']]) {
+			expect(transcode[transcode.lastIndexOf(flag!) + 1], flag).toBe(value);
 		}
+		// Output format last; the input is read only through the file protocol with the demuxer of its verified type.
+		expect(transcode.slice(-3, -1)).toEqual(['-f', 'webm']);
+		expect(transcode.slice(3, transcode.indexOf('-i'))).toEqual(['-protocol_whitelist', 'file', '-f', 'matroska']);
 		expect(transcode).toContain('-an');
 		expect(job.files.has('index.html')).toBe(true);
 		expect(job.files.has('runtime/canvasforge-runtime.js')).toBe(true);
@@ -363,7 +388,7 @@ describe('video and image steps (fake engine, fake FFmpeg)', () => {
 		const { bundle } = await fixtureBundle('media');
 		await renderBundle({ bundle, output: { kind: 'video', format: 'webm', fps: 25 }, workDir: await workDir(), engine, ffmpeg: ff });
 		const transcode = JSON.parse((await readFile(ff.log, 'utf8')).trim()) as string[];
-		expect(transcode.slice(0, 7)).toEqual(['-hide_banner', '-nostdin', '-y', '-c:v', 'libvpx-vp9', '-i', transcode[6]]);
+		expect(transcode.slice(0, 11)).toEqual(['-hide_banner', '-nostdin', '-y', '-protocol_whitelist', 'file', '-f', 'matroska', '-c:v', 'libvpx-vp9', '-i', transcode[10]]);
 		expect(transcode[transcode.indexOf('-pix_fmt') + 1]).toBe('yuva420p');
 		expect(transcode[transcode.indexOf('-c:a') + 1]).toBe('libopus');
 		expect(transcode[transcode.indexOf('-r') + 1]).toBe('25');
@@ -387,7 +412,7 @@ describe('video and image steps (fake engine, fake FFmpeg)', () => {
 			await renderBundle({ bundle, output: { kind: 'video', format: 'webm' }, workDir: await workDir(), engine: fakeEngine(), ffmpeg: ff });
 			const transcode = JSON.parse((await readFile(ff.log, 'utf8')).trim()) as string[];
 			const beforeInput = transcode.slice(0, transcode.indexOf('-i'));
-			expect(beforeInput, probe.codec).toEqual(['-hide_banner', '-nostdin', '-y', ...(decoder ? ['-c:v', decoder] : [])]);
+			expect(beforeInput, probe.codec).toEqual(['-hide_banner', '-nostdin', '-y', '-protocol_whitelist', 'file', '-f', 'matroska', ...(decoder ? ['-c:v', decoder] : [])]);
 			expect(transcode[transcode.indexOf('-pix_fmt') + 1], probe.codec).toBe('yuva420p');
 		}
 	});
@@ -399,7 +424,9 @@ describe('video and image steps (fake engine, fake FFmpeg)', () => {
 		const { bundle } = await fixtureBundle('media');
 		const error = await rejection(renderBundle({ bundle, output: { kind: 'video', format: 'mp4' }, workDir: dir, engine: fakeEngine(), ffmpeg: ff }));
 		expect(error.code).toBe('transcode_failed');
-		expect(error.message).toContain('fake ffmpeg: refusing');
+		// FFmpeg's own words (binary, paths, stderr) stay in the cause, for the server log.
+		expect(error.message).toBe('video asset clip-video could not be transcoded');
+		expect((error.cause as { stderr?: string }).stderr).toContain('fake ffmpeg: refusing');
 		const missing = await rejection(renderBundle({ bundle, output: { kind: 'video', format: 'mp4' }, workDir: dir, engine: fakeEngine(), ffmpeg: { ffmpegPath: join(dir, 'none'), ffprobePath: join(dir, 'none') } }));
 		expect(missing.code).toBe('transcode_failed');
 		expect(await list(dir)).toEqual([]);
@@ -427,6 +454,8 @@ describe('video and image steps (fake engine, fake FFmpeg)', () => {
 		const convert = calls.at(-1)!;
 		expect(convert).toContain('scale=1280:720:flags=lanczos');
 		expect(convert[convert.indexOf('-c:v') + 1]).toBe('mjpeg');
+		// The still conversion reads its input through the same guard as every other FFmpeg call.
+		expect(convert.slice(convert.indexOf('-protocol_whitelist'), convert.indexOf('-i'))).toEqual(['-protocol_whitelist', 'file']);
 	});
 
 	it('draws a still inside its scene when the scene starts between two frames', async () => {
@@ -459,7 +488,8 @@ describe('video and image steps (fake engine, fake FFmpeg)', () => {
 		const { bundle } = await fixtureBundle('2d');
 		const error = await rejection(renderBundle({ bundle, output: { kind: 'video', format: 'mp4' }, workDir: dir, engine: fakeEngine({ fail: new Error('chrome crashed') }) }));
 		expect(error.code).toBe('render_failed');
-		expect(error.message).toContain('chrome crashed');
+		expect(error.message).toBe('the render failed');
+		expect((error.cause as Error).message).toBe('chrome crashed');
 		expect(await list(dir)).toEqual([]);
 	});
 

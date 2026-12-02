@@ -45,10 +45,27 @@ export async function outlinable2dBundle(edit?: (doc: CFDocument) => CFDocument)
 	return { doc, bundle: await packBundle(doc, (asset) => loader.loadBytes(asset)) };
 }
 
+/** What the fake FFprobe reports for a file; `durationS: null` reports no duration (`N/A`), `width` / `height` `null` no frame size. */
+export interface FakeProbe {
+	video?: boolean;
+	audio?: boolean;
+	alpha?: boolean;
+	codec?: string;
+	pixFmt?: string;
+	tags?: Record<string, string>;
+	durationS?: number | null;
+	width?: number | null;
+	height?: number | null;
+}
+
 /** Behaviour of {@link fakeFfmpeg}. */
 export interface FakeFfmpegOptions {
-	/** Streams FFprobe reports for every file. */
-	probe?: { video?: boolean; audio?: boolean; alpha?: boolean; codec?: string; pixFmt?: string; tags?: Record<string, string>; durationS?: number; width?: number; height?: number };
+	/** Streams FFprobe reports for a video source (default VP9 480 x 270, Opus, 3 s). */
+	probe?: FakeProbe;
+	/** What FFprobe reports for a transcoded output (`*.webm`); default `probe`. */
+	resultProbe?: FakeProbe;
+	/** What FFprobe reports for an audio asset (files named `audio-*`); default an Opus stream of 3 s. */
+	audioProbe?: FakeProbe;
 	/** FFmpeg writes its pid to `<dir>/ffmpeg.pid` and then waits this long before working (abort tests). */
 	sleepMs?: number;
 	/** FFmpeg exits with this code (and a stderr line) instead of working. */
@@ -57,37 +74,52 @@ export interface FakeFfmpegOptions {
 
 /**
  * Write a fake `ffmpeg` and `ffprobe` into a new folder. FFmpeg appends its argument list as one
- * JSON line to `<dir>/ffmpeg.log` and writes `FAKE:<format>:<input bytes>` to its last argument.
+ * JSON line to `<dir>/ffmpeg.log` and writes `FAKE:<format>:<input bytes>` to its last argument;
+ * FFprobe appends its argument list to `<dir>/ffprobe.log`. A failing FFmpeg names its input file
+ * on stderr, as the real one does.
  */
-export async function fakeFfmpeg(options: FakeFfmpegOptions = {}): Promise<{ dir: string; ffmpegPath: string; ffprobePath: string; log: string; pidFile: string }> {
+export async function fakeFfmpeg(options: FakeFfmpegOptions = {}): Promise<{ dir: string; ffmpegPath: string; ffprobePath: string; log: string; probeLog: string; pidFile: string }> {
 	const dir = await tempDir('cf-fake-ffmpeg-');
 	const log = join(dir, 'ffmpeg.log');
+	const probeLog = join(dir, 'ffprobe.log');
 	const pidFile = join(dir, 'ffmpeg.pid');
-	const probe = { video: true, audio: true, alpha: false, durationS: 3, width: 480, height: 270, ...options.probe };
-	const streams = [
-		...(probe.video
-			? [
-					{
-						codec_type: 'video',
-						codec_name: probe.codec ?? 'vp9',
-						width: probe.width,
-						height: probe.height,
-						pix_fmt: probe.pixFmt ?? (probe.alpha ? 'yuva420p' : 'yuv420p'),
-						...(probe.tags ? { tags: probe.tags } : {})
-					}
-				]
-			: []),
-		...(probe.audio ? [{ codec_type: 'audio', codec_name: 'opus' }] : [])
-	];
+	const reply = (input: FakeProbe): string => {
+		const probe = { video: true, audio: true, alpha: false, durationS: 3, width: 480, height: 270, ...input };
+		const streams = [
+			...(probe.video
+				? [
+						{
+							codec_type: 'video',
+							codec_name: probe.codec ?? 'vp9',
+							...(probe.width !== null ? { width: probe.width } : {}),
+							...(probe.height !== null ? { height: probe.height } : {}),
+							pix_fmt: probe.pixFmt ?? (probe.alpha ? 'yuva420p' : 'yuv420p'),
+							...(probe.tags ? { tags: probe.tags } : {})
+						}
+					]
+				: []),
+			...(probe.audio ? [{ codec_type: 'audio', codec_name: 'opus' }] : [])
+		];
+		return JSON.stringify({ streams, format: { duration: probe.durationS === null ? 'N/A' : String(probe.durationS) } });
+	};
+	const replies = {
+		source: reply(options.probe ?? {}),
+		result: reply(options.resultProbe ?? options.probe ?? {}),
+		audio: reply({ video: false, audio: true, durationS: 3, ...options.audioProbe })
+	};
 	const ffprobe = `#!/usr/bin/env node
-process.stdout.write(${JSON.stringify(JSON.stringify({ streams, format: { duration: String(probe.durationS) } }))});
+const args = process.argv.slice(2);
+require('node:fs').appendFileSync(${JSON.stringify(probeLog)}, JSON.stringify(args) + '\\n');
+const file = require('node:path').basename(args[args.length - 1]);
+const replies = ${JSON.stringify(replies)};
+process.stdout.write(file.startsWith('audio-') ? replies.audio : file.endsWith('.webm') ? replies.result : replies.source);
 `;
 	const ffmpeg = `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
 const work = () => {
-	${options.failWith !== undefined ? `process.stderr.write('fake ffmpeg: refusing\\n'); process.exit(${options.failWith});` : ''}
+	${options.failWith !== undefined ? `process.stderr.write('fake ffmpeg: refusing ' + args[args.indexOf('-i') + 1] + '\\n'); process.exit(${options.failWith});` : ''}
 	const input = args[args.indexOf('-i') + 1];
 	const output = args[args.length - 1];
 	const format = args[args.lastIndexOf('-f') + 1];
@@ -101,7 +133,7 @@ ${options.sleepMs ? `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process
 	await writeFile(ffprobePath, ffprobe);
 	await chmod(ffmpegPath, 0o755);
 	await chmod(ffprobePath, 0o755);
-	return { dir, ffmpegPath, ffprobePath, log, pidFile };
+	return { dir, ffmpegPath, ffprobePath, log, probeLog, pidFile };
 }
 
 /** A recording fake engine: writes a small file per job and remembers the project it got. */

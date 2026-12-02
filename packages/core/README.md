@@ -126,3 +126,37 @@ Each command is one undo entry and refuses invalid input with `CommandError`, le
 | `bindImageVariable(store, nodeId, name \| null)` | Bind an image node, or unbind it back to the default asset (label `bind-variable`). |
 | `bindColorVariable(store, nodeId, slot, name \| null)` | Bind or unbind `fill` or `stroke` (`colorVarSlots(node)` lists the slots a node supports). Both directions write the default as the literal (label `bind-variable`). |
 | `insertPlaceholder(store, nodeId, name, at?)` | Insert `{{name}}` into a text node like typed text: runs are extended, the default position is the end (label `insert-placeholder`). |
+
+## Bundles and their limits (CF-405)
+
+`packBundle(doc, fetchAsset, { limits? })` writes a `.cfz` (a stored zip of `document.json` and `assets/<sha256>.<ext>`, D14). `unpackBundle(bytes, limits?)` reads one from an untrusted source. Before it inflates anything, it reads the zip with its own strict reader, not a general unzip:
+
+- Every local header must match its central directory record (name, method, flags, CRC, sizes), and a data descriptor must match too. Entries must start at byte 0 and follow each other without gaps or overlaps. The central directory must end exactly at the end record, with no archive comment, no data before or after, no multi-disk fields and no zip64 records.
+- Entries may only be stored or deflated. Encrypted entries (traditional, strong or central-directory encryption), symbolic links and other special files (a Unix file type other than a regular file or directory, whatever host system the entry names), entry comments, malformed extra fields and unknown flags are refused. No byte of the archive is left unaccounted for: a deflate stream must end exactly where its entry ends, the `assets/` directory entry must carry no data (sizes and CRC-32 zero), and the central directory must hold nothing after its last record.
+- Names must be relative, under `maxPathLength`, free of `..`, `.` and empty segments, backslashes, drive letters, NUL and C0/C1 control characters. Names that differ only in case or Unicode normalisation (NFKC) count as duplicates. Only `document.json`, the `assets/` directory (empty) and `assets/<64 hex>.<ext>` files are allowed.
+- Sizes are checked from the directory first (`maxEntries`, `maxDocumentBytes`, `maxEntryBytes`, `maxExpandedBytes`, `maxCompressionRatio` per entry and for the whole archive). Inflation then runs in small chunks and stops as soon as the output passes the declared size. The CRC-32 of every entry is verified.
+- `document.json` must be valid UTF-8 and JSON. It must not use the key `__proto__` or nest deeper than the schema allows, and it must parse as a document. `assertSelfContained` then requires every asset `src` to be an `asset:assets/<name>` reference. Asset `src` is the only document field that is ever fetched: fonts and image variables name assets by id, and text, names and `meta` are never loaded. `assertDocumentLimits` checks the counts below.
+- Each file name must be the SHA-256 of its content. Every asset must have its file, and every file must belong to an asset. An asset's `sha256` and `bytes` must match its file.
+- The content must match the declared MIME type by its magic bytes (PNG, JPEG, GIF, WebP, MP4/MOV, WebM/Matroska, MP3, WAV, Ogg, glTF/GLB, TrueType/OpenType, WOFF, WOFF2). Image width and height are read from the header without decoding and checked against `maxAssetSide` and `maxAssetPixels`; so are the rasters an SVG embeds (`<image href="data:image/...">`) and glTF textures (`data:` URIs, GLB binary chunk or `data:` buffer slices; PNG, JPEG, GIF, WebP and KTX2 headers). glTF models may not reference external URIs. SVG assets must pass `sanitizeSvgDetailed`. Fonts must fit in `maxFontBytes`.
+
+Failures throw `BundleError` with a `code` (`bad_zip`, `bad_path`, `unexpected_entry`, `too_large`, `too_many_entries`, `too_complex`, `missing_document`, `invalid_document`, `not_self_contained`, `missing_asset`, `hash_mismatch`, `invalid_asset`), `issues` where they apply, and `limit` (the `BUNDLE_LIMITS` key) for limit failures. `packBundle` runs the same document limits, size limits (`maxEntries`, `maxEntryBytes`, `maxDocumentBytes`, `maxExpandedBytes`; pass `limits` to pack for an unpacker with lower ones) and content checks before it writes anything. It corrects a mislabelled raster, video, audio, WOFF or GLB MIME type from the file's magic bytes.
+
+| Limit (`BUNDLE_LIMITS`) | Default |
+|---|---|
+| `maxEntries` | 2000 zip entries, directories included |
+| `maxExpandedBytes` | 150 MiB, the sum of uncompressed sizes |
+| `maxPathLength` | 512 characters per entry name |
+| `maxEntryBytes` | 100 MiB per asset file |
+| `maxDocumentBytes` | 16 MiB for `document.json` |
+| `maxCompressionRatio` | 100 : 1 per entry and for the archive, once over 1 MiB uncompressed |
+| `maxNodes` | 10,000 nodes in all layers, group children included |
+| `maxKeyframes` | 100,000 keyframes (every animated value, scene cameras included) |
+| `maxTextLength` | 1,000,000 characters over all text nodes |
+| `maxAssets` | 2000 entries in `document.assets` |
+| `maxScenes` | 2000 (`MAX_SCENES`) |
+| `maxAudioClips` | 5000 clips over all audio tracks (each is a sound source of its own) |
+| `maxAssetSide` | 16,384 px, the longer side of an image, from its header |
+| `maxAssetPixels` | 40,000,000 px (7680 x 4320 fits) |
+| `maxFontBytes` | 32 MiB per font file |
+
+Pass a partial `limits` object to change them. A value that is not a non-negative whole number throws `RangeError`. The helpers are exported too: `assertDocumentLimits(doc, limits?)`, `documentLimitIssues`, `documentCounts`, `assetContentIssues(asset, bytes, limits)`, `sniffFormat`, `imageDimensions`, `gltfExternalUris`, `gltfEmbeddedImages`, `decodeUtf8Strict` and `BUNDLE_MIME_TYPES`. A host should run `assertSelfContained` and `assertDocumentLimits` again after it applies template variables, as the render server does.

@@ -70,12 +70,47 @@ export function parseProbe(json: string): MediaProbe {
 	};
 }
 
-/** Probe `path` with FFprobe. */
-export async function probeMedia(path: string, options: FfmpegOptions = {}, signal?: AbortSignal): Promise<MediaProbe> {
+/**
+ * Demuxer FFmpeg must use for an input (`-f`), so the file is read as the
+ * container core's content check verified (MP4, WebM, MP3, WAV, Ogg) and
+ * never probed as a playlist, concat list or other format that could open
+ * further files.
+ */
+export type InputFormat = 'mov' | 'matroska' | 'mp3' | 'wav' | 'ogg';
+
+const INPUT_FORMATS: Readonly<Record<string, InputFormat>> = {
+	'video/mp4': 'mov',
+	'video/webm': 'matroska',
+	'audio/mp4': 'mov',
+	'audio/webm': 'matroska',
+	'audio/mpeg': 'mp3',
+	'audio/wav': 'wav',
+	'audio/x-wav': 'wav',
+	'audio/wave': 'wav',
+	'audio/ogg': 'ogg'
+};
+
+/** The demuxer of a media asset's MIME type (`video/mp4` → `mov`, `video/webm` → `matroska`, `audio/mpeg` → `mp3`, ...), or `undefined`. */
+export function inputFormatForMime(mime: string): InputFormat | undefined {
+	const essence = (mime.split(';', 1)[0] ?? '').trim().toLowerCase();
+	return Object.prototype.hasOwnProperty.call(INPUT_FORMATS, essence) ? INPUT_FORMATS[essence] : undefined;
+}
+
+/**
+ * Input options for untrusted media: only the `file` protocol may be opened
+ * (no http, tcp, data, concat or subfile reads, also not from inside the
+ * container), and the demuxer is fixed when known.
+ */
+export function inputGuardArgs(format?: InputFormat): string[] {
+	return ['-protocol_whitelist', 'file', ...(format ? ['-f', format] : [])];
+}
+
+/** Probe `path` with FFprobe (only the `file` protocol, the demuxer forced when `format` is given). */
+export async function probeMedia(path: string, options: FfmpegOptions = {}, signal?: AbortSignal, format?: InputFormat): Promise<MediaProbe> {
 	const { ffprobe } = ffmpegBinaries(options);
 	const result = await runProcess(
 		ffprobe,
-		['-v', 'error', '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,pix_fmt:stream_tags', '-of', 'json', path],
+		['-v', 'error', ...inputGuardArgs(format), '-show_entries', 'format=duration:stream=codec_type,codec_name,width,height,pix_fmt:stream_tags', '-of', 'json', path],
 		signal ? { signal } : {}
 	);
 	return parseProbe(result.stdout);
@@ -98,15 +133,21 @@ function alphaDecoder(options: { alpha: boolean; videoCodec?: string }): string 
 /**
  * FFmpeg arguments that transcode `input` to VP9 (+ Opus when it has sound)
  * WebM at a constant `fps`, one key frame per second (GOP = `fps`). Alpha is
- * kept (`yuva420p`) when the source has it. Exported for tests.
+ * kept (`yuva420p`) when the source has it; the output stops after
+ * `maxDurationMs` (`-t`) when given. Exported for tests.
  */
-export function transcodeArgs(input: string, output: string, options: { fps: number; alpha: boolean; hasAudio: boolean; videoCodec?: string }): string[] {
+export function transcodeArgs(
+	input: string,
+	output: string,
+	options: { fps: number; alpha: boolean; hasAudio: boolean; videoCodec?: string; inputFormat?: InputFormat; maxDurationMs?: number }
+): string[] {
 	const { fps } = options;
 	const decoder = alphaDecoder(options);
 	return [
 		'-hide_banner',
 		'-nostdin',
 		'-y',
+		...inputGuardArgs(options.inputFormat),
 		...(decoder ? ['-c:v', decoder] : []),
 		'-i',
 		input,
@@ -115,6 +156,7 @@ export function transcodeArgs(input: string, output: string, options: { fps: num
 		...(options.hasAudio ? ['-map', '0:a:0'] : []),
 		'-map_metadata',
 		'-1',
+		...(options.maxDurationMs !== undefined ? ['-t', (options.maxDurationMs / 1000).toFixed(3)] : []),
 		'-c:v',
 		'libvpx-vp9',
 		'-pix_fmt',
@@ -146,15 +188,34 @@ export function transcodeArgs(input: string, output: string, options: { fps: num
 
 /**
  * Transcode a video asset to VP9/Opus WebM at a constant `fps` with a 1 s
- * GOP (S3: Chrome then decodes every asset). Resolves with the probe of the
- * result.
+ * GOP (S3: Chrome then decodes every asset). The source is probed first and
+ * `check(probe)` may throw to refuse it before FFmpeg decodes anything
+ * (resolution and duration limits); the output stops after `maxDurationMs`
+ * when given, so a source whose probe has no duration still costs bounded
+ * work. Resolves with both probes.
  */
-export async function transcodeToWebm(input: string, output: string, options: FfmpegOptions & { fps: number; signal?: AbortSignal }): Promise<{ source: MediaProbe; result: MediaProbe }> {
+export async function transcodeToWebm(
+	input: string,
+	output: string,
+	options: FfmpegOptions & { fps: number; signal?: AbortSignal; inputFormat?: InputFormat; maxDurationMs?: number; check?: (source: MediaProbe) => void }
+): Promise<{ source: MediaProbe; result: MediaProbe }> {
 	const { ffmpeg } = ffmpegBinaries(options);
-	const source = await probeMedia(input, options, options.signal);
+	const source = await probeMedia(input, options, options.signal, options.inputFormat);
 	if (!source.hasVideo) throw new Error('the file has no video stream');
-	await runProcess(ffmpeg, transcodeArgs(input, output, { fps: options.fps, alpha: source.alpha, hasAudio: source.hasAudio, ...(source.videoCodec ? { videoCodec: source.videoCodec } : {}) }), options.signal ? { signal: options.signal } : {});
-	const result = await probeMedia(output, options, options.signal);
+	options.check?.(source);
+	await runProcess(
+		ffmpeg,
+		transcodeArgs(input, output, {
+			fps: options.fps,
+			alpha: source.alpha,
+			hasAudio: source.hasAudio,
+			...(source.videoCodec ? { videoCodec: source.videoCodec } : {}),
+			...(options.inputFormat ? { inputFormat: options.inputFormat } : {}),
+			...(options.maxDurationMs !== undefined ? { maxDurationMs: options.maxDurationMs } : {})
+		}),
+		options.signal ? { signal: options.signal } : {}
+	);
+	const result = await probeMedia(output, options, options.signal, 'matroska');
 	return { source, result };
 }
 
@@ -168,6 +229,7 @@ export function stillArgs(input: string, output: string, options: { format: 'png
 		'-hide_banner',
 		'-nostdin',
 		'-y',
+		...inputGuardArgs(),
 		'-i',
 		input,
 		...(options.scaled ? ['-vf', `scale=${options.width}:${options.height}:flags=lanczos`] : []),
@@ -184,11 +246,26 @@ export async function convertStill(input: string, output: string, options: Ffmpe
 	await runProcess(ffmpeg, stillArgs(input, output, options), options.signal ? { signal: options.signal } : {});
 }
 
-/** A short description of an FFmpeg failure: the exit and the last stderr line. */
+/** A short description of an FFmpeg failure: the exit and the last stderr lines. For server logs only, never for clients. */
 export function describeProcessError(error: unknown): string {
 	if (error instanceof ProcessError) {
 		const last = error.stderr.trim().split('\n').slice(-2).join(' / ');
 		return last ? `${error.message}: ${last}` : error.message;
 	}
 	return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * The whole story of a failure for a server log: each error of the `cause`
+ * chain (FFmpeg stderr included), outermost first. Never sent to clients:
+ * it can name binaries, paths and library versions.
+ */
+export function errorDetail(error: unknown): string {
+	const parts: string[] = [];
+	let current: unknown = error;
+	for (let depth = 0; current !== undefined && depth < 8; depth++) {
+		parts.push(describeProcessError(current));
+		current = current instanceof Error ? current.cause : undefined;
+	}
+	return parts.join(' <- ');
 }

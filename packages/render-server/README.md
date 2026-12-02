@@ -45,9 +45,9 @@ It resolves `{ path, mime, bytes, warnings }`. `warnings` lists what the output 
 
 ### Pipeline
 
-1. `unpackBundle` (core): the zip is checked before anything is inflated (entry names, count, declared and actual sizes, CRC, zip64, encryption), `document.json` is validated, every asset must be a bundle file (`asset:assets/<name>`, D14), and asset hashes must match. Variables are applied and self-containment is checked again. Limits are enforced.
+1. `unpackBundle` (core, see its README for the full list): a strict zip reader (local headers against the central directory, no gaps, overlaps, prepended or trailing data, comments, zip64, encryption, symbolic links), safe and unique entry names, sizes and compression ratios checked before inflating and while inflating, CRC-32. Then `document.json` is validated, every asset must be a bundle file (`asset:assets/<sha256>.<ext>`, D14), file names must be the SHA-256 of their content, and content must match its MIME type by magic bytes, with image sizes read from headers. The document and asset limits below are passed to it. SVG assets are sanitised again with core's `sanitizeSvgDetailed`, which exporter-svg and exporter-hyperframes also use; a change is reported as a `svg_sanitized` warning. Variables are applied, then self-containment and the document limits are checked again. Video and audio assets are checked against the source limits from their declared size and duration, before any process starts.
 2. SVG and PDF: text is measured and outlined with exporter-pdf's `documentOutlineMeasurer` over the bundle's own font files. System fonts are never used (spike S5): text in a family without a TrueType, OpenType or WOFF 1.0 file in the bundle rejects with `missing_fonts` (WOFF2 cannot be outlined; use it for the browser outputs only).
-3. Video assets drawn by video nodes are transcoded by FFmpeg to VP9 (+ Opus when the source has sound) WebM at a constant frame rate equal to the output fps, one key frame per second, alpha kept (VP8 / VP9 alpha sources are decoded by libvpx for their codec, other alpha codecs natively; spike S3: chrome-headless-shell has no H.264 / AAC decoders). The probe of the result sets the asset's `hasAudio` (and `durationMs`, `width`, `height` when the bundle has none).
+3. Media assets. Every video asset the project can load (drawn by video nodes, or only heard through audio nodes and audio-track clips) is probed (FFprobe with `-protocol_whitelist file` and the container format forced from the MIME type: `mov` or `matroska`) and checked against the source video limits (a probe without a frame size is refused), then transcoded by FFmpeg (same input guard, output cut at `maxSourceVideoDurationMs` plus 1 s with `-t`, and a longer output refused) to VP9 (+ Opus when the source has sound) WebM at a constant frame rate equal to the output fps, one key frame per second, alpha kept (VP8 / VP9 alpha sources are decoded by libvpx for their codec, other alpha codecs natively; spike S3: chrome-headless-shell has no H.264 / AAC decoders). So no raw upload reaches Chrome or the producer's audio mix. The probe of the result sets the asset's `hasAudio` (and `durationMs`, `width`, `height` when the bundle has none). Audio assets are probed with the same guard (`mp3`, `wav`, `ogg`, `mov` or `matroska` forced) and must report a duration within `maxSourceAudioDurationMs`.
 4. `exportFrameSourceProject` writes the mode 1 project (fonts required: every family drawn needs a face in the bundle) into the temp folder.
 5. The engine renders: `createRenderJob` + `executeRenderJob` of `@hyperframes/producer` for video; a one-frame `png-sequence` render (`range` of one frame) for stills.
 6. The temp folder is deleted in every case; on abort or timeout the producer stops Chrome and FFmpeg and the transcode's FFmpeg gets SIGTERM, then SIGKILL after 2 s.
@@ -64,6 +64,23 @@ It resolves `{ path, mime, bytes, warnings }`. `warnings` lists what the output 
 | `maxDurationMs` | 180,000 (3 min of video) |
 | `maxBundleBytes` | 150 MiB, for the bundle file and for the sum of its unpacked entries |
 | `maxWallClockMs` | 900,000 (15 min); past it the render is aborted with `timeout` |
+| `maxEntries` | 2000 zip entries |
+| `maxAssetBytes` | 100 MiB per asset file |
+| `maxDocumentBytes` | 16 MiB for `document.json` |
+| `maxNodes` | 10,000 nodes |
+| `maxKeyframes` | 100,000 keyframes |
+| `maxTextLength` | 1,000,000 characters of text |
+| `maxAssets` | 2000 assets |
+| `maxScenes` | 2000 scenes |
+| `maxAudioClips` | 5000 clips over all audio tracks |
+| `maxAssetSide` | 16,384 px, the longer side of an image asset, read from its header |
+| `maxAssetPixels` | 40,000,000 px per image asset |
+| `maxFontBytes` | 32 MiB per font file |
+| `maxSourceVideoWidth` x `maxSourceVideoHeight` | 3840 x 2160 (either orientation) for video assets, from the document and from FFprobe |
+| `maxSourceVideoDurationMs` | 1,800,000 (30 min) per video asset, declared or probed; the transcode stops a second past it |
+| `maxSourceAudioDurationMs` | 1,800,000 (30 min) per audio asset, declared or probed (the probe must report one) |
+
+The document and asset limits default to core's `BUNDLE_LIMITS` and are passed to `unpackBundle` (`bundleLimits(limits)` does the mapping). A bundle over any of them rejects with `limit_exceeded` and `limit` set to the render limit's name. Every check runs before Chrome or FFmpeg starts.
 
 ### Errors
 
@@ -79,17 +96,25 @@ const server = createServer({ token: process.env.TOKEN!, workDir: '/tmp/canvasfo
 serve({ fetch: server.fetch, port: 8080 });
 ```
 
-`createServer({ token, workDir?, limits? })` returns `{ app, fetch, close }`: `app` is the Hono app, `close()` aborts a running job and deletes the outputs it holds. `dist/server.js` does the above with `TOKEN` (required), `PORT` (default 8080), `HOST` (default `0.0.0.0`) and `WORK_DIR` from the environment, and shuts down on SIGTERM / SIGINT.
+`createServer({ token, workDir?, limits?, log? })` returns `{ app, fetch, close }` (`log` receives failure details for the operator, default `console.error`): `app` is the Hono app, `close()` aborts a running job and deletes the outputs it holds. `dist/server.js` does the above with `TOKEN` (required), `PORT` (default 8080), `HOST` (default `0.0.0.0`) and `WORK_DIR` from the environment, and shuts down on SIGTERM / SIGINT.
 
 | Route | Auth | Result |
 |---|---|---|
-| `POST /render` | bearer | `multipart/form-data` with `bundle` (file) and `options` (JSON `{ output, variables? }`) → 202 `{ id }`. 400 for a bad request (including malformed `output` / `variables`, checked before the job is accepted), 413 for a bundle over `maxBundleBytes`, 429 while a job is queued or running. Limits are the server's; a request cannot change them. |
+| `POST /render` | bearer | `multipart/form-data` with `bundle` (file) and `options` (JSON `{ output, variables? }`) → 202 `{ id }`. 400 for a bad request (including malformed `output` / `variables`, checked before the job is accepted), 413 for a bundle over `maxBundleBytes`, 429 while a job is queued or running or another upload is being read. Limits are the server's; a request cannot change them. |
 | `GET /render/:id` | bearer | `{ id, status: 'queued' \| 'running' \| 'succeeded' \| 'failed' \| 'cancelled', progress: { stage, fraction }, error?, mime?, bytes?, warnings?, seconds? }` |
 | `GET /render/:id/output` | bearer | The output, streamed, with `content-type`, `content-length` and `content-disposition`. 409 until the job succeeded. |
 | `DELETE /render/:id` | bearer | A queued or running job is aborted and answered with its final state (`cancelled`); a finished job and its output are deleted (`{ id, status: 'deleted' }`). |
 | `GET /health` | none | `{ ok: true, busy }` |
 
 Every route but `/health` needs `Authorization: Bearer <token>`; the token is compared in constant time (SHA-256 of both sides, then `timingSafeEqual`), and a failure is 401 with `WWW-Authenticate: Bearer`. A process runs one job at a time and keeps only the latest job: accepting a new job deletes the previous job's output.
+
+Request hardening (CF-405):
+
+- The body limit (`maxBundleBytes` plus 1 MiB of form overhead) is checked before the body is buffered: from `Content-Length` when it is sent, and while reading a chunked body otherwise. Either case gets 413.
+- The job slot is taken before the body is read: a second upload while one is being read or a job runs gets 429 without its body being read, so at most one body is in memory.
+- The form may hold only `bundle` and `options`. `options` may be at most `MAX_OPTIONS_BYTES` (64 KiB), or the request gets 413.
+- Job ids are the server's own UUIDs, compared exactly. Any other id gets the same 404 body and is never echoed.
+- Error bodies carry only typed codes and messages. Temp, work, output and bundle paths in a `RenderError` message are replaced by `<temp>`, `<workDir>`, `<output>` and `<bundle>`. `renderBundle` itself never puts the text of the engine, the producer, an exporter, the file system or FFmpeg into a message: an untyped failure is `render_failed` "the render failed", an FFmpeg failure a fixed message per step (`video asset <id> could not be transcoded`, `the still could not be converted`), with the original error as `cause`. The server writes the whole cause chain (`errorDetail`, FFmpeg stderr included) to `log` (default `console.error`), never to the client. An unexpected error in a route is a bare 500 `internal`. Stack traces are never sent.
 
 ## Docker
 
@@ -105,9 +130,9 @@ The image: `node:22-bookworm-slim` with Debian's `ffmpeg`, fontconfig and the li
 
 ## Verified where
 
-- **Locally (Node, macOS):** SVG and PDF renders for real, in vitest and through the compiled `dist/` under plain Node (`test/node-dist.test.ts`, no Vite interop; needs `tsc -b` first) (the Studio demo and the 2D fixture; the SVG page step, fonts plus `toSVG`, measured at a median of 17.6 ms warm for the 1280 x 720 demo cover, 33 ms for the whole call including unpacking, under the 50 ms page target); PNG stills through the real HyperFrames producer and the cached chrome-headless-shell (pixel colours at a keyframed time, byte-identical repeats, the poster default); the transcode, JPEG / scale and video steps with a fake engine and a fake FFmpeg (argument lists, the transcoded asset in the project, abort killing the FFmpeg child); limits, typed errors and malicious bundles (remote URL, path traversal, unexpected entries, oversize and a deflate bomb by declared size, a template value that is a URL); the temp folder gone after success, error, abort and timeout; the server routes with a fake renderer (auth, 429, lifecycle, streaming, DELETE, request validation, `close()`) and one real SVG job. The host FFmpeg of the development machine is broken and was left alone, so no real FFmpeg ran locally.
+- **Locally (Node, macOS):** SVG and PDF renders for real, in vitest and through the compiled `dist/` under plain Node (`test/node-dist.test.ts`, no Vite interop; needs `tsc -b` first) (the Studio demo and the 2D fixture; the SVG page step, fonts plus `toSVG`, measured at a median of 17.6 ms warm for the 1280 x 720 demo cover, 33 ms for the whole call including unpacking, under the 50 ms page target); PNG stills through the real HyperFrames producer and the cached chrome-headless-shell (pixel colours at a keyframed time, byte-identical repeats, the poster default); the transcode, JPEG / scale and video steps with a fake engine and a fake FFmpeg (argument lists, the transcoded asset in the project, abort killing the FFmpeg child); limits, typed errors and the malicious-bundle suite (`test/security.test.ts`: about 30 hostile bundles, each for video and image output, all rejected with the fake engine, FFmpeg and FFprobe never called and the work folder left empty; source video limits from the document and from the probe; the FFprobe input guard; SVG assets sanitised in the SVG output and in the engine's project; no external URL in the mode 1 project or the SVG output; media only heard through audio nodes or clips transcoded and measured like drawn video; audio durations and clip counts; probes without a duration or frame size; fixed client messages for engine and FFmpeg failures; a seeded fuzz of `renderBundle` that allows only typed refusals, never `render_failed` from a crash, and writes nothing outside its work folder); the temp folder gone after success, error, abort and timeout; the server routes with a fake renderer (auth, 429, lifecycle, streaming, DELETE, request validation, `close()`) and one real SVG job; request hardening (a chunked body over the limit stopped while streaming, `Content-Length` over the limit, `options` over 64 KiB, unknown form fields, hostile job ids, a second upload refused with 429 while a chunked one is still read, untyped failures and route errors kept out of responses and logged, a deflate bomb over HTTP rejected by the real `renderBundle` before the engine runs). The host FFmpeg of the development machine is broken and was left alone, so no real FFmpeg ran locally.
 - **CI (`render-server-docker` job, ubuntu, linux/amd64):** builds the image and runs `test/docker` against the container: health and 401, the S1 check (a 5 s 30 fps mode 1 project to an MP4 of exactly 150 frames, counted by FFprobe in the container), stills of frames 90, 37 and 0 rendered out of order (a repeat byte-identical, each within SSIM 0.95 of the MP4's frame), 429 for a second job, DELETE cancelling a running render, the Studio demo (VP9 video asset transcoded, music track) to MP4 with its 24 s duration within one frame and an AAC stream, PNG / scaled JPEG / SVG / PDF stills and a VP9 WebM, and a remote-URL bundle failing before Chrome starts; after the DELETE and at the end of the suite no Chrome or FFmpeg process and no zombie is left in the container (read from `/proc`), and PID 1 is `tini`. Job polls fail fast when a job ends in another state and after 10 min.
-- **Not yet:** SSIM of server frames against the client (Pixi) goldens is the parity suite (CF-407). The full malicious-bundle suite (zip64, encrypted entries, entry-count and nesting bombs over HTTP, `enableInternet: false`) is CF-405. KPI benches (warm still under 500 ms, render factor on `standard-4`) are CF-505.
+- **Not yet:** SSIM of server frames against the client (Pixi) goldens is the parity suite (CF-407). Real FFmpeg and FFprobe have not run with the `-protocol_whitelist file` and forced-demuxer input guard (`-f mov|matroska|mp3|wav|ogg`) or the `-t` cut; the next `render-server-docker` CI job is the first place they will. A network block at the Chrome level (a CSP or host-resolver rules for the producer's browser) needs a hook that HyperFrames 0.9.107 does not have; the mode 1 project references only its own files, and the container's `enableInternet: false` belongs to the worker (CF-406). KPI benches (warm still under 500 ms, render factor on `standard-4`) are CF-505.
 
 ## Known limits
 

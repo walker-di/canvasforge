@@ -2,12 +2,18 @@
  * `renderBundle`: a self-contained `.cfz` bundle to a video, a still, an SVG
  * or a PDF (plan section 2.12). Steps:
  *
- * 1. `unpackBundle` (core; self-containment, paths, sizes and hashes checked),
- *    template `variables` applied, limits enforced.
+ * 1. `unpackBundle` (core; zip structure, names, sizes, hashes, document
+ *    limits, self-containment and asset content checked, CF-405), template
+ *    `variables` applied and self-containment and document limits checked
+ *    again, SVG assets sanitised, limits enforced. Nothing here starts Chrome
+ *    or FFmpeg.
  * 2. SVG / PDF: exporter-svg / exporter-pdf in Node, text outlined with the
  *    bundle's own font files (never system fonts, spike S5).
- * 3. Video assets: FFmpeg transcode to VP9/Opus WebM, constant frame rate at
- *    the output fps, 1 s GOP (spike S3).
+ * 3. Media assets: every video asset the project can load (drawn or only
+ *    heard) is probed and transcoded by FFmpeg to VP9/Opus WebM, constant
+ *    frame rate at the output fps, 1 s GOP (spike S3), cut just past the
+ *    duration limit; audio assets are probed for their length. FFmpeg and
+ *    FFprobe only read local files with the demuxer of the verified type.
  * 4. `exportFrameSourceProject` (mode 1) into a temp project folder.
  * 5. The frame engine (HyperFrames producer by default) renders the video,
  *    or one frame as a PNG (converted / scaled by FFmpeg when asked).
@@ -22,12 +28,15 @@ import {
 	FPS_VALUES,
 	TemplateError,
 	applyTemplateVariables,
+	assertDocumentLimits,
 	assetPathFromSrc,
 	assertSelfContained,
+	decodeUtf8Strict,
 	frameToMs,
 	proceduralFontFamily,
 	resolveTemplate,
 	resolveTimeline,
+	sanitizeSvgDetailed,
 	scenePosterMs,
 	totalDurationMs,
 	unpackBundle,
@@ -40,8 +49,8 @@ import {
 import type { PdfDom } from '@canvasforge/exporter-pdf';
 import { hyperframesEngine, type RenderEngine } from './engine.js';
 import { RenderError } from './errors.js';
-import { convertStill, describeProcessError, transcodeToWebm, type FfmpegOptions, type MediaProbe } from './ffmpeg.js';
-import { assertFits, resolveLimits, type RenderLimits } from './limits.js';
+import { convertStill, inputFormatForMime, probeMedia, transcodeToWebm, type FfmpegOptions, type MediaProbe } from './ffmpeg.js';
+import { assertFits, bundleLimits, renderLimitOf, resolveLimits, type RenderLimits } from './limits.js';
 
 /** What to render. */
 export type RenderOutput =
@@ -79,8 +88,8 @@ export interface RenderBundleInput {
 
 /** Something the output does not reproduce exactly; the render still succeeded. */
 export interface RenderWarning {
-	/** The step that reported it. */
-	source: 'svg' | 'pdf' | 'hyperframes';
+	/** The step that reported it (`bundle`: the unpack step, e.g. `svg_sanitized` when unsafe SVG content was removed). */
+	source: 'bundle' | 'svg' | 'pdf' | 'hyperframes';
 	code: string;
 	message: string;
 	nodeId?: string;
@@ -180,11 +189,33 @@ function missingOutlineFamilies(scenes: readonly Scene[], canOutline: (family: s
 	return [...missing].sort();
 }
 
-/** Video asset ids drawn by video nodes (the transcode set). */
-function videoAssetIds(doc: CFDocument): string[] {
+/**
+ * Every asset id the exported project can load: nodes of every layer (guides
+ * too), image variable defaults, 3D model sources and audio-track clips.
+ * Video assets among them are transcoded (also those only heard through
+ * audio nodes or clips), audio assets are measured.
+ */
+function referencedAssetIds(doc: CFDocument): Set<string> {
 	const ids = new Set<string>();
-	for (const scene of doc.scenes) for (const node of sceneNodes(scene, true)) if (node.type === 'video') ids.add(node.assetId);
-	return [...ids].filter((id) => doc.assets[id]?.kind === 'video').sort();
+	for (const scene of doc.scenes) {
+		for (const node of sceneNodes(scene, true)) {
+			const assetId = (node as { assetId?: unknown }).assetId;
+			if (typeof assetId === 'string') ids.add(assetId);
+			else if (node.type === 'image' && typeof node.assetId === 'object') {
+				const value = doc.variables[node.assetId.var]?.default;
+				if (value) ids.add(value);
+			}
+			if (node.type === 'model3d' && node.source.kind === 'asset') ids.add(node.source.assetId);
+		}
+	}
+	for (const track of doc.audioTracks) for (const clip of track.clips) ids.add(clip.assetId);
+	for (const variable of Object.values(doc.variables)) if (variable.type === 'image' && variable.default) ids.add(variable.default);
+	return ids;
+}
+
+/** The referenced assets of `kind`, sorted by id. */
+function assetIdsOfKind(doc: CFDocument, kind: 'video' | 'audio'): string[] {
+	return [...referencedAssetIds(doc)].filter((id) => doc.assets[id]?.kind === kind).sort();
 }
 
 /** The document without sound (a still needs no audio mix): audio nodes and tracks dropped, video nodes muted. */
@@ -213,10 +244,67 @@ export function stillFrame(startMs: number, endMs: number, atMs: number, fps: Fp
 	return Math.min(Math.max(Math.round(((startMs + atMs) * fps) / 1000), first), last);
 }
 
+/** A core `BundleError` as the `RenderError` of a render: limits become `limit_exceeded`, the rest `bundle_rejected`. */
+function bundleRejection(error: BundleError, prefix: string): RenderError {
+	const limit = error.code === 'too_large' || error.code === 'too_many_entries' || error.code === 'too_complex';
+	return new RenderError(limit ? 'limit_exceeded' : 'bundle_rejected', `${prefix} (${error.code}): ${error.message}`, {
+		bundleCode: error.code,
+		...(limit ? { limit: renderLimitOf(error.limit) } : {}),
+		...(error.issues ? { issues: error.issues } : {}),
+		cause: error
+	});
+}
+
+/** `message` with the server's own folders replaced by placeholders, so errors never reveal its file system layout. */
+export function scrubPaths(message: string, folders: readonly { path: string | undefined; label: string }[]): string {
+	let out = message;
+	for (const { path, label } of [...folders].filter((folder) => folder.path).sort((a, b) => b.path!.length - a.path!.length)) {
+		out = out.split(path!).join(label);
+	}
+	return out;
+}
+
+/**
+ * The limits a video asset must fit before FFmpeg decodes it: declared
+ * `width` / `height` / `durationMs` first (no process at all), then the
+ * probe of the file (`probed`), which must report a frame size. A probe
+ * without a duration is accepted: the transcode is then cut just past the
+ * duration limit (`-t`) and its output measured.
+ */
+function assertVideoAssetFits(id: string, info: { width?: number; height?: number; durationMs?: number }, limits: RenderLimits, probed = false): void {
+	if (info.width !== undefined && info.height !== undefined) {
+		assertFits(info.width, info.height, limits.maxSourceVideoWidth, limits.maxSourceVideoHeight, 'maxSourceVideoWidth', `video asset ${id}`);
+	} else if (probed) {
+		throw new RenderError('limit_exceeded', `video asset ${id} has no frame size FFprobe can read, so it cannot be checked against the size limit`, { limit: 'maxSourceVideoWidth' });
+	}
+	if (info.durationMs !== undefined && info.durationMs > limits.maxSourceVideoDurationMs) {
+		throw new RenderError('limit_exceeded', `video asset ${id} is ${info.durationMs} ms long (max ${limits.maxSourceVideoDurationMs})`, { limit: 'maxSourceVideoDurationMs' });
+	}
+}
+
+/**
+ * The duration limit of an audio asset, declared (no process) or probed. A
+ * probe without a duration is refused: the producer's audio mix decodes the
+ * file as it is, so its length must be known.
+ */
+function assertAudioAssetFits(id: string, durationMs: number | undefined, limits: RenderLimits, probed = false): void {
+	if (durationMs === undefined) {
+		if (probed) throw new RenderError('limit_exceeded', `audio asset ${id} has no duration FFprobe can read, so it cannot be checked against the limit`, { limit: 'maxSourceAudioDurationMs' });
+		return;
+	}
+	if (durationMs > limits.maxSourceAudioDurationMs) {
+		throw new RenderError('limit_exceeded', `audio asset ${id} is ${durationMs} ms long (max ${limits.maxSourceAudioDurationMs})`, { limit: 'maxSourceAudioDurationMs' });
+	}
+}
+
 /**
  * Render a `.cfz` bundle (see the module comment for the steps). Resolves
- * with the output file; rejects with a {@link RenderError}. The temp folder
- * is removed in every case, and a failed render leaves no output file.
+ * with the output file; rejects with a {@link RenderError}. Its message
+ * never quotes the engine, producer, exporters or FFmpeg: an untyped failure
+ * is `render_failed` "the render failed" and an FFmpeg failure a fixed
+ * message per step, with the original error as `cause` (`errorDetail` for
+ * logs). The temp folder is removed in every case, and a failed render
+ * leaves no output file.
  */
 export async function renderBundle(input: RenderBundleInput): Promise<RenderResult> {
 	if (input === null || typeof input !== 'object') throw new RenderError('invalid_options', 'input must be an object');
@@ -264,21 +352,34 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 		}
 		if (bytes.length > limits.maxBundleBytes) throw new RenderError('limit_exceeded', `the bundle is ${bytes.length} bytes (max ${limits.maxBundleBytes})`, { limit: 'maxBundleBytes' });
 		let unpacked: Awaited<ReturnType<typeof unpackBundle>>;
+		const coreLimits = bundleLimits(limits);
 		try {
-			unpacked = await unpackBundle(bytes, { maxExpandedBytes: limits.maxBundleBytes });
+			unpacked = await unpackBundle(bytes, coreLimits);
 		} catch (error) {
-			if (error instanceof BundleError) {
-				const limit = error.code === 'too_large' || error.code === 'too_many_entries';
-				throw new RenderError(limit ? 'limit_exceeded' : 'bundle_rejected', `bundle rejected (${error.code}): ${error.message}`, {
-					bundleCode: error.code,
-					...(limit ? { limit: 'maxBundleBytes' as const } : {}),
-					...(error.issues ? { issues: error.issues } : {}),
-					cause: error
-				});
-			}
+			if (error instanceof BundleError) throw bundleRejection(error, 'bundle rejected');
 			throw error;
 		}
-		const files = unpacked.files;
+		const warnings: RenderWarning[] = [];
+		// SVG assets are sanitised here with core's allow-list sanitiser (the same rules the renderer, exporter-svg and
+		// the HyperFrames runtime apply), so every later step reads the same safe markup; core already refused SVGs
+		// the sanitiser cannot read.
+		const files = new Map(unpacked.files);
+		for (const id of Object.keys(unpacked.document.assets).sort()) {
+			const asset = unpacked.document.assets[id]!;
+			if ((asset.mime.split(';', 1)[0] ?? '').trim().toLowerCase() !== 'image/svg+xml') continue;
+			const path = assetPathFromSrc(asset.src)!;
+			const original = unpacked.files.get(path)!;
+			const { xml, removed } = sanitizeSvgDetailed(decodeUtf8Strict(original) ?? '');
+			files.set(path, new TextEncoder().encode(xml));
+			const count = removed.elements + removed.attributes + removed.styles;
+			if (count > 0) {
+				warnings.push({
+					source: 'bundle',
+					code: 'svg_sanitized',
+					message: `SVG asset ${id}: removed ${removed.elements} element(s), ${removed.attributes} attribute(s) and ${removed.styles} style declaration(s) that are unsafe or unsupported`
+				});
+			}
+		}
 		let doc: CFDocument;
 		try {
 			doc = variables ? applyTemplateVariables(unpacked.document, variables) : unpacked.document;
@@ -286,11 +387,12 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 			if (error instanceof TemplateError) throw new RenderError('invalid_variables', error.message, { cause: error });
 			throw error;
 		}
-		// Variables may only name bundle assets; check again after applying them (D14).
+		// Variables may only name bundle assets and can lengthen text: check both again after applying them (D14).
 		try {
 			assertSelfContained(doc);
+			assertDocumentLimits(doc, coreLimits);
 		} catch (error) {
-			if (error instanceof BundleError) throw new RenderError('bundle_rejected', error.message, { bundleCode: error.code, ...(error.issues ? { issues: error.issues } : {}), cause: error });
+			if (error instanceof BundleError) throw bundleRejection(error, 'document rejected after applying variables');
 			throw error;
 		}
 		// The document as the renderer draws it: values applied, or the template view.
@@ -304,7 +406,6 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 		progress('unpack', 1);
 		signal.throwIfAborted();
 
-		const warnings: RenderWarning[] = [];
 		let mime: string;
 		if (output.kind === 'svg') {
 			const scene = findScene(drawn, output.sceneId);
@@ -379,13 +480,40 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 				source = silent(doc);
 			}
 
-			// 3. Transcode video assets (S3): VP9/Opus WebM, CFR at the output fps, 1 s GOP.
+			// 3. Media assets. Declared sizes and durations are checked before any process starts, probed ones before
+			// FFmpeg decodes. Every video asset the project can load is transcoded (S3: VP9/Opus WebM, CFR at the
+			// output fps, 1 s GOP), also one that is only heard through audio nodes or clips, so no raw MP4 / WebM
+			// reaches Chrome or the producer's audio mix; audio assets are probed for their length.
 			const transcoded = new Map<string, { bytes: Uint8Array; probe: MediaProbe }>();
-			const videos = videoAssetIds(source);
-			if (videos.length > 0) {
+			const videos = assetIdsOfKind(source, 'video');
+			const audios = assetIdsOfKind(source, 'audio');
+			for (const id of videos) assertVideoAssetFits(id, source.assets[id]!, limits);
+			for (const id of audios) assertAudioAssetFits(id, source.assets[id]!.durationMs, limits);
+			if (videos.length + audios.length > 0) {
 				progress('transcode', 0);
 				const media = join(tempDir, 'media');
 				await mkdir(media, { recursive: true });
+				const total = videos.length + audios.length;
+				const probedAudio = new Set<string>();
+				for (const [index, id] of audios.entries()) {
+					const asset = source.assets[id]!;
+					const path = assetPathFromSrc(asset.src)!;
+					if (!probedAudio.has(path)) {
+						const sourceFile = join(media, `audio-${index}`);
+						await writeFile(sourceFile, fileOf(asset));
+						let probe: MediaProbe;
+						try {
+							probe = await probeMedia(sourceFile, ffmpeg, signal, inputFormatForMime(asset.mime));
+						} catch (error) {
+							if (signal.aborted) throw error;
+							throw new RenderError('transcode_failed', `audio asset ${id} could not be read`, { cause: error });
+						}
+						if (!probe.hasAudio) throw new RenderError('transcode_failed', `audio asset ${id} has no audio stream`);
+						assertAudioAssetFits(id, probe.durationMs, limits, true);
+						probedAudio.add(path);
+					}
+					progress('transcode', (index + 1) / total);
+				}
 				const byPath = new Map<string, { bytes: Uint8Array; probe: MediaProbe }>();
 				for (const [index, id] of videos.entries()) {
 					const asset = source.assets[id]!;
@@ -396,16 +524,26 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 						const targetFile = join(media, `${index}.webm`);
 						await writeFile(sourceFile, fileOf(asset));
 						try {
-							const { source: probe, result } = await transcodeToWebm(sourceFile, targetFile, { ...ffmpeg, fps, signal });
+							const inputFormat = inputFormatForMime(asset.mime);
+							const { source: probe, result } = await transcodeToWebm(sourceFile, targetFile, {
+								...ffmpeg,
+								fps,
+								signal,
+								// The output is cut a second past the duration limit, so a longer output means a longer source.
+								maxDurationMs: limits.maxSourceVideoDurationMs + 1000,
+								...(inputFormat ? { inputFormat } : {}),
+								check: (probed) => assertVideoAssetFits(id, probed, limits, true)
+							});
+							assertVideoAssetFits(id, { durationMs: result.durationMs }, limits);
 							done = { bytes: new Uint8Array(await readFile(targetFile)), probe: { ...result, hasAudio: probe.hasAudio && result.hasAudio } };
 						} catch (error) {
-							if (signal.aborted) throw error;
-							throw new RenderError('transcode_failed', `video asset ${id} could not be transcoded: ${describeProcessError(error)}`, { cause: error });
+							if (signal.aborted || error instanceof RenderError) throw error;
+							throw new RenderError('transcode_failed', `video asset ${id} could not be transcoded`, { cause: error });
 						}
 						byPath.set(path, done);
 					}
 					transcoded.set(id, done);
-					progress('transcode', (index + 1) / videos.length);
+					progress('transcode', (audios.length + index + 1) / total);
 				}
 				const assets = { ...source.assets };
 				for (const [id, { probe }] of transcoded) {
@@ -477,7 +615,7 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 						await convertStill(still, outputPath, { ...ffmpeg, format: output.format, ...stillSize, scaled, signal });
 					} catch (error) {
 						if (signal.aborted) throw error;
-						throw new RenderError('render_failed', `the still could not be converted: ${describeProcessError(error)}`, { cause: error });
+						throw new RenderError('render_failed', 'the still could not be converted', { cause: error });
 					}
 					progress('convert', 1);
 				}
@@ -493,8 +631,26 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 		await rm(outputPath, { force: true }).catch(() => undefined);
 		if (timedOut) throw new RenderError('timeout', `the render took longer than ${limits.maxWallClockMs} ms`, { limit: 'maxWallClockMs', cause: error });
 		if (input.signal?.aborted) throw new RenderError('aborted', 'the render was aborted', { cause: input.signal.reason });
-		if (error instanceof RenderError) throw error;
-		throw new RenderError('render_failed', error instanceof Error ? error.message : String(error), { cause: error });
+		// Typed messages can name the temp, work and output paths: replace them.
+		const folders = [
+			{ path: tempDir, label: '<temp>' },
+			{ path: workDir, label: '<workDir>' },
+			{ path: outputPath, label: '<output>' },
+			{ path: typeof input.bundle === 'string' ? resolve(input.bundle) : undefined, label: '<bundle>' }
+		];
+		if (error instanceof RenderError) {
+			const scrubbed = scrubPaths(error.message, folders);
+			if (scrubbed === error.message) throw error;
+			throw new RenderError(error.code, scrubbed, {
+				...(error.limit !== undefined ? { limit: error.limit } : {}),
+				...(error.bundleCode !== undefined ? { bundleCode: error.bundleCode } : {}),
+				...(error.issues !== undefined ? { issues: error.issues } : {}),
+				...(error.families !== undefined ? { families: error.families } : {}),
+				cause: error
+			});
+		}
+		// Anything untyped (engine, producer, exporter, file system) is internal: its text stays in `cause`, for the log.
+		throw new RenderError('render_failed', 'the render failed', { cause: error });
 	} finally {
 		clearTimeout(timer);
 		input.signal?.removeEventListener('abort', onAbort);

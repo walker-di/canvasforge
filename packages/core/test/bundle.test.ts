@@ -38,11 +38,33 @@ function docWithAssets(assets: AssetRef[]): CFDocument {
 	});
 }
 
+/** A PNG header (signature + IHDR of `width` x `height`) followed by `tag`: enough for every header check, never decoded. */
+function fakePng(tag: string, width = 1, height = 1): Uint8Array {
+	const head = new Uint8Array(33);
+	head.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+	new DataView(head.buffer).setUint32(16, width);
+	new DataView(head.buffer).setUint32(20, height);
+	head.set([8, 6, 0, 0, 0], 24);
+	const out = new Uint8Array(head.length + tag.length);
+	out.set(head);
+	out.set(strToU8(tag), head.length);
+	return out;
+}
+
+/** A JPEG header (SOI, APP0, SOF0 of `width` x `height`) followed by `tag`. */
+function fakeJpeg(tag: string, width = 1, height = 1): Uint8Array {
+	const head = [0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 11, 8, height >> 8, height & 0xff, width >> 8, width & 0xff, 1, 1, 0x11, 0];
+	const out = new Uint8Array(head.length + tag.length);
+	out.set(head);
+	out.set(strToU8(tag), head.length);
+	return out;
+}
+
 const CONTENT: Record<string, Uint8Array> = {
-	'https://cdn.example.com/a.png': strToU8('png-bytes-A'),
-	'https://cdn.example.com/b.jpg': strToU8('jpeg-bytes-B'),
-	'https://cdn.example.com/a-copy.png': strToU8('png-bytes-A'),
-	'https://cdn.example.com/c.xyz': strToU8('')
+	'https://cdn.example.com/a.png': fakePng('png-bytes-A'),
+	'https://cdn.example.com/b.jpg': fakeJpeg('jpeg-bytes-B'),
+	'https://cdn.example.com/a-copy.png': fakePng('png-bytes-A'),
+	'https://cdn.example.com/c.obj': strToU8('')
 };
 
 async function loadFromContent(entry: AssetRef): Promise<Uint8Array> {
@@ -56,7 +78,7 @@ function sourceDoc(): CFDocument {
 		asset('imgA', 'https://cdn.example.com/a.png'),
 		asset('imgB', 'https://cdn.example.com/b.jpg', 'image/jpeg', { bytes: 999, sha256: 'f'.repeat(64) }),
 		asset('imgA2', 'https://cdn.example.com/a-copy.png'),
-		{ id: 'blob', kind: 'model3d', src: 'https://cdn.example.com/c.xyz', mime: 'application/x-unknown' }
+		{ id: 'blob', kind: 'model3d', src: 'https://cdn.example.com/c.obj', mime: 'model/obj' }
 	]);
 }
 
@@ -93,6 +115,15 @@ function centralOffsets(zip: Uint8Array): number[] {
 	return offsets;
 }
 
+/** Patch a field of entry `index` in both its central record and its local header (they must agree). */
+function setEntryField(zip: Uint8Array, index: number, field: 'crc' | 'size' | 'compressedSize', value: number): void {
+	const central = centralOffsets(zip)[index]!;
+	const local = u32(zip, central + 42);
+	const at = { crc: [16, 14], compressedSize: [20, 18], size: [24, 22] }[field];
+	setU32(zip, central + at[0]!, value);
+	setU32(zip, local + at[1]!, value);
+}
+
 /** Same-length byte replacement everywhere (local and central names). */
 function replaceBytes(zip: Uint8Array, from: string, to: string): Uint8Array {
 	const a = strToU8(from);
@@ -119,9 +150,14 @@ async function codeOf(bytes: Uint8Array, limits?: Parameters<typeof unpackBundle
 	return (await rejection(unpackBundle(bytes, limits))).code;
 }
 
-/** A valid hand-built bundle: one asset file, document referencing it. */
-const PNG = strToU8('tiny-png');
-function validDocJson(extra: Partial<AssetRef> = {}, src = 'asset:assets/a.png'): string {
+/** A valid hand-built bundle: one asset file named by its hash, document referencing it. */
+const PNG = fakePng('tiny-png');
+const PNG_PATH = `assets/${await sha256Hex(PNG)}.png`;
+const PNG2 = fakePng('tiny-pnG');
+const PNG2_PATH = `assets/${await sha256Hex(PNG2)}.png`;
+/** A well-formed asset name whose content never hashes to it (tests that fail before hashing). */
+const ZERO_PATH = `assets/${'0'.repeat(64)}.bin`;
+function validDocJson(extra: Partial<AssetRef> = {}, src = `asset:${PNG_PATH}`): string {
 	return JSON.stringify(docWithAssets([asset('img', src, 'image/png', extra)]));
 }
 
@@ -242,20 +278,20 @@ describe('packBundle / unpackBundle round trip', () => {
 		const bytes = await packBundle(input, loadFromContent);
 		expect(input).toEqual(before);
 
-		const shaA = await sha256Hex(strToU8('png-bytes-A'));
-		const shaB = await sha256Hex(strToU8('jpeg-bytes-B'));
+		const shaA = await sha256Hex(fakePng('png-bytes-A'));
+		const shaB = await sha256Hex(fakeJpeg('jpeg-bytes-B'));
 		const expected = structuredClone(input);
-		expected.assets.imgA = { ...expected.assets.imgA!, src: `asset:assets/${shaA}.png`, sha256: shaA, bytes: 11 };
-		expected.assets.imgA2 = { ...expected.assets.imgA2!, src: `asset:assets/${shaA}.png`, sha256: shaA, bytes: 11 };
-		expected.assets.imgB = { ...expected.assets.imgB!, src: `asset:assets/${shaB}.jpg`, sha256: shaB, bytes: 12 };
-		expected.assets.blob = { ...expected.assets.blob!, src: `asset:assets/${SHA_EMPTY}.bin`, sha256: SHA_EMPTY, bytes: 0 };
+		expected.assets.imgA = { ...expected.assets.imgA!, src: `asset:assets/${shaA}.png`, sha256: shaA, bytes: 44 };
+		expected.assets.imgA2 = { ...expected.assets.imgA2!, src: `asset:assets/${shaA}.png`, sha256: shaA, bytes: 44 };
+		expected.assets.imgB = { ...expected.assets.imgB!, src: `asset:assets/${shaB}.jpg`, sha256: shaB, bytes: 33 };
+		expected.assets.blob = { ...expected.assets.blob!, src: `asset:assets/${SHA_EMPTY}.obj`, sha256: SHA_EMPTY, bytes: 0 };
 
 		const { document, files } = await unpackBundle(bytes);
 		expect(document).toEqual(expected);
-		expect([...files.keys()]).toEqual([`assets/${shaA}.png`, `assets/${shaB}.jpg`, `assets/${SHA_EMPTY}.bin`].sort());
-		expect(files.get(`assets/${shaA}.png`)).toEqual(strToU8('png-bytes-A'));
-		expect(files.get(`assets/${shaB}.jpg`)).toEqual(strToU8('jpeg-bytes-B'));
-		expect(files.get(`assets/${SHA_EMPTY}.bin`)).toEqual(new Uint8Array(0));
+		expect([...files.keys()]).toEqual([`assets/${shaA}.png`, `assets/${shaB}.jpg`, `assets/${SHA_EMPTY}.obj`].sort());
+		expect(files.get(`assets/${shaA}.png`)).toEqual(fakePng('png-bytes-A'));
+		expect(files.get(`assets/${shaB}.jpg`)).toEqual(fakeJpeg('jpeg-bytes-B'));
+		expect(files.get(`assets/${SHA_EMPTY}.obj`)).toEqual(new Uint8Array(0));
 		expect(parseDocument(document).ok).toBe(true);
 		expect(selfContainedIssues(document)).toEqual([]);
 	});
@@ -325,8 +361,9 @@ describe('packBundle / unpackBundle round trip', () => {
 	it('refuses to pack more entries than an unpacker accepts', async () => {
 		const assets = Array.from({ length: BUNDLE_LIMITS.maxEntries }, (_, index) => asset(`a${index}`, `https://x/${index}`));
 		const input = doc([scene('s1', 1000)], { assets: Object.fromEntries(assets.map((entry) => [entry.id, entry])) });
-		const error = await rejection(packBundle(input, async (entry) => strToU8(entry.src)));
+		const error = await rejection(packBundle(input, async (entry) => fakePng(entry.src)));
 		expect(error.code).toBe('too_many_entries');
+		expect(error.limit).toBe('maxEntries');
 	});
 
 	it('propagates loader failures unchanged', async () => {
@@ -339,24 +376,24 @@ describe('packBundle / unpackBundle round trip', () => {
 });
 
 describe('unpackBundle accepts', () => {
-	it('a hand-built bundle with directory entries and an unreferenced file', async () => {
-		const bytes = zipOf({ 'assets/': new Uint8Array(0), [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/a.png': PNG, 'assets/extra.bin': 'x' });
+	it('a hand-built bundle with an assets/ directory entry', async () => {
+		const bytes = zipOf({ 'assets/': new Uint8Array(0), [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [PNG_PATH]: PNG });
 		const { document, files } = await unpackBundle(bytes);
-		expect(document.assets.img!.src).toBe('asset:assets/a.png');
-		expect([...files.keys()]).toEqual(['assets/a.png', 'assets/extra.bin']);
-		expect(files.get('assets/a.png')).toEqual(PNG);
+		expect(document.assets.img!.src).toBe(`asset:${PNG_PATH}`);
+		expect([...files.keys()]).toEqual([PNG_PATH]);
+		expect(files.get(PNG_PATH)).toEqual(PNG);
 	});
 
 	it('deflated entries and a matching sha256', async () => {
 		const sha = await sha256Hex(PNG);
-		const bytes = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson({ sha256: sha }), 'assets/a.png': PNG }, 9);
+		const bytes = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson({ sha256: sha }), [PNG_PATH]: PNG }, 9);
 		const { document } = await unpackBundle(bytes);
 		expect(document.assets.img!.sha256).toBe(sha);
 	});
 
 	it('exactly maxEntries entries and exactly maxExpandedBytes bytes', async () => {
 		const json = validDocJson();
-		const bytes = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: json, 'assets/a.png': PNG });
+		const bytes = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: json, [PNG_PATH]: PNG });
 		const total = strToU8(json).length + PNG.length;
 		const { files } = await unpackBundle(bytes, { maxEntries: 2, maxExpandedBytes: total });
 		expect(files.size).toBe(1);
@@ -367,13 +404,13 @@ describe('unpackBundle rejects', () => {
 	it('bad_zip: garbage, empty and truncated input', async () => {
 		expect(await codeOf(new Uint8Array(0))).toBe('bad_zip');
 		expect(await codeOf(strToU8('definitely not a zip archive, just text'))).toBe('bad_zip');
-		const good = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/a.png': PNG });
+		const good = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [PNG_PATH]: PNG });
 		expect(await codeOf(good.subarray(0, good.length - 30))).toBe('bad_zip');
 		expect(await codeOf(good.subarray(40))).toBe('bad_zip');
 	});
 
 	it('bad_zip: encrypted entries', async () => {
-		const zip = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/a.png': PNG });
+		const zip = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [PNG_PATH]: PNG });
 		const offset = centralOffsets(zip)[1]!;
 		setU16(zip, offset + 8, u16(zip, offset + 8) | 1);
 		const error = await rejection(unpackBundle(zip));
@@ -398,18 +435,18 @@ describe('unpackBundle rejects', () => {
 	});
 
 	it('bad_zip: content that does not match the CRC-32', async () => {
-		const zip = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/a.png': PNG });
+		const zip = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [PNG_PATH]: PNG });
 		const tampered = replaceBytes(zip, 'tiny-png', 'evil-png');
 		const error = await rejection(unpackBundle(tampered));
 		expect(error.code).toBe('bad_zip');
-		expect(error.message).toBe('entry "assets/a.png" does not match its header (size or CRC-32)');
+		expect(error.message).toBe(`entry "${PNG_PATH}" does not match its header (size or CRC-32)`);
 	});
 
 	it('bad_zip: a deflate stream that expands past its declared size (truncated, CRC fails)', async () => {
-		const zip = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/a.png': new Uint8Array(1 << 20) }, 9);
-		const offset = centralOffsets(zip)[1]!;
-		setU32(zip, offset + 24, 16); // claims 16 bytes, really 1 MiB
-		expect(await codeOf(zip, { maxExpandedBytes: 64 * 1024 })).toBe('bad_zip');
+		const zip = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [ZERO_PATH]: new Uint8Array(1 << 20) }, 9);
+		setEntryField(zip, 1, 'size', 16); // claims 16 bytes, really 1 MiB
+		const error = await rejection(unpackBundle(zip, { maxExpandedBytes: 64 * 1024 }));
+		expect([error.code, error.message]).toEqual(['bad_zip', `entry "${ZERO_PATH}" expands past its declared size of 16 bytes`]);
 	});
 
 	it('too_many_entries: 2001 entries with the default limits', async () => {
@@ -421,7 +458,7 @@ describe('unpackBundle rejects', () => {
 	});
 
 	it('too_many_entries: a small maxEntries override, directories included', async () => {
-		const bytes = zipOf({ 'assets/': new Uint8Array(0), [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/a.png': PNG });
+		const bytes = zipOf({ 'assets/': new Uint8Array(0), [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [PNG_PATH]: PNG });
 		expect(await codeOf(bytes, { maxEntries: 2 })).toBe('too_many_entries');
 	});
 
@@ -433,14 +470,14 @@ describe('unpackBundle rejects', () => {
 	});
 
 	it('too_large: zip bomb, a tiny deflated entry expanding far beyond the limit', async () => {
-		const zip = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/a.png': new Uint8Array(8 << 20) }, 9);
+		const zip = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [ZERO_PATH]: new Uint8Array(8 << 20) }, 9);
 		expect(zip.length).toBeLessThan(64 * 1024);
 		expect(await codeOf(zip, { maxExpandedBytes: 1 << 20 })).toBe('too_large');
 	});
 
 	it('too_large: a ~4 GiB declared size is rejected before any allocation', async () => {
-		const zip = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/a.png': new Uint8Array(4096) }, 9);
-		setU32(zip, centralOffsets(zip)[1]! + 24, 0xfffffff0);
+		const zip = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [ZERO_PATH]: new Uint8Array(4096) }, 9);
+		setEntryField(zip, 1, 'size', 0xfffffff0);
 		expect(await codeOf(zip)).toBe('too_large');
 	});
 
@@ -466,16 +503,16 @@ describe('unpackBundle rejects', () => {
 	it('bad_path: names longer than maxPathLength', async () => {
 		const long = `assets/${'a'.repeat(600)}`;
 		expect(await codeOf(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [long]: PNG }))).toBe('bad_path');
-		expect(await codeOf(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/a.png': PNG }), { maxPathLength: 8 })).toBe('bad_path');
+		expect(await codeOf(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [PNG_PATH]: PNG }), { maxPathLength: 8 })).toBe('bad_path');
 	});
 
 	it('bad_path: duplicate names, exact and case-insensitive', async () => {
-		const zip = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/a.png': PNG, 'assets/b.png': PNG });
-		const duplicated = replaceBytes(zip, 'assets/b.png', 'assets/a.png');
+		const zip = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [PNG_PATH]: PNG, [PNG2_PATH]: PNG });
+		const duplicated = replaceBytes(zip, PNG2_PATH, PNG_PATH);
 		const error = await rejection(unpackBundle(duplicated));
 		expect(error.code).toBe('bad_path');
-		expect(error.message).toBe('duplicate entry name "assets/a.png"');
-		const cased = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/a.png': PNG, 'assets/A.png': PNG });
+		expect(error.message).toBe(`duplicate entry name "${PNG_PATH}"`);
+		const cased = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [PNG_PATH]: PNG, [PNG_PATH.toUpperCase()]: PNG });
 		expect(await codeOf(cased)).toBe('bad_path');
 	});
 
@@ -483,11 +520,11 @@ describe('unpackBundle rejects', () => {
 		const names = ['assets/sub/x', 'evil.sh', 'assets', 'other/a.png', 'assets/sub/y.png'];
 		const codes = await Promise.all(names.map((name) => codeOf(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [name]: PNG }))));
 		expect(codes).toEqual(names.map(() => 'unexpected_entry'));
-		expect(await codeOf(zipOf({ 'Document.json': validDocJson(), 'assets/a.png': PNG }))).toBe('unexpected_entry');
+		expect(await codeOf(zipOf({ 'Document.json': validDocJson(), [PNG_PATH]: PNG }))).toBe('unexpected_entry');
 	});
 
 	it('missing_document: no document.json, or an empty archive', async () => {
-		expect(await codeOf(zipOf({ 'assets/a.png': PNG }))).toBe('missing_document');
+		expect(await codeOf(zipOf({ [PNG_PATH]: PNG }))).toBe('missing_document');
 		expect(await codeOf(zipSync({}))).toBe('missing_document');
 	});
 
@@ -500,7 +537,7 @@ describe('unpackBundle rejects', () => {
 
 	it('invalid_document: JSON that fails parseDocument, with its issues', async () => {
 		const raw = { ...JSON.parse(validDocJson()), fps: 7 };
-		const error = await rejection(unpackBundle(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: JSON.stringify(raw), 'assets/a.png': PNG })));
+		const error = await rejection(unpackBundle(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: JSON.stringify(raw), [PNG_PATH]: PNG })));
 		expect(error.code).toBe('invalid_document');
 		const parsed = parseDocument(raw);
 		expect(error.issues).toEqual(parsed.ok ? [] : parsed.issues);
@@ -509,7 +546,7 @@ describe('unpackBundle rejects', () => {
 
 	it('not_self_contained: a remote https asset src', async () => {
 		const json = validDocJson({}, 'https://cdn.example.com/a.png');
-		const error = await rejection(unpackBundle(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: json, 'assets/a.png': PNG })));
+		const error = await rejection(unpackBundle(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: json, [PNG_PATH]: PNG })));
 		expect(error.code).toBe('not_self_contained');
 		expect(error.issues).toEqual([
 			{ path: 'assets.img.src', message: 'asset src "https://cdn.example.com/a.png" is not a bundle-local "asset:assets/<name>" path' }
@@ -517,14 +554,14 @@ describe('unpackBundle rejects', () => {
 	});
 
 	it('missing_asset: the referenced file is absent', async () => {
-		const error = await rejection(unpackBundle(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/other.png': PNG })));
+		const error = await rejection(unpackBundle(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [PNG2_PATH]: PNG2 })));
 		expect(error.code).toBe('missing_asset');
-		expect(error.issues).toEqual([{ path: 'assets.img.src', message: 'bundle has no file "assets/a.png"' }]);
+		expect(error.issues).toEqual([{ path: 'assets.img.src', message: `bundle has no file "${PNG_PATH}"` }]);
 	});
 
 	it('hash_mismatch: a wrong sha256', async () => {
 		const wrong = '0'.repeat(64);
-		const error = await rejection(unpackBundle(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson({ sha256: wrong }), 'assets/a.png': PNG })));
+		const error = await rejection(unpackBundle(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson({ sha256: wrong }), [PNG_PATH]: PNG })));
 		expect(error.code).toBe('hash_mismatch');
 		expect(error.issues).toEqual([
 			{ path: 'assets.img.sha256', message: `expected ${wrong}, file hashes to ${await sha256Hex(PNG)}` }
@@ -532,7 +569,7 @@ describe('unpackBundle rejects', () => {
 	});
 
 	it('invalid limits with a RangeError', async () => {
-		const bytes = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), 'assets/a.png': PNG });
+		const bytes = zipOf({ [BUNDLE_DOCUMENT_ENTRY]: validDocJson(), [PNG_PATH]: PNG });
 		await expect(unpackBundle(bytes, { maxEntries: -1 })).rejects.toThrow(RangeError);
 		await expect(unpackBundle(bytes, { maxExpandedBytes: Number.NaN })).rejects.toThrow(RangeError);
 	});
@@ -542,13 +579,12 @@ describe('review regressions', () => {
 	/** Zip whose entry 1 deflates `inflated` zero bytes but whose central header claims `claimed` zero bytes. */
 	function lyingDeflateZip(withDocument: boolean, inflated: number, claimed: number): Uint8Array {
 		const entries: Record<string, Uint8Array | string> = withDocument ? { [BUNDLE_DOCUMENT_ENTRY]: validDocJson() } : {};
-		entries['assets/x.bin'] = new Uint8Array(inflated);
+		entries[ZERO_PATH] = new Uint8Array(inflated);
 		const zip = zipOf(entries, 9);
-		const honest = zipOf({ 'assets/x.bin': new Uint8Array(claimed) });
-		const offsets = centralOffsets(zip);
-		const offset = offsets[offsets.length - 1]!;
-		setU32(zip, offset + 16, u32(honest, centralOffsets(honest)[0]! + 16)); // CRC-32 of `claimed` zeros
-		setU32(zip, offset + 24, claimed);
+		const honest = zipOf({ [ZERO_PATH]: new Uint8Array(claimed) });
+		const last = centralOffsets(zip).length - 1;
+		setEntryField(zip, last, 'crc', u32(honest, centralOffsets(honest)[0]! + 16)); // CRC-32 of `claimed` zeros
+		setEntryField(zip, last, 'size', claimed);
 		return zip;
 	}
 
@@ -559,7 +595,7 @@ describe('review regressions', () => {
 		const error = await rejection(unpackBundle(zip, { maxExpandedBytes: 1024 }));
 		const ms = Number(process.hrtime.bigint() - started) / 1e6;
 		expect(error.code).toBe('bad_zip');
-		expect(error.message).toBe('entry "assets/x.bin" expands past its declared size of 16 bytes');
+		expect(error.message).toBe(`entry "${ZERO_PATH}" expands past its declared size of 16 bytes`);
 		expect(ms).toBeLessThan(150);
 		// Building the 64 MiB fixture (deflate in the test) takes most of the time, about 5 s on a loaded
 		// CI runner; the decode itself is bounded by the 150 ms check above.
@@ -569,26 +605,29 @@ describe('review regressions', () => {
 		const zip = lyingDeflateZip(false, 16 << 20, 16);
 		const error = await rejection(unpackBundle(zip));
 		expect(error.code).toBe('bad_zip');
-		expect(error.message).toBe('entry "assets/x.bin" expands past its declared size of 16 bytes');
+		expect(error.message).toBe(`entry "${ZERO_PATH}" expands past its declared size of 16 bytes`);
 	});
 
 	it('deflated entries: a stream shorter than declared or corrupt is bad_zip', async () => {
-		const short = zipOf({ 'assets/x.bin': new Uint8Array(100) }, 9);
+		const short = zipOf({ [ZERO_PATH]: new Uint8Array(100) }, 9);
 		setU32(short, centralOffsets(short)[0]! + 24, 200);
-		expect((await rejection(unpackBundle(short))).message).toBe('entry "assets/x.bin" does not match its header (size or CRC-32)');
-		const corrupt = zipOf({ 'assets/x.bin': new Uint8Array(100) }, 9);
+		setU32(short, 22, 200); // the local header agrees with the lie
+		expect((await rejection(unpackBundle(short))).message).toBe(`entry "${ZERO_PATH}" does not match its header (size or CRC-32)`);
+		const corrupt = zipOf({ [ZERO_PATH]: new Uint8Array(100) }, 9);
 		const dataStart = 30 + u16(corrupt, 26) + u16(corrupt, 28);
 		corrupt[dataStart] = 0xff; // BTYPE 11: reserved, invalid
 		const error = await rejection(unpackBundle(corrupt));
 		expect(error.code).toBe('bad_zip');
-		expect(error.message.startsWith('entry "assets/x.bin" is not a valid deflate stream: ')).toBe(true);
+		expect(error.message.startsWith(`entry "${ZERO_PATH}" is not a valid deflate stream: `)).toBe(true);
 	});
 
 	it('deflated entries larger than one inflate chunk round-trip exactly', async () => {
 		const content = new Uint8Array(300_000).map((_, index) => (index * 7919) % 251);
-		const json = validDocJson({ sha256: await sha256Hex(content) });
-		const { files } = await unpackBundle(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: json, 'assets/a.png': content }, 9));
-		expect(files.get('assets/a.png')).toEqual(content);
+		content.set(PNG.subarray(0, 33));
+		const path = `assets/${await sha256Hex(content)}.png`;
+		const json = validDocJson({ sha256: await sha256Hex(content) }, `asset:${path}`);
+		const { files } = await unpackBundle(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: json, [path]: content }, 9));
+		expect(files.get(path)).toEqual(content);
 	}, 20_000);
 
 	function deepGroupsJson(depth: number): string {
@@ -630,14 +669,14 @@ describe('review regressions', () => {
 
 	it('packBundle with a pooled (reused) loadAsset buffer round-trips', async () => {
 		const input = docWithAssets([asset('a', 'https://x/a'), asset('b', 'https://x/b')]);
-		const pool = new Uint8Array(4);
+		const pool = fakePng('x');
 		const zip = await packBundle(input, async (entry) => {
-			pool.fill(entry.id === 'a' ? 1 : 2);
+			pool[pool.length - 1] = entry.id === 'a' ? 1 : 2;
 			return pool;
 		});
 		const { document, files } = await unpackBundle(zip);
-		expect(files.get(assetPathFromSrc(document.assets.a!.src)!)).toEqual(new Uint8Array([1, 1, 1, 1]));
-		expect(files.get(assetPathFromSrc(document.assets.b!.src)!)).toEqual(new Uint8Array([2, 2, 2, 2]));
+		expect(files.get(assetPathFromSrc(document.assets.a!.src)!)!.at(-1)).toBe(1);
+		expect(files.get(assetPathFromSrc(document.assets.b!.src)!)!.at(-1)).toBe(2);
 	});
 });
 

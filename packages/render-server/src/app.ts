@@ -9,7 +9,15 @@
  * | `DELETE /render/:id` | bearer | cancels a running job, or deletes a finished job and its output |
  * | `GET /health` | none | `{ ok: true, busy }` |
  *
- * One job per process: a POST while a job is queued or running gets 429.
+ * One job per process: a POST while a job is queued or running, or while
+ * another upload is still being read, gets 429 before its body is read.
+ * Request hardening (CF-405): the body limit is checked before the body is
+ * buffered (from `Content-Length`, or while streaming a chunked body), so at
+ * most one body of at most the limit is in memory at a time; the form may
+ * hold only `bundle` and `options`; `options` is at most
+ * {@link MAX_OPTIONS_BYTES}; job ids are server-made UUIDs, compared exactly
+ * and never echoed; error bodies carry only typed codes and messages, and
+ * untyped failures (engine, producer, FFmpeg text) go to `log` only.
  * Accepting a job discards the previous finished one (and its output file).
  */
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -21,6 +29,7 @@ import { Readable } from 'node:stream';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { RenderError } from './errors.js';
+import { errorDetail } from './ffmpeg.js';
 import { resolveLimits, type RenderLimits } from './limits.js';
 import { checkOutput, checkVariables, renderBundle, type RenderBundleInput, type RenderOutput, type RenderProgress, type RenderResult, type RenderWarning } from './render.js';
 
@@ -52,6 +61,8 @@ export interface RenderServerOptions {
 	render?: (input: RenderBundleInput) => Promise<RenderResult>;
 	/** Passed through to each render (FFmpeg paths, engine). */
 	renderDefaults?: Pick<RenderBundleInput, 'ffmpeg' | 'engine'>;
+	/** Where failure details go (the whole `cause` chain, FFmpeg stderr included); clients never see them. Default `console.error`. */
+	log?: (message: string) => void;
 }
 
 /** The server: a Hono app plus its fetch handler and a shutdown. */
@@ -71,6 +82,9 @@ interface Job extends JobInfo {
 }
 
 const MULTIPART_OVERHEAD = 1024 * 1024;
+
+/** Largest `options` form field (JSON), bytes. */
+export const MAX_OPTIONS_BYTES = 64 * 1024;
 
 /** Constant-time comparison of two secrets of any length (SHA-256 of each, then `timingSafeEqual`). */
 export function safeEqual(a: string, b: string): boolean {
@@ -96,9 +110,12 @@ function errorBody(c: Context, status: 400 | 401 | 404 | 409 | 413 | 429 | 500, 
 	return c.json({ error: { code, message } }, status);
 }
 
-/** Parse the `options` form field: `{ output, variables? }`. Throws `RenderError` `invalid_options`. */
+/** Parse the `options` form field: `{ output, variables? }`. Throws `RenderError` `invalid_options` (`limit_exceeded` above {@link MAX_OPTIONS_BYTES}). */
 function parseOptions(raw: unknown): { output: RenderOutput; variables?: Record<string, string> } {
 	if (typeof raw !== 'string') throw new RenderError('invalid_options', 'the "options" field must be a JSON string');
+	if (raw.length > MAX_OPTIONS_BYTES || Buffer.byteLength(raw) > MAX_OPTIONS_BYTES) {
+		throw new RenderError('limit_exceeded', `the "options" field is larger than ${MAX_OPTIONS_BYTES} bytes`);
+	}
 	let value: unknown;
 	try {
 		value = JSON.parse(raw);
@@ -124,6 +141,7 @@ export function createServer(options: RenderServerOptions): RenderServer {
 	const limits = resolveLimits(options.limits);
 	const workDir = options.workDir ?? join(tmpdir(), 'canvasforge-render');
 	const render = options.render ?? renderBundle;
+	const log = options.log ?? ((message: string): void => console.error(message));
 	let current: Job | undefined;
 	let reserving = false;
 
@@ -148,31 +166,37 @@ export function createServer(options: RenderServerOptions): RenderServer {
 
 	app.post(
 		'/render',
+		// The slot is taken before the body is read, so concurrent uploads (chunked ones too, which the body limit
+		// buffers) are refused at once instead of each holding up to the body limit in memory.
 		async (c, next) => {
 			if (busy()) return errorBody(c, 429, 'busy', 'a render is already running in this process');
-			await next();
+			reserving = true;
+			try {
+				await next();
+			} finally {
+				// Released on every exit: refused, failed or accepted (then the queued job keeps the process busy).
+				reserving = false;
+			}
 		},
 		bodyLimit({
 			maxSize: limits.maxBundleBytes + MULTIPART_OVERHEAD,
 			onError: (c) => errorBody(c, 413, 'limit_exceeded', `the request is larger than ${limits.maxBundleBytes} bytes plus form overhead`)
 		}),
 		async (c) => {
-			if (busy()) return errorBody(c, 429, 'busy', 'a render is already running in this process');
-			reserving = true;
 			let input: { bundle: Uint8Array; output: RenderOutput; variables?: Record<string, string> };
 			try {
 				const form = await c.req.parseBody();
+				const extra = Object.keys(form).filter((key) => key !== 'bundle' && key !== 'options');
+				if (extra.length > 0) throw new RenderError('invalid_options', 'the form may only hold the fields "bundle" and "options"');
 				const file = form.bundle;
 				if (!(file instanceof Blob)) throw new RenderError('invalid_options', 'the "bundle" field must be a file');
 				if (file.size > limits.maxBundleBytes) {
-					reserving = false;
 					return errorBody(c, 413, 'limit_exceeded', `the bundle is ${file.size} bytes (max ${limits.maxBundleBytes})`);
 				}
 				const parsed = parseOptions(form.options);
 				input = { bundle: new Uint8Array(await file.arrayBuffer()), ...parsed };
 			} catch (error) {
-				reserving = false;
-				if (error instanceof RenderError) return errorBody(c, 400, error.code, error.message);
+				if (error instanceof RenderError) return errorBody(c, error.code === 'limit_exceeded' ? 413 : 400, error.code, error.message);
 				return errorBody(c, 400, 'invalid_options', 'the body must be multipart/form-data with "bundle" and "options"');
 			}
 			const previous = current;
@@ -186,7 +210,6 @@ export function createServer(options: RenderServerOptions): RenderServer {
 				done: Promise.resolve()
 			};
 			current = job;
-			reserving = false;
 			await discard(previous);
 			job.done = (async () => {
 				job.status = 'running';
@@ -219,7 +242,10 @@ export function createServer(options: RenderServerOptions): RenderServer {
 						job.status = 'cancelled';
 					} else {
 						job.status = 'failed';
-						job.error = error instanceof RenderError ? error.toJSON() : { code: 'render_failed', message: error instanceof Error ? error.message : String(error) };
+						// Only typed errors carry a message to the client (renderBundle keeps untyped text in `cause` and
+						// replaces its own paths); anything else is internal. The details go to the log.
+						job.error = error instanceof RenderError ? error.toJSON() : { code: 'render_failed', message: 'the render failed' };
+						log(`canvasforge render ${job.id} failed (${job.error.code}): ${errorDetail(error)}`);
 					}
 				} finally {
 					job.seconds = Math.round((Date.now() - job.startedAt) / 100) / 10;
@@ -229,11 +255,14 @@ export function createServer(options: RenderServerOptions): RenderServer {
 		}
 	);
 	app.onError((error, c) => {
-		reserving = false;
-		return errorBody(c, 500, 'internal', error instanceof Error ? error.message : 'internal error');
+		log(`canvasforge render server: ${c.req.method} ${c.req.path} failed: ${errorDetail(error)}`);
+		return errorBody(c, 500, 'internal', 'internal error');
 	});
 
-	const find = (c: Context): Job | undefined => (current && current.id === c.req.param('id') ? current : undefined);
+	const find = (c: Context): Job | undefined => {
+		const id = c.req.param('id') ?? '';
+		return current && current.id === id ? current : undefined;
+	};
 
 	app.get('/render/:id', (c) => {
 		const job = find(c);
