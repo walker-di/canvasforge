@@ -36,6 +36,13 @@ const browserProvider = (webgpu = false) =>
 /** renderer-pixi tests that need WebGPU: they run in their own browser page (`renderer-pixi-gpu`). */
 const rendererGpuTests = ['packages/renderer-pixi/test/webgpu*.test.ts', 'packages/renderer-pixi/test/filters.test.ts'];
 
+/**
+ * Browser test timeout (ms). CI runs every browser project at once with software GL on a shared
+ * 4-CPU runner, where a full-Studio test can pass 15 s under load; developer machines keep 15 s so a
+ * test that is slow by itself still shows up.
+ */
+const browserTestTimeout = process.env.CI ? 30_000 : 15_000;
+
 export default defineConfig({
 	resolve: { alias },
 	test: {
@@ -64,6 +71,8 @@ export default defineConfig({
 					name: 'renderer-pixi',
 					include: ['packages/renderer-pixi/test/**/*.test.ts'],
 					exclude: [...configDefaults.exclude, ...rendererGpuTests],
+					testTimeout: browserTestTimeout,
+
 					browser: {
 						enabled: true,
 						headless: true,
@@ -81,6 +90,8 @@ export default defineConfig({
 				test: {
 					name: 'renderer-pixi-gpu',
 					include: rendererGpuTests,
+					testTimeout: browserTestTimeout,
+
 					browser: {
 						enabled: true,
 						headless: true,
@@ -97,6 +108,8 @@ export default defineConfig({
 				test: {
 					name: 'exporter-svg',
 					include: ['packages/exporter-svg/test/**/*.browser.test.ts'],
+					testTimeout: browserTestTimeout,
+
 					browser: {
 						enabled: true,
 						headless: true,
@@ -112,6 +125,8 @@ export default defineConfig({
 				test: {
 					name: 'video',
 					include: ['packages/video/test/**/*.test.ts'],
+					testTimeout: browserTestTimeout,
+
 					browser: {
 						enabled: true,
 						headless: true,
@@ -127,6 +142,8 @@ export default defineConfig({
 				test: {
 					name: 'interaction',
 					include: ['packages/interaction/test/**/*.browser.test.ts'],
+					testTimeout: browserTestTimeout,
+
 					browser: {
 						enabled: true,
 						headless: true,
@@ -141,6 +158,8 @@ export default defineConfig({
 				test: {
 					name: 'editor',
 					include: ['packages/editor/test/**/*.browser.test.ts'],
+					testTimeout: browserTestTimeout,
+
 					browser: {
 						enabled: true,
 						headless: true,
@@ -158,6 +177,8 @@ export default defineConfig({
 				test: {
 					name: 'svelte',
 					include: ['packages/svelte/test/**/*.test.ts'],
+					testTimeout: browserTestTimeout,
+
 					browser: {
 						enabled: true,
 						headless: true,
