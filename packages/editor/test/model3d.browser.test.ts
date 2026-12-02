@@ -68,14 +68,15 @@ describe('editor 3D (CF-308, browser)', () => {
 		const document = doc([scene('s', 1000, [rect('bg', { width: 128, height: 128, fill: '#ffffff' }), cubeScene()])], { width: 128, height: 128 });
 		const editor = await createEditor({ document, assets: createMemoryAssetLoader({}), fonts: { ensure: async () => {} }, resolution: 1, interactive: false });
 		editors.push(editor);
-		await vi.waitFor(() => expect(editor.renderer.model3dBridge()).not.toBeNull());
+		// The bridge loads three.js lazily: on a loaded CI runner that takes longer than waitFor's 1 s default.
+		await vi.waitFor(() => expect(editor.renderer.model3dBridge()).not.toBeNull(), { timeout: 10_000 });
 		await editor.whenIdle();
 		const blue = async (): Promise<boolean> => {
 			const pixels = await editor.renderer.readPixels();
 			const [r, g, b] = centre(pixels.pixels, pixels.width, pixels.height);
 			return b > r + 40 && g < 200;
 		};
-		await vi.waitFor(async () => expect(await blue()).toBe(true));
+		await vi.waitFor(async () => expect(await blue()).toBe(true), { timeout: 10_000 });
 		const bridge = editor.renderer.model3dBridge() as Model3dBridgeApi;
 		const lose = bridge.renderer.getContext().getExtension('WEBGL_lose_context')!;
 		lose.loseContext();

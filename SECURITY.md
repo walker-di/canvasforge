@@ -45,6 +45,6 @@ All limits are listed in the READMEs of [`@canvasforge/core`](packages/core/READ
 ## Known gaps
 
 - Chrome in the render server has no network block of its own. HyperFrames 0.9.107 has no hook for a CSP or host-resolver rules, so the server relies on the checks above to keep every reference inside the project. Deployments should also run the container without internet access. The Cloudflare worker (CF-406) will do this with `enableInternet: false`.
-- The FFmpeg and FFprobe input guard (`-protocol_whitelist file` plus the forced demuxer: `-f mov`, `matroska`, `mp3`, `wav` or `ogg`) and the `-t` cut are tested only with a fake FFmpeg so far. No real FFmpeg or FFprobe has run with them yet: the next `render-server-docker` CI job is the first place they will (its Studio demo transcodes a video, probes audio and converts a JPEG still).
+- The FFmpeg and FFprobe input guard (`-protocol_whitelist file` plus the forced demuxer) has run with real FFmpeg and FFprobe only for WebM (`-f matroska`: the Studio demo's video and music in the `render-server-docker` CI job). The `mov`, `mp3`, `wav` and `ogg` demuxers and the `-t` cut for a video without a probed duration are tested only with a fake FFmpeg so far.
 - Animated GIFs are checked by their canvas size, not by their frame count.
 - OBJ models are loaded without their `mtllib` material files, so the references in those files are never fetched.

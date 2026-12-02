@@ -46,10 +46,11 @@ const rendererGpuTests = ['packages/renderer-pixi/test/webgpu*.test.ts', 'packag
 
 /**
  * Browser test timeout (ms). CI runs every browser project at once with software GL on a shared
- * 4-CPU runner, where a full-Studio test can pass 15 s under load; developer machines keep 15 s so a
- * test that is slow by itself still shows up.
+ * 4-CPU runner, where a full-Studio test can pass 30 s under load (Vitest also gives each locator
+ * action only the test's remaining time); developer machines keep 15 s so a test that is slow by
+ * itself still shows up.
  */
-const browserTestTimeout = process.env.CI ? 30_000 : 15_000;
+const browserTestTimeout = process.env.CI ? 60_000 : 15_000;
 
 export default defineConfig({
 	resolve: { alias },
