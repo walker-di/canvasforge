@@ -18,7 +18,7 @@ import {
 } from '../schema.js';
 import { proceduralParamIssues } from '../procedural/params.js';
 import { normalizeRecolorMap, normalizeSvgColor } from '../svg/colors.js';
-import type { Animatable, AssetRef, AudioClip, AudioNode, AudioTrack, CFDocument, Easing, EffectRef, Filter, GroupNode, ImageNode, Keyframe, Layer, Node, NodeTransform, Scene, SvgNode, VideoNode } from '../types.js';
+import type { Animatable, AssetRef, AudioClip, AudioNode, AudioTrack, CFDocument, Easing, EffectRef, Filter, GroupNode, ImageNode, Keyframe, Layer, Model3dNode, Node, NodeTransform, Scene, SvgNode, VideoNode } from '../types.js';
 import { findLayer, findNode, findScene, iterateNodes, type NodeLocation } from './find.js';
 import { cloneJson, createId, remapNodeIds } from './ids.js';
 import type { CFDraft, DocumentStore } from './store.js';
@@ -1750,9 +1750,50 @@ export function addAudio(store: DocumentStore, parent: NodeParent, audio: { read
 	return addMediaNode(store, parent, asset, node, 'add-audio', index);
 }
 
-function addMediaNode(store: DocumentStore, parent: NodeParent, asset: AssetRef, node: ImageNode | VideoNode | AudioNode, label: 'add-image' | 'add-video' | 'add-audio', index?: number): string {
+/**
+ * Add a 3D element (CF-308) in ONE transaction labelled `add-model3d`: a
+ * primitive (`node.source.kind === 'primitive'`, no asset), or a model file
+ * (`source.kind === 'asset'`) together with its `model3d` asset, with the
+ * asset reuse and refusal rules of {@link addImage}.
+ * @param index Position in the parent's children (default on top).
+ * @returns The node id.
+ * @throws CommandError `not_found` (scene, layer, group) or `invalid` (not a
+ * model3d node, an asset source without its model3d asset or with another
+ * asset id, an asset for a primitive, asset id used by other content, node id
+ * in use, schema issues, bad index).
+ */
+export function addModel3d(store: DocumentStore, parent: NodeParent, model: { readonly asset?: AssetRef | undefined; readonly node: Model3dNode }, index?: number): string {
+	const { asset, node } = model;
+	if (node.type !== 'model3d') fail('invalid', 'addModel3d needs a model3d node');
+	if (node.source.kind === 'primitive') {
+		if (asset !== undefined) fail('invalid', 'a primitive 3D element takes no asset');
+		const doc = store.get();
+		const target = resolveParent(doc, parent);
+		const at = index ?? target.children.length;
+		checkIndex(at, target.children.length, 'node index');
+		claimNodes(collectIds(doc), [node], target.childDepth);
+		checkIssues(nodeIssues(node), 'model3d node');
+		const value = cloneJson(node);
+		store.transact('add-model3d', (draft) => {
+			draftChildren(draftDoc(draft), target).splice(at, 0, value);
+		});
+		return value.id;
+	}
+	if (!asset || asset.kind !== 'model3d') fail('invalid', 'addModel3d needs a model3d asset for a model file');
+	return addMediaNode(store, parent, asset as AssetRef, node, 'add-model3d', index);
+}
+
+function addMediaNode(
+	store: DocumentStore,
+	parent: NodeParent,
+	asset: AssetRef,
+	node: ImageNode | VideoNode | AudioNode | Model3dNode,
+	label: 'add-image' | 'add-video' | 'add-audio' | 'add-model3d',
+	index?: number
+): string {
 	const kind = asset.kind;
-	if (node.assetId !== asset.id) fail('invalid', `node asset "${String(node.assetId)}" is not the added asset "${asset.id}"`);
+	const nodeAssetId = node.type === 'model3d' ? (node.source.kind === 'asset' ? node.source.assetId : undefined) : node.assetId;
+	if (nodeAssetId !== asset.id) fail('invalid', `node asset "${String(nodeAssetId)}" is not the added asset "${asset.id}"`);
 	if (typeof asset.src !== 'string' || asset.src.length === 0) fail('invalid', `the ${kind} asset has no src`);
 	const doc = store.get();
 	const existing = doc.assets[asset.id];

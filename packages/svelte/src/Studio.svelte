@@ -264,6 +264,7 @@ to undo/redo (always with `history: 'external'`).
 	/** What an unnamed element is called in the status line: the kind of a procedural element, else its type. */
 	function typeName(node: Node): string {
 		if (node.type === 'procedural') return m.proceduralPresets[node.preset] ?? m.nodeTypes.procedural;
+		if (node.type === 'model3d' && node.source.kind === 'primitive') return m.elementKinds[node.source.shape];
 		return m.nodeTypes[node.type];
 	}
 

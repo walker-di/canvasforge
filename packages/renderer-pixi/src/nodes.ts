@@ -19,6 +19,7 @@ import {
 	type CFDocument,
 	type Filter as DocFilter,
 	type ImageNode,
+	type Model3dNode,
 	type Node,
 	type NodeState,
 	type Paint,
@@ -154,6 +155,26 @@ export interface NodeEntry {
 	video?: VideoDisplay;
 	/** Procedural node display (CF-307): its Graphics, redrawn whenever the time changes. */
 	procedural?: ProceduralDisplay;
+	/** 3D node display (CF-308): the sprite over the bridge's last frame, or the placeholder. */
+	model3d?: Model3dDisplay;
+}
+
+/**
+ * The drawn state of a model3d node (CF-308): a sprite stretched over the
+ * node box showing the 3D bridge's last `ImageBitmap` (owned here and closed
+ * when replaced or released) through one Pixi `ImageSource`, re-uploaded only
+ * when a new frame arrives, or the placeholder while there is none.
+ */
+export interface Model3dDisplay {
+	sprite: Sprite;
+	placeholder: Graphics;
+	source: ImageSource | undefined;
+	bitmap: ImageBitmap | undefined;
+	/** What the shown frame was drawn for (node object, time, size); `undefined` when nothing is shown. */
+	drawnNode: Node | undefined;
+	drawnMs: number;
+	drawnWidth: number;
+	drawnHeight: number;
 }
 
 /**
@@ -608,6 +629,97 @@ export function updateVideoDisplay(entry: NodeEntry, frame: VideoFrame | undefin
 	video.placeholder.visible = false;
 }
 
+function buildModel3d(node: Model3dNode, entry: NodeEntry): void {
+	const placeholderRect = placeholder(node.width, node.height);
+	const sprite = new Sprite(Texture.EMPTY);
+	sprite.visible = false;
+	entry.container.addChild(placeholderRect, sprite);
+	const display: Model3dDisplay = { sprite, placeholder: placeholderRect, source: undefined, bitmap: undefined, drawnNode: undefined, drawnMs: Number.NaN, drawnWidth: 0, drawnHeight: 0 };
+	entry.model3d = display;
+	entry.owned.push({ destroy: () => releaseModel3dTexture(display) });
+}
+
+/** Drop the frame of a 3D display (closing its bitmap and texture source) and show the placeholder. */
+export function releaseModel3dTexture(display: Model3dDisplay): void {
+	if (!display.sprite.destroyed) {
+		display.sprite.texture = Texture.EMPTY;
+		display.sprite.visible = false;
+	}
+	if (!display.placeholder.destroyed) display.placeholder.visible = true;
+	const texture = display.source ? textureOfSource.get(display.source) : undefined;
+	texture?.destroy(false);
+	display.source?.destroy();
+	display.bitmap?.close();
+	display.source = undefined;
+	display.bitmap = undefined;
+	display.drawnNode = undefined;
+	display.drawnMs = Number.NaN;
+	display.drawnWidth = 0;
+	display.drawnHeight = 0;
+}
+
+/** The full-frame texture over each 3D display's source (destroyed with the source). */
+const textureOfSource = new WeakMap<ImageSource, Texture>();
+
+/**
+ * Whether a 3D display must ask the bridge for a new frame: nothing shown
+ * yet, or the node object (any edit), the scene time or the pixel size
+ * changed since the shown frame.
+ */
+export function model3dNeedsDraw(display: Model3dDisplay, node: Node, localMs: number, width: number, height: number): boolean {
+	return display.bitmap === undefined || display.drawnNode !== node || display.drawnMs !== localMs || display.drawnWidth !== width || display.drawnHeight !== height;
+}
+
+/**
+ * Show a new 3D frame (`bitmap`, owned from here on) on a model3d display,
+ * stretched over the node box, or the placeholder when it is `undefined`.
+ * The previous bitmap is closed; the texture source is reused (re-uploaded)
+ * while the frame size stays the same and replaced when it changes.
+ */
+export function updateModel3dDisplay(entry: NodeEntry, bitmap: ImageBitmap | undefined, localMs: number): void {
+	const display = entry.model3d;
+	if (!display) {
+		bitmap?.close();
+		return;
+	}
+	const node = entry.node as Model3dNode;
+	if (!bitmap || !(bitmap.width > 0 && bitmap.height > 0)) {
+		bitmap?.close();
+		releaseModel3dTexture(display);
+		return;
+	}
+	const previous = display.bitmap;
+	if (display.source && (display.source.pixelWidth !== bitmap.width || display.source.pixelHeight !== bitmap.height)) {
+		// A new size gets a new source and texture: resizing a source updates its texture's frame
+		// but not its `orig` size, which `setSize` scales by, so the sprite would show a corner of
+		// the frame magnified (a stage frame at one resolution, then a scaled export, CF-308).
+		const stale = display.source;
+		display.sprite.texture = Texture.EMPTY;
+		textureOfSource.get(stale)?.destroy(false);
+		stale.destroy();
+		display.source = undefined;
+	}
+	if (!display.source) {
+		display.source = new ImageSource({ resource: bitmap, label: `model3d:${node.id}` });
+		const texture = new Texture({ source: display.source });
+		textureOfSource.set(display.source, texture);
+		display.sprite.texture = texture;
+	} else {
+		display.source.resource = bitmap;
+		display.source.update();
+	}
+	previous?.close();
+	display.bitmap = bitmap;
+	display.drawnNode = node;
+	display.drawnMs = localMs;
+	display.drawnWidth = bitmap.width;
+	display.drawnHeight = bitmap.height;
+	display.sprite.position.set(0, 0);
+	display.sprite.setSize(node.width, node.height);
+	display.sprite.visible = true;
+	display.placeholder.visible = false;
+}
+
 function buildSvg(node: SvgNode, entry: NodeEntry, context: BuildContext): void {
 	entry.assetId = node.assetId;
 	const xml = context.assets.getSvg(node.assetId);
@@ -722,7 +834,7 @@ function buildContent(node: Node, entry: NodeEntry, context: BuildContext): void
 			buildProcedural(node, entry, context.textResolution);
 			return;
 		case 'model3d':
-			entry.container.addChild(placeholder(node.width, node.height));
+			buildModel3d(node, entry);
 			return;
 		case 'audio':
 			return;
@@ -740,7 +852,8 @@ function buildContent(node: Node, entry: NodeEntry, context: BuildContext): void
  * the video provider's frame (`updateVideoDisplay`, per frame), the
  * placeholder rect without one; procedural -> a `Graphics` redrawn from core
  * `proceduralPrimitives` per frame (`drawProcedural`, CF-307); model3d -> a
- * placeholder rect; audio -> nothing. Missing or failed
+ * sprite over the 3D bridge's frame (`updateModel3dDisplay`, CF-308), the
+ * placeholder rect without one; audio -> nothing. Missing or failed
  * assets draw the placeholder. Masks are linked later by the renderer.
  */
 export function buildNode(node: Node, context: BuildContext, parent?: NodeEntry): NodeEntry {

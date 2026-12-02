@@ -7,7 +7,7 @@ export type TransitionKind = Transition['kind'];
 export type NodeKind = Node['type'];
 
 /** Kinds of the Elements panel's buttons (the editor's `ElementKind` plus `svg`). */
-export type ElementKind = 'rect' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'chart' | 'particles' | 'spectrum' | 'svg';
+export type ElementKind = 'rect' | 'ellipse' | 'polygon' | 'star' | 'line' | 'arrow' | 'text' | 'chart' | 'particles' | 'spectrum' | 'cube' | 'torus' | 'crystal' | 'mockup' | 'svg';
 
 /** Every documented procedural parameter name (core `PROCEDURAL_PARAMS`, all presets; CF-307). */
 export type ProceduralParamName =
@@ -326,6 +326,74 @@ export interface Messages {
 	audioErrorUnsupported: string;
 	/** Audio insert error: the file is damaged. */
 	audioErrorDecode: string;
+	/** Elements button: pick a GLB, glTF or OBJ file to insert as a 3D model (CF-308). */
+	insertModel3d: string;
+	/** `aria-label` of the 3D model button. */
+	insertModel3dLabel: string;
+	/** Description of the 3D model button: accepted formats and the size limit (`{maxMb}`). */
+	model3dLimits: string;
+	/** 3D model insert error: the file is over the size limit (`{maxMb}`). */
+	model3dErrorTooLarge: string;
+	/** 3D model insert error: not a GLB, glTF or OBJ file, or 3D is off. */
+	model3dErrorUnsupported: string;
+	/** 3D model insert error: more triangles than allowed. */
+	model3dErrorTooComplex: string;
+	/** 3D model insert error: a glTF that refers to files outside itself. */
+	model3dErrorExternal: string;
+	/** 3D model insert error: a compressed (Draco / KTX2) model without its decoder. */
+	model3dErrorDecoder: string;
+	/** 3D model insert error: the file is damaged. */
+	model3dErrorDecode: string;
+	/** Inspector 3D: the model file is damaged or cannot be read (bridge code `parse`). */
+	model3dErrorDamaged: string;
+	/** Inspector 3D: the node's model file is not in the document (bridge code `missing_asset`). */
+	model3dErrorMissingAsset: string;
+	/** Inspector 3D: the model file's bytes could not be loaded (bridge code `load`). */
+	model3dErrorLoad: string;
+	/** 3D import warning: more than 200,000 triangles (renderer-3d `WARN_MODEL3D_TRIANGLES`). */
+	model3dWarnManyTriangles: string;
+	/** 3D import warning: textures larger than `{maxPx}` px were scaled down. */
+	model3dWarnTextureDownscaled: string;
+	/** 3D import warning: compressed textures larger than `{maxPx}` px could not be scaled down. */
+	model3dWarnCompressedTexture: string;
+	/** 3D warning: the chosen animation clip is not in the model (drawn in its rest pose). */
+	model3dWarnClipMissing: string;
+	/** Inspector: title of the 3D section (CF-308). */
+	model3dSection: string;
+	/** Inspector 3D: what the element draws (a primitive's name or the model file). */
+	fieldModelSource: string;
+	fieldRotX: string;
+	fieldRotY: string;
+	fieldRotZ: string;
+	/** Inspector 3D: axis of the auto-spin. */
+	fieldSpinAxis: string;
+	/** Inspector 3D: auto-spin speed in degrees per second (0: no spin). */
+	fieldSpinSpeed: string;
+	axisX: string;
+	axisY: string;
+	axisZ: string;
+	/** Inspector 3D: camera field of view (degrees). */
+	fieldFov: string;
+	/** Inspector 3D: camera distance from the model. */
+	fieldCameraDistance: string;
+	/** Inspector 3D: lighting (environment). */
+	fieldEnvironment: string;
+	environmentRoom: string;
+	environmentNone: string;
+	/** Inspector 3D: checkbox that overrides the model's colours with one colour. */
+	fieldMaterialColorOn: string;
+	fieldMaterialColor: string;
+	fieldMetalness: string;
+	fieldRoughness: string;
+	fieldWireframe: string;
+	/** Inspector 3D: the glTF animation clip played by scene time. */
+	fieldClip: string;
+	/** Inspector 3D: clip option for the model's first clip. */
+	clipFirst: string;
+	/** Inspector 3D: the model file is still loading. */
+	model3dLoading: string;
+	/** Inspector 3D: the model cannot be drawn. Placeholder: `{error}` (a localized reason by error code). */
+	model3dFailed: string;
 	/** Status after a failed insert without a message of its own. Placeholder: `{error}`. */
 	insertFailed: string;
 	/** Heading of the Layers panel and `aria-label` of its tree. */
@@ -1131,6 +1199,46 @@ export const en: Messages = Object.freeze({
 	audioErrorTooLongSeconds: 'The audio could not be inserted: it is longer than {maxSeconds} seconds.',
 	audioErrorUnsupported: 'The audio could not be inserted: use a WAV, MP3, Ogg, WebM or M4A file this browser can play.',
 	audioErrorDecode: 'The audio could not be inserted: the file is damaged or cannot be read.',
+	insertModel3d: '3D model',
+	insertModel3dLabel: 'Insert a 3D model from a file',
+	model3dLimits: 'GLB, single-file glTF or OBJ, up to {maxMb} MB.',
+	model3dErrorTooLarge: 'The 3D model is larger than {maxMb} MB.',
+	model3dErrorUnsupported: 'This file is not a GLB, glTF or OBJ model, or 3D is not available.',
+	model3dErrorTooComplex: 'The 3D model has too many triangles (500,000 at most).',
+	model3dErrorExternal: 'The glTF refers to files outside itself. Use a .glb or a .gltf with embedded data.',
+	model3dErrorDecoder: 'The 3D model is compressed (Draco or KTX2) and no decoder is set up.',
+	model3dErrorDecode: 'The 3D model could not be inserted: the file is damaged or cannot be read.',
+	model3dErrorDamaged: 'The 3D model file is damaged or cannot be read.',
+	model3dErrorMissingAsset: 'The 3D model file is missing from the document.',
+	model3dErrorLoad: 'The 3D model file could not be loaded.',
+	model3dWarnManyTriangles: 'The 3D model has more than 200,000 triangles and may draw slowly.',
+	model3dWarnTextureDownscaled: 'Textures larger than {maxPx} px were scaled down.',
+	model3dWarnCompressedTexture: 'Compressed textures larger than {maxPx} px could not be scaled down and may use a lot of memory.',
+	model3dWarnClipMissing: 'The chosen animation clip is not in the model; it is shown in its rest pose.',
+	model3dSection: '3D',
+	fieldModelSource: 'Model',
+	fieldRotX: 'Rotation X (°)',
+	fieldRotY: 'Rotation Y (°)',
+	fieldRotZ: 'Rotation Z (°)',
+	fieldSpinAxis: 'Spin axis',
+	fieldSpinSpeed: 'Spin (°/s)',
+	axisX: 'X',
+	axisY: 'Y',
+	axisZ: 'Z',
+	fieldFov: 'Field of view (°)',
+	fieldCameraDistance: 'Camera distance',
+	fieldEnvironment: 'Lighting',
+	environmentRoom: 'Room',
+	environmentNone: 'Plain lights',
+	fieldMaterialColorOn: 'Override colour',
+	fieldMaterialColor: 'Colour',
+	fieldMetalness: 'Metalness',
+	fieldRoughness: 'Roughness',
+	fieldWireframe: 'Wireframe',
+	fieldClip: 'Animation',
+	clipFirst: 'First clip',
+	model3dLoading: 'Loading the model…',
+	model3dFailed: 'This model cannot be drawn. {error}',
 	insertFailed: 'Nothing was inserted: {error}',
 	layersPanel: 'Layers',
 	layersHelp: 'Up and Down move between items, Right and Left open or close a group, Enter or Space selects, Shift or Ctrl adds to the selection, F2 renames, Alt with Up or Down moves an item forward or back, Alt with Right or Left moves it into the group above or out of its group, Delete removes it.',
@@ -1360,7 +1468,7 @@ export const en: Messages = Object.freeze({
 	variableOpacity: '{label}: opacity (%)',
 	placeholderField: 'Placeholder',
 	variableTypes: Object.freeze({ text: 'Text', image: 'Image', color: 'Colour' }),
-	elementKinds: Object.freeze({ rect: 'Rectangle', ellipse: 'Ellipse', polygon: 'Polygon', star: 'Star', line: 'Line', arrow: 'Arrow', text: 'Text', chart: 'Chart', particles: 'Particles', spectrum: 'Spectrum', svg: 'SVG' }),
+	elementKinds: Object.freeze({ rect: 'Rectangle', ellipse: 'Ellipse', polygon: 'Polygon', star: 'Star', line: 'Line', arrow: 'Arrow', text: 'Text', chart: 'Chart', particles: 'Particles', spectrum: 'Spectrum', cube: 'Cube', torus: 'Torus', crystal: 'Crystal', mockup: 'Mockup', svg: 'SVG' }),
 	blendModes: Object.freeze({ normal: 'Normal', multiply: 'Multiply', screen: 'Screen', add: 'Add', overlay: 'Overlay' }),
 	filterNames: Object.freeze({ blur: 'Blur', color: 'Colour adjustment', color_matrix: 'Colour matrix', drop_shadow: 'Drop shadow', chroma_key: 'Chroma key' }),
 	timeline: 'Timeline',
@@ -1679,6 +1787,46 @@ export const ja: Messages = Object.freeze({
 	audioErrorTooLongSeconds: '音声を挿入できませんでした: {maxSeconds} 秒を超えています。',
 	audioErrorUnsupported: '音声を挿入できませんでした: このブラウザで再生できる WAV・MP3・Ogg・WebM・M4A ファイルを使ってください。',
 	audioErrorDecode: '音声を挿入できませんでした: ファイルが壊れているか読み込めません。',
+	insertModel3d: '3D モデル',
+	insertModel3dLabel: 'ファイルから 3D モデルを挿入',
+	model3dLimits: 'GLB、単一ファイルの glTF、OBJ、{maxMb} MB まで。',
+	model3dErrorTooLarge: '3D モデルが {maxMb} MB を超えています。',
+	model3dErrorUnsupported: 'GLB・glTF・OBJ のモデルではないか、3D が使えません。',
+	model3dErrorTooComplex: '3D モデルの三角形が多すぎます (最大 500,000)。',
+	model3dErrorExternal: 'glTF が外部ファイルを参照しています。.glb かデータ埋め込みの .gltf を使ってください。',
+	model3dErrorDecoder: '3D モデルが圧縮 (Draco・KTX2) されていて、デコーダーが設定されていません。',
+	model3dErrorDecode: '3D モデルを挿入できませんでした: ファイルが壊れているか読み込めません。',
+	model3dErrorDamaged: '3D モデルのファイルが壊れているか読み込めません。',
+	model3dErrorMissingAsset: '3D モデルのファイルがドキュメントにありません。',
+	model3dErrorLoad: '3D モデルのファイルを読み込めませんでした。',
+	model3dWarnManyTriangles: '3D モデルの三角形が 200,000 を超えているため、描画が遅くなることがあります。',
+	model3dWarnTextureDownscaled: '{maxPx} px を超えるテクスチャを縮小しました。',
+	model3dWarnCompressedTexture: '{maxPx} px を超える圧縮テクスチャは縮小できないため、メモリを多く使うことがあります。',
+	model3dWarnClipMissing: '選んだアニメーションクリップがモデルにないため、基本の姿勢で表示しています。',
+	model3dSection: '3D',
+	fieldModelSource: 'モデル',
+	fieldRotX: '回転 X (°)',
+	fieldRotY: '回転 Y (°)',
+	fieldRotZ: '回転 Z (°)',
+	fieldSpinAxis: '自動回転の軸',
+	fieldSpinSpeed: '自動回転 (°/秒)',
+	axisX: 'X',
+	axisY: 'Y',
+	axisZ: 'Z',
+	fieldFov: '画角 (°)',
+	fieldCameraDistance: 'カメラ距離',
+	fieldEnvironment: 'ライティング',
+	environmentRoom: 'ルーム',
+	environmentNone: 'シンプルなライト',
+	fieldMaterialColorOn: '色を上書き',
+	fieldMaterialColor: '色',
+	fieldMetalness: 'メタリック',
+	fieldRoughness: 'ラフネス',
+	fieldWireframe: 'ワイヤーフレーム',
+	fieldClip: 'アニメーション',
+	clipFirst: '最初のクリップ',
+	model3dLoading: 'モデルを読み込み中…',
+	model3dFailed: 'このモデルは描画できません。{error}',
 	insertFailed: '挿入できませんでした: {error}',
 	layersPanel: 'レイヤー',
 	layersHelp: '上下キーで項目を移動、左右キーでグループを開閉、Enter または Space で選択、Shift または Ctrl で選択に追加、F2 で名前を変更、Alt と上下キーで前面・背面へ移動、Alt と左右キーで上のグループに入れる・グループから出す、Delete で削除します。',
@@ -1908,7 +2056,7 @@ export const ja: Messages = Object.freeze({
 	variableOpacity: '{label}：不透明度（%）',
 	placeholderField: 'プレースホルダー',
 	variableTypes: Object.freeze({ text: 'テキスト', image: '画像', color: '色' }),
-	elementKinds: Object.freeze({ rect: '長方形', ellipse: '楕円', polygon: '多角形', star: '星', line: '線', arrow: '矢印', text: 'テキスト', chart: 'グラフ', particles: 'パーティクル', spectrum: 'スペクトラム', svg: 'SVG' }),
+	elementKinds: Object.freeze({ rect: '長方形', ellipse: '楕円', polygon: '多角形', star: '星', line: '線', arrow: '矢印', text: 'テキスト', chart: 'グラフ', particles: 'パーティクル', spectrum: 'スペクトラム', cube: '立方体', torus: 'トーラス', crystal: 'クリスタル', mockup: 'モックアップ', svg: 'SVG' }),
 	blendModes: Object.freeze({ normal: '通常', multiply: '乗算', screen: 'スクリーン', add: '加算', overlay: 'オーバーレイ' }),
 	filterNames: Object.freeze({ blur: 'ぼかし', color: '色調補正', color_matrix: 'カラーマトリクス', drop_shadow: 'ドロップシャドウ', chroma_key: 'クロマキー' }),
 	timeline: 'タイムライン',
@@ -2227,6 +2375,46 @@ export const ptBR: Messages = Object.freeze({
 	audioErrorTooLongSeconds: 'Não foi possível inserir o áudio: ele tem mais de {maxSeconds} segundos.',
 	audioErrorUnsupported: 'Não foi possível inserir o áudio: use um arquivo WAV, MP3, Ogg, WebM ou M4A que este navegador reproduza.',
 	audioErrorDecode: 'Não foi possível inserir o áudio: o arquivo está danificado ou não pode ser lido.',
+	insertModel3d: 'Modelo 3D',
+	insertModel3dLabel: 'Inserir modelo 3D de um arquivo',
+	model3dLimits: 'GLB, glTF de arquivo único ou OBJ, até {maxMb} MB.',
+	model3dErrorTooLarge: 'O modelo 3D tem mais de {maxMb} MB.',
+	model3dErrorUnsupported: 'Este arquivo não é um modelo GLB, glTF ou OBJ, ou o 3D não está disponível.',
+	model3dErrorTooComplex: 'O modelo 3D tem triângulos demais (no máximo 500.000).',
+	model3dErrorExternal: 'O glTF se refere a arquivos externos. Use um .glb ou um .gltf com os dados embutidos.',
+	model3dErrorDecoder: 'O modelo 3D está comprimido (Draco ou KTX2) e nenhum decodificador foi configurado.',
+	model3dErrorDecode: 'Não foi possível inserir o modelo 3D: o arquivo está danificado ou não pode ser lido.',
+	model3dErrorDamaged: 'O arquivo do modelo 3D está danificado ou não pode ser lido.',
+	model3dErrorMissingAsset: 'O arquivo do modelo 3D não está no documento.',
+	model3dErrorLoad: 'Não foi possível carregar o arquivo do modelo 3D.',
+	model3dWarnManyTriangles: 'O modelo 3D tem mais de 200.000 triângulos e pode ficar lento para desenhar.',
+	model3dWarnTextureDownscaled: 'Texturas maiores que {maxPx} px foram reduzidas.',
+	model3dWarnCompressedTexture: 'Texturas comprimidas maiores que {maxPx} px não puderam ser reduzidas e podem usar muita memória.',
+	model3dWarnClipMissing: 'O clipe de animação escolhido não está no modelo; ele aparece na pose de repouso.',
+	model3dSection: '3D',
+	fieldModelSource: 'Modelo',
+	fieldRotX: 'Rotação X (°)',
+	fieldRotY: 'Rotação Y (°)',
+	fieldRotZ: 'Rotação Z (°)',
+	fieldSpinAxis: 'Eixo do giro',
+	fieldSpinSpeed: 'Giro (°/s)',
+	axisX: 'X',
+	axisY: 'Y',
+	axisZ: 'Z',
+	fieldFov: 'Campo de visão (°)',
+	fieldCameraDistance: 'Distância da câmera',
+	fieldEnvironment: 'Iluminação',
+	environmentRoom: 'Sala',
+	environmentNone: 'Luzes simples',
+	fieldMaterialColorOn: 'Substituir cor',
+	fieldMaterialColor: 'Cor',
+	fieldMetalness: 'Metalicidade',
+	fieldRoughness: 'Rugosidade',
+	fieldWireframe: 'Aramado',
+	fieldClip: 'Animação',
+	clipFirst: 'Primeiro clipe',
+	model3dLoading: 'Carregando o modelo…',
+	model3dFailed: 'Este modelo não pode ser desenhado. {error}',
 	insertFailed: 'Nada foi inserido: {error}',
 	layersPanel: 'Camadas',
 	layersHelp: 'As setas para cima e para baixo percorrem os itens, direita e esquerda abrem ou fecham um grupo, Enter ou Espaço seleciona, Shift ou Ctrl adiciona à seleção, F2 renomeia, Alt com cima ou baixo move o item para frente ou para trás, Alt com direita ou esquerda o coloca no grupo acima ou o tira do grupo, Delete o remove.',
@@ -2456,7 +2644,7 @@ export const ptBR: Messages = Object.freeze({
 	variableOpacity: '{label}: opacidade (%)',
 	placeholderField: 'Marcador',
 	variableTypes: Object.freeze({ text: 'Texto', image: 'Imagem', color: 'Cor' }),
-	elementKinds: Object.freeze({ rect: 'Retângulo', ellipse: 'Elipse', polygon: 'Polígono', star: 'Estrela', line: 'Linha', arrow: 'Seta', text: 'Texto', chart: 'Gráfico', particles: 'Partículas', spectrum: 'Espectro', svg: 'SVG' }),
+	elementKinds: Object.freeze({ rect: 'Retângulo', ellipse: 'Elipse', polygon: 'Polígono', star: 'Estrela', line: 'Linha', arrow: 'Seta', text: 'Texto', chart: 'Gráfico', particles: 'Partículas', spectrum: 'Espectro', cube: 'Cubo', torus: 'Toro', crystal: 'Cristal', mockup: 'Mockup', svg: 'SVG' }),
 	blendModes: Object.freeze({ normal: 'Normal', multiply: 'Multiplicação', screen: 'Tela', add: 'Adição', overlay: 'Sobreposição' }),
 	filterNames: Object.freeze({ blur: 'Desfoque', color: 'Ajuste de cor', color_matrix: 'Matriz de cor', drop_shadow: 'Sombra projetada', chroma_key: 'Chroma key' }),
 	timeline: 'Linha do tempo',

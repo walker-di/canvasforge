@@ -1,0 +1,33 @@
+{
+  "name": "@canvasforge/renderer-3d",
+  "version": "0.0.0",
+  "description": "CanvasForge 3D bridge: model3d nodes (primitives, glTF/GLB, OBJ) drawn by one shared Three.js renderer for renderer-pixi.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/renderer-3d"
+  },
+  "dependencies": {
+    "@canvasforge/core": "workspace:*",
+    "@canvasforge/renderer-pixi": "workspace:*"
+  },
+  "peerDependencies": {
+    "three": ">=0.185.0 <0.190.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "three": "0.187.0"
+  }
+}

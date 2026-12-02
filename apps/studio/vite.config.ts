@@ -22,6 +22,8 @@ export default defineConfig({
 			{ find: /^@canvasforge\/editor$/, replacement: source('editor') },
 			// Loaded by the editor with a dynamic import (CF-303): it and mediabunny become a chunk of their own.
 			{ find: /^@canvasforge\/video$/, replacement: source('video') },
+			// Loaded by the editor with a dynamic import for documents with 3D (CF-308): it and Three become chunks of their own.
+			{ find: /^@canvasforge\/renderer-3d$/, replacement: source('renderer-3d') },
 			{ find: /^@canvasforge\/exporter-svg$/, replacement: source('exporter-svg') },
 			{ find: /^@canvasforge\/svelte$/, replacement: source('svelte') }
 		]

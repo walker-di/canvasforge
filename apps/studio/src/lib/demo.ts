@@ -19,6 +19,9 @@ export const DEMO_AUDIO_ASSET = 'demo-audio';
 /** Duration of the demo music bed: the whole demo (six 3-second scenes and three 2-second ones). */
 export const DEMO_AUDIO_DURATION_MS = 24000;
 
+/** Asset id of the demo 3D model (CF-308): `demo-model.glb`, made by `scripts/gen-demo-model.ts`; the page gives its URL to the asset loader. */
+export const DEMO_MODEL_ASSET = 'demo-model';
+
 /** Asset id of the vector SVG icon (inline markup, drawn as vector shapes). */
 export const DEMO_ICON_ASSET = 'demo-svg-icon';
 /** Asset id of the SVG badge with text and a filter (inline markup, drawn as a texture). */
@@ -182,6 +185,7 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 				durationMs: DEMO_VIDEO_DURATION_MS,
 				hasAudio: false
 			},
+			[DEMO_MODEL_ASSET]: { id: DEMO_MODEL_ASSET, kind: 'model3d', src: 'asset:demo-model.glb', mime: 'model/gltf-binary' },
 			[DEMO_AUDIO_ASSET]: {
 				id: DEMO_AUDIO_ASSET,
 				kind: 'audio',
@@ -437,11 +441,65 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 				'Depth',
 				'#3b2f12',
 				[
-					shape('depth-back', 'rect', 760, 170, 300, 200, { fill: '#6b5420', cornerRadius: 20 }),
-					shape('depth-middle', 'rect', 820, 230, 300, 200, { fill: '#b8862b', cornerRadius: 20 }),
-					shape('depth-front', 'rect', 880, 290, 300, 200, { fill: '#ffd166', cornerRadius: 20 }),
-					text('depth-title', '3D transitions', 140, 200, 600, 72, 700, '#ffffff'),
-					text('depth-list', 'Cube, flip and door: two scenes as cards in perspective, no 3D library', 140, 320, 560, 30, 400, '#f2e3bd')
+					// CF-308, back to front: a 2D card, the demo video, a spinning 3D torus, a 2D card over it and
+					// the animated glTF gem on top, so 2D, video and 3D share one z-order.
+					shape('depth-back', 'rect', 700, 110, 300, 200, { fill: '#6b5420', cornerRadius: 20 }),
+					{
+						id: 'depth-video',
+						name: 'Depth clip',
+						type: 'video',
+						visible: true,
+						locked: false,
+						transform: at(760, 150),
+						opacity: 1,
+						assetId: DEMO_VIDEO_ASSET,
+						width: 336,
+						height: 189,
+						trimInMs: 0,
+						playbackRate: 1,
+						loop: true,
+						volume: 1,
+						muted: true
+					},
+					{
+						id: 'depth-torus',
+						name: 'Torus',
+						type: 'model3d',
+						visible: true,
+						locked: false,
+						transform: at(840, 220),
+						opacity: 1,
+						width: 280,
+						height: 280,
+						source: { kind: 'primitive', shape: 'torus' },
+						rotX: 60,
+						rotY: 0,
+						rotZ: 0,
+						autoSpin: { axis: 'y', degPerSec: 120 },
+						camera: { fov: 35, distance: 4 },
+						environment: 'room'
+					},
+					shape('depth-front', 'rect', 960, 420, 240, 120, { fill: '#ffd166', cornerRadius: 20 }),
+					{
+						id: 'depth-gem',
+						name: 'Gem',
+						type: 'model3d',
+						visible: true,
+						locked: false,
+						transform: at(1010, 300),
+						opacity: 1,
+						width: 220,
+						height: 220,
+						source: { kind: 'asset', assetId: DEMO_MODEL_ASSET },
+						rotX: 10,
+						rotY: 0,
+						rotZ: 0,
+						camera: { fov: 35, distance: 4 },
+						environment: 'room',
+						clipName: 'Orbit'
+					},
+					text('depth-title', '3D models and transitions', 140, 200, 520, 64, 700, '#ffffff'),
+					text('depth-list', 'A spinning torus and an animated glTF drawn by Three.js, layered with video and 2D shapes', 140, 360, 520, 28, 400, '#f2e3bd')
 				],
 				{ durationMs: 2000, transitionIn: { kind: 'flip3d', durationMs: 900 } }
 			),

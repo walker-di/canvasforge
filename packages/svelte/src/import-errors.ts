@@ -91,3 +91,67 @@ export function insertErrorText(error: unknown, m: Messages): string {
 	if (code === 'decode') return m.imageErrorDecode;
 	return formatMessage(m.insertFailed, { error: errorText(error) });
 }
+
+/** The status line for a failed 3D model insert from the Elements panel (CF-308), with the editor's size limit (`MAX_MODEL3D_FILE_BYTES`). */
+export function model3dInsertErrorText(error: unknown, m: Messages, maxBytes: number): string {
+	if (error instanceof CommandError) return insertErrorText(error, m);
+	switch ((error as { code?: unknown } | null)?.code) {
+		case 'too_large':
+			return formatMessage(m.model3dErrorTooLarge, { maxMb: Math.round((maxBytes / (1024 * 1024)) * 10) / 10 });
+		case 'unsupported':
+			return m.model3dErrorUnsupported;
+		case 'too_complex':
+			return m.model3dErrorTooComplex;
+		case 'external_resource':
+			return m.model3dErrorExternal;
+		case 'decoder_missing':
+			return m.model3dErrorDecoder;
+		case 'decode':
+			return m.model3dErrorDecode;
+	}
+	return formatMessage(m.insertFailed, { error: errorText(error) });
+}
+
+/**
+ * Why a model3d node cannot be drawn (CF-308), localized by the 3D bridge's
+ * `Model3dError` code (`Editor.model3dInfo(id).error`) instead of the
+ * bridge's English, developer-facing message.
+ */
+export function model3dDrawErrorText(error: unknown, m: Messages, maxBytes: number): string {
+	switch ((error as { code?: unknown } | null)?.code) {
+		case 'too_large':
+			return formatMessage(m.model3dErrorTooLarge, { maxMb: Math.round((maxBytes / (1024 * 1024)) * 10) / 10 });
+		case 'unsupported':
+			return m.model3dErrorUnsupported;
+		case 'too_complex':
+			return m.model3dErrorTooComplex;
+		case 'external_resource':
+			return m.model3dErrorExternal;
+		case 'decoder_missing':
+			return m.model3dErrorDecoder;
+		case 'missing_asset':
+			return m.model3dErrorMissingAsset;
+		case 'load':
+			return m.model3dErrorLoad;
+	}
+	return m.model3dErrorDamaged;
+}
+
+/** The default texture limit the warnings refer to (renderer-3d `MAX_MODEL3D_TEXTURE_SIDE`). */
+const MODEL3D_WARNING_VALUES = { maxPx: 2048 };
+
+/**
+ * The 3D bridge's import warnings (CF-308: `many_triangles`,
+ * `texture_downscaled`, `compressed_texture`, `clip_missing`) as one
+ * localized line, each code once, or `''` without warnings.
+ */
+export function model3dWarningsText(warnings: readonly { readonly code: string }[] | undefined, m: Messages): string {
+	const texts: string[] = [];
+	for (const code of new Set((warnings ?? []).map((warning) => warning.code))) {
+		if (code === 'many_triangles') texts.push(m.model3dWarnManyTriangles);
+		else if (code === 'texture_downscaled') texts.push(formatMessage(m.model3dWarnTextureDownscaled, MODEL3D_WARNING_VALUES));
+		else if (code === 'compressed_texture') texts.push(formatMessage(m.model3dWarnCompressedTexture, MODEL3D_WARNING_VALUES));
+		else if (code === 'clip_missing') texts.push(m.model3dWarnClipMissing);
+	}
+	return texts.join(' ');
+}

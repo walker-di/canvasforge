@@ -199,6 +199,7 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 		if (node.name) return node.name;
 		if (node.type === 'shape') return m.elementKinds[node.shape];
 		if (node.type === 'procedural') return m.proceduralPresets[node.preset] ?? capitalize(m.nodeTypes.procedural);
+		if (node.type === 'model3d' && node.source.kind === 'primitive') return m.elementKinds[node.source.shape];
 		return capitalize(m.nodeTypes[node.type]);
 	}
 

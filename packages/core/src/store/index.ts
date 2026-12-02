@@ -26,6 +26,7 @@ export {
 	addNode,
 	addImportedSvg,
 	addImage,
+	addModel3d,
 	addVideo,
 	addScene,
 	bringForward,

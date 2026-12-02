@@ -609,7 +609,11 @@ function semanticIssues(doc: CFDocument): ValidationIssue[] {
 					}
 				}
 				if (node.type === 'model3d' && node.source.kind === 'asset') {
-					needAsset(node.source.assetId, `${nodePath}.source.assetId`);
+					const sourcePath = `${nodePath}.source.assetId`;
+					needAsset(node.source.assetId, sourcePath);
+					const sourceAsset = Object.hasOwn(doc.assets, node.source.assetId) ? doc.assets[node.source.assetId] : undefined;
+					// CF-308: a 3D node draws a model3d asset (glTF / GLB / OBJ), never an image or a video.
+					if (sourceAsset && sourceAsset.kind !== 'model3d') issues.push({ path: sourcePath, message: `asset "${node.source.assetId}" is a ${sourceAsset.kind} asset, not a model3d asset` });
 				}
 			}
 		}

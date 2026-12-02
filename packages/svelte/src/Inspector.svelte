@@ -50,7 +50,14 @@ scene and the document when nothing is selected.
   loop period, delay, amount within the effect's range); one undo step per
   edit, shown on the stage at the playhead.
 
-The 3D section is not part of this release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
+- 3D (CF-308): the model (a primitive or a file, with its loading state or
+  why it cannot be drawn), rotation X / Y / Z in degrees (keyframable, with
+  the keyframe buttons), auto-spin axis and speed, camera field of view and
+  distance, lighting (room environment or plain lights), material overrides
+  (colour, metalness, roughness, wireframe) and, for a glTF model with
+  animations, the clip played by scene time. One undo step per edit.
+
+Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 -->
 <script lang="ts">
 	import {
@@ -81,6 +88,7 @@ The 3D section is not part of this release. Use it inside `<Studio>` or `<Editor
 		MAX_FILTER_BLUR,
 		MAX_FILTER_OFFSET,
 		MAX_FONT_SIZE,
+		MAX_MODEL3D_FILE_BYTES,
 		MAX_SCENE_DURATION_MS,
 		MIN_FONT_SIZE,
 		MIN_SCENE_DURATION_MS,
@@ -133,6 +141,7 @@ The 3D section is not part of this release. Use it inside `<Studio>` or `<Editor
 	import NumberField from './NumberField.svelte';
 	import SvgColors from './SvgColors.svelte';
 	import { useEditor } from './context.js';
+	import { model3dDrawErrorText, model3dWarningsText } from './import-errors.js';
 	import { formatMessage, resolveMessages, type MessageOverrides, type ProceduralOptionName, type ProceduralParamName, type TransitionKind } from './messages.js';
 
 	interface Props {
@@ -178,7 +187,8 @@ The 3D section is not part of this release. Use it inside `<Studio>` or `<Editor
 				isAnimated(node.opacity) ||
 				TRANSFORM_KEYS.some((key) => isAnimated(node.transform[key])) ||
 				(node.filters ?? []).some((filter) => filter.type === 'blur' && isAnimated(filter.strength)) ||
-				((node.type === 'audio' || node.type === 'video') && isAnimated(node.volume))
+				((node.type === 'audio' || node.type === 'video') && isAnimated(node.volume)) ||
+				(node.type === 'model3d' && (isAnimated(node.rotX) || isAnimated(node.rotY) || isAnimated(node.rotZ)))
 		)
 	);
 	/**
@@ -199,7 +209,10 @@ The 3D section is not part of this release. Use it inside `<Studio>` or `<Editor
 		rotation: 'transform.rotation',
 		skewX: 'transform.skewX',
 		skewY: 'transform.skewY',
-		volume: 'volume'
+		volume: 'volume',
+		rotX: 'rotX',
+		rotY: 'rotY',
+		rotZ: 'rotZ'
 	};
 	const has = $derived.by(() => {
 		const types = new Set(nodes.map((node) => node.type));
@@ -212,8 +225,18 @@ The 3D section is not part of this release. Use it inside `<Studio>` or `<Editor
 			onlyAudio: types.size === 1 && types.has('audio'),
 			svg: types.has('svg'),
 			text: types.has('text'),
-			procedural: types.has('procedural')
+			procedural: types.has('procedural'),
+			model3d: types.has('model3d')
 		};
+	});
+
+	/** Bumped when the stage's 3D bridge reports a model loaded or failed (clip names, errors). */
+	let model3dTick = $state(0);
+	$effect(() => editor.on('model3d', () => model3dTick++));
+	/** What the 3D bridge knows about the single selected model3d node. */
+	const model3dInfo = $derived.by(() => {
+		void model3dTick;
+		return single?.type === 'model3d' ? editor.model3dInfo(single.id) : undefined;
 	});
 
 	let status = $state('');
@@ -277,6 +300,7 @@ The 3D section is not part of this release. Use it inside `<Studio>` or `<Editor
 		if (!node) return '';
 		if (node.name) return node.name;
 		if (node.type === 'procedural') return m.proceduralPresets[node.preset] ?? m.nodeTypes.procedural;
+		if (node.type === 'model3d' && node.source.kind === 'primitive') return m.elementKinds[node.source.shape];
 		return node.type === 'shape' ? m.elementKinds[node.shape] : m.nodeTypes[node.type];
 	}
 
@@ -1327,6 +1351,81 @@ The 3D section is not part of this release. Use it inside `<Studio>` or `<Editor
 					{@render num('fadeInMs', m.fieldFadeIn)}
 					{@render num('fadeOutMs', m.fieldFadeOut)}
 					<p id="{uid}-audio-trim-out-hint" class="cf-inspector__note cf-inspector__field--wide">{m.audioTrimOutHint}</p>
+				</div>
+			</section>
+		{/if}
+
+		{#if has.model3d}
+			{@const color = vf('materialColor')}
+			{@const colored = color === undefined ? undefined : color.value === MIXED ? MIXED : color.value !== 'none'}
+			{@const clip = vf('clipName')}
+			<section class="cf-inspector__section" aria-labelledby="{uid}-model3d" data-cf-section="model3d">
+				{@render section(m.model3dSection, 'model3d')}
+				<div class="cf-inspector__grid">
+					{#if single?.type === 'model3d'}
+						{@const source = single.source}
+						<p class="cf-inspector__note cf-inspector__field--wide" data-cf-model3d-source="">
+							{m.fieldModelSource}: {source.kind === 'primitive' ? m.elementKinds[source.shape] : single.name || source.assetId}
+						</p>
+						{#if model3dInfo?.state === 'loading'}
+							<p class="cf-inspector__note cf-inspector__field--wide" role="status">{m.model3dLoading}</p>
+						{:else if model3dInfo?.state === 'error'}
+							<p class="cf-inspector__note cf-inspector__field--wide" role="status" data-cf-model3d-error="">{formatMessage(m.model3dFailed, { error: model3dDrawErrorText(model3dInfo.error, m, MAX_MODEL3D_FILE_BYTES) })}</p>
+						{:else if model3dInfo?.state === 'ready' && model3dInfo.warnings.length > 0}
+							<p class="cf-inspector__note cf-inspector__field--wide" data-cf-model3d-warnings="">{model3dWarningsText(model3dInfo.warnings, m)}</p>
+						{/if}
+					{/if}
+					{@render num('rotX', m.fieldRotX)}
+					{@render num('rotY', m.fieldRotY)}
+					{@render num('rotZ', m.fieldRotZ)}
+					{@render select(
+						m.fieldSpinAxis,
+						vf('spinAxis')?.value,
+						[
+							{ value: 'x' as const, label: m.axisX },
+							{ value: 'y' as const, label: m.axisY },
+							{ value: 'z' as const, label: m.axisZ }
+						],
+						playing || allLocked,
+						(axis) => editValue('spinAxis', axis)
+					)}
+					{@render num('spinSpeed', m.fieldSpinSpeed)}
+					{@render num('fov', m.fieldFov)}
+					{@render num('cameraDistance', m.fieldCameraDistance)}
+					{@render select(
+						m.fieldEnvironment,
+						vf('environment')?.value,
+						[
+							{ value: 'room' as const, label: m.environmentRoom },
+							{ value: 'none' as const, label: m.environmentNone }
+						],
+						playing || allLocked,
+						(environment) => editValue('environment', environment)
+					)}
+					{@render checkbox(m.fieldMaterialColorOn, colored, playing || allLocked, (on) => editValue('materialColor', on ? '#ffffff' : 'none'))}
+					{#if colored !== false && color}
+						<ColorField
+							label={m.fieldMaterialColor}
+							value={color.value === 'none' ? undefined : color.value}
+							mixedLabel={mixedLabel(m.fieldMaterialColor)}
+							disabled={playing || allLocked}
+							oninput={(value) => editValue('materialColor', value.slice(0, 7), true)}
+						/>
+					{/if}
+					{@render num('metalness', m.fieldMetalness)}
+					{@render num('roughness', m.fieldRoughness)}
+					{@render checkbox(m.fieldWireframe, vf('wireframe')?.value, playing || allLocked, (on) => editValue('wireframe', on))}
+					{#if clip && single?.type === 'model3d' && model3dInfo && model3dInfo.clips.length > 0}
+						{@const names = model3dInfo.clips}
+						{@const current = clip.value === MIXED ? '' : clip.value}
+						{@render select(
+							m.fieldClip,
+							clip.value,
+							[{ value: '', label: m.clipFirst }, ...names.map((name) => ({ value: name, label: name })), ...(current !== '' && !names.includes(current) ? [{ value: current, label: current }] : [])],
+							playing || allLocked,
+							(name) => editValue('clipName', name)
+						)}
+					{/if}
 				</div>
 			</section>
 		{/if}

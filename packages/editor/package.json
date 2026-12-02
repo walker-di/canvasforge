@@ -20,15 +20,20 @@
   "dependencies": {
     "@canvasforge/core": "workspace:*",
     "@canvasforge/interaction": "workspace:*",
+    "@canvasforge/renderer-3d": "workspace:*",
     "@canvasforge/renderer-pixi": "workspace:*",
     "@canvasforge/video": "workspace:*"
   },
   "peerDependencies": {
     "pixi.js": "^8.23.0",
-    "mediabunny": "^1.61.0"
+    "mediabunny": "^1.61.0",
+    "three": ">=0.185.0 <0.190.0"
   },
   "peerDependenciesMeta": {
     "mediabunny": {
+      "optional": true
+    },
+    "three": {
       "optional": true
     }
   },

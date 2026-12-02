@@ -10,9 +10,11 @@ import {
 	proceduralFontFamily,
 	resolveFrame,
 	sampleNormRect,
+	type AssetRef,
 	type CFDocument,
 	type CFPatch,
 	type Layer,
+	type Model3dNode,
 	type Node,
 	type NormRect,
 	type Scene,
@@ -31,11 +33,14 @@ import {
 	applyNodeTransform,
 	buildNode,
 	destroyEntry,
+	model3dNeedsDraw,
+	releaseModel3dTexture,
 	releaseVideoTexture,
 	resolveImageAssetId,
 	setTextResolution,
 	svgRasterSize,
 	svgUsesTexture,
+	updateModel3dDisplay,
 	updateVideoDisplay,
 	walkEntries,
 	warnOnce,
@@ -46,6 +51,7 @@ import { planPatches } from './patches.js';
 import { TransitionMesh3d } from './transition-mesh.js';
 import { TransitionQuad } from './transition-quad.js';
 import type { VideoFrameProvider, VideoFrameRequest } from './video.js';
+import { model3dDrawSize, type Model3dBridge } from './model3d.js';
 
 /** Options of {@link createRenderer}. */
 export interface RendererOptions {
@@ -68,6 +74,8 @@ export interface RendererOptions {
 	transparent?: boolean;
 	/** Video frames (CF-303), e.g. a `@canvasforge/video` media pipeline; see {@link Renderer.setVideoProvider}. */
 	video?: VideoFrameProvider;
+	/** 3D frames (CF-308), e.g. `@canvasforge/renderer-3d` `createModel3dBridge`; see {@link Renderer.setModel3dBridge}. */
+	model3d?: Model3dBridge;
 }
 
 /** Options of {@link Renderer.renderAt} and {@link Renderer.renderScene}. */
@@ -109,6 +117,10 @@ export interface RendererStats {
 	managedTextures: number;
 	/** Video nodes currently drawing a provider frame (each holds one texture source over the provider's resource). */
 	videoTextures: number;
+	/** 3D nodes currently showing a bridge frame (each holds one `ImageBitmap` and one texture source, CF-308). */
+	model3dTextures: number;
+	/** 3D nodes the bridge holds a model for on this renderer's behalf (released with `Model3dBridge.dispose` when they leave the retained scenes). */
+	model3dPrepared: number;
 }
 
 /**
@@ -228,6 +240,23 @@ export interface Renderer {
 	setVideoProvider(provider: VideoFrameProvider | null): void;
 	/** The provider set by {@link Renderer.setVideoProvider} (or the `video` option), `null` without one. */
 	videoProvider(): VideoFrameProvider | null;
+	/**
+	 * Draw model3d nodes with `bridge` (CF-308, plan D18), or as the
+	 * placeholder rect again with `null` (the default unless
+	 * `RendererOptions.model3d` was given). For every frame the renderer awaits
+	 * `Model3dBridge.prepare` for each 3D node it will draw (so `renderAt`,
+	 * `renderScene`, `extract` and `whenReady` resolve with the model loaded),
+	 * then shows the bridge's frame as a sprite stretched over the node box,
+	 * with its opacity, filters, mask, clip window, effects and blend mode like
+	 * any node; a node asks for a new frame only when its time, its node
+	 * object or its pixel size changed. Models of nodes that leave the retained
+	 * scenes (or the document) are released with `Model3dBridge.dispose`, also
+	 * when the bridge is replaced and on `destroy`. The renderer never destroys
+	 * the bridge itself. Takes effect from the next render.
+	 */
+	setModel3dBridge(bridge: Model3dBridge | null): void;
+	/** The bridge set by {@link Renderer.setModel3dBridge} (or the `model3d` option), `null` without one. */
+	model3dBridge(): Model3dBridge | null;
 	/** Resize the output (canvas and offscreen targets). The next render draws at the new size. */
 	resize(width: number, height: number): void;
 	/**
@@ -267,6 +296,14 @@ interface Targets {
 	a: RenderTexture;
 	b: RenderTexture;
 	resolution: number;
+}
+
+/** One model3d node a frame draws (CF-308). */
+interface Model3dRequest {
+	readonly node: Model3dNode;
+	readonly asset: AssetRef | undefined;
+	/** Scene-local time it is drawn at. */
+	readonly localMs: number;
 }
 
 type Request =
@@ -415,6 +452,11 @@ class PixiRenderer implements Renderer {
 	/** Entries of video nodes in retained scenes (CF-303). */
 	private readonly videoEntries = new Set<NodeEntry>();
 	private provider: VideoFrameProvider | null;
+	/** Entries of model3d nodes in retained scenes (CF-308). */
+	private readonly model3dEntries = new Set<NodeEntry>();
+	private bridge: Model3dBridge | null;
+	/** Node ids the bridge prepared for this renderer and has not disposed yet. */
+	private readonly preparedModels = new Set<string>();
 	private readonly assets: AssetCache;
 	private readonly measurer: TextMeasurer;
 	private fontLoader: FontLoader | undefined;
@@ -502,6 +544,7 @@ class PixiRenderer implements Renderer {
 		this.measurer = options.measurer ?? createCanvasMeasurer();
 		this.fontLoader = options.fonts;
 		this.provider = options.video ?? null;
+		this.bridge = options.model3d ?? null;
 		this.targets = this.createTargets(this.resolution);
 		this.presentRoot.addChild(this.presentSprite);
 		this.compositeRoot.addChild(this.transitionQuad);
@@ -607,6 +650,7 @@ class PixiRenderer implements Renderer {
 		for (const item of walkEntries(entry)) {
 			if (this.entries.get(item.node.id) === item) this.entries.delete(item.node.id);
 			if (item.video) this.videoEntries.delete(item);
+			if (item.model3d) this.model3dEntries.delete(item);
 		}
 		destroyEntry(entry);
 	}
@@ -709,6 +753,7 @@ class PixiRenderer implements Renderer {
 			register: (entry) => {
 				this.entries.set(entry.node.id, entry);
 				if (entry.video) this.videoEntries.add(entry);
+				if (entry.model3d) this.model3dEntries.add(entry);
 			}
 		};
 	}
@@ -975,7 +1020,8 @@ class PixiRenderer implements Renderer {
 		rect: NormRect,
 		hideGuides: boolean,
 		target: RenderTexture,
-		videos: readonly VideoFrameRequest[] = []
+		videos: readonly VideoFrameRequest[] = [],
+		models: readonly Model3dRequest[] = []
 	): void {
 		const entry = this.reconcileScene(doc, scene);
 		const size = this.sceneSize(doc, scene);
@@ -1022,6 +1068,8 @@ class PixiRenderer implements Renderer {
 				if (videoEntry) updateVideoDisplay(videoEntry, provider.frame(video.nodeId));
 			}
 		}
+		const bridge = this.bridge;
+		if (bridge && models.length > 0) this.drawModels(bridge, models, target.source.resolution);
 		this.syncCrossLayerMasks(entry);
 		this.app.renderer.render({ container: entry.root, target, clear: true, clearColor: [0, 0, 0, 0] });
 	}
@@ -1049,6 +1097,72 @@ class PixiRenderer implements Renderer {
 			visit(layer.children);
 		}
 		return out;
+	}
+
+	/**
+	 * The model3d nodes `scene` draws at `localMs` (CF-308), by the rules of
+	 * {@link PixiRenderer.videoRequests}: shown layers (guides unless
+	 * `hideGuides`), shown nodes and groups inside their clip windows, not
+	 * hidden by `setHiddenNodes`.
+	 */
+	private modelRequests(doc: CFDocument, scene: Scene, localMs: number, hideGuides: boolean, out: Model3dRequest[]): Model3dRequest[] {
+		const visit = (nodes: readonly Node[]): void => {
+			for (const node of nodes) {
+				if (!node.visible || this.hidden.has(node.id) || !isInsideClipWindow(node, localMs, scene.durationMs)) continue;
+				if (node.type === 'group') visit(node.children);
+				else if (node.type === 'model3d') {
+					const asset = node.source.kind === 'asset' && Object.hasOwn(doc.assets, node.source.assetId) ? doc.assets[node.source.assetId] : undefined;
+					out.push({ node, asset, localMs });
+				}
+			}
+		};
+		for (const layer of scene.layers) {
+			if (!layer.visible || (hideGuides && layer.role === 'guide')) continue;
+			visit(layer.children);
+		}
+		return out;
+	}
+
+	/**
+	 * Ask the bridge for a new frame of each requested 3D node whose time,
+	 * node object or pixel size changed (CF-308). Sizes follow the node's
+	 * world scale this frame and the target's resolution
+	 * ({@link model3dDrawSize}).
+	 */
+	private drawModels(bridge: Model3dBridge, models: readonly Model3dRequest[], resolution: number): void {
+		for (const request of models) {
+			const entry = this.entries.get(request.node.id);
+			const display = entry?.model3d;
+			if (!entry || !display || !entry.container.visible) continue;
+			const world = entry.world;
+			const size = model3dDrawSize(entry.width, entry.height, Math.hypot(world.a, world.b), Math.hypot(world.c, world.d), resolution);
+			if (!model3dNeedsDraw(display, entry.node, request.localMs, size.width, size.height)) continue;
+			let bitmap: ImageBitmap | undefined;
+			try {
+				bitmap = bridge.draw(request.node.id, request.localMs, size);
+			} catch (error) {
+				warnOnce(`model3d-draw:${request.node.id}`, `3D node "${request.node.id}" could not be drawn: ${error instanceof Error ? error.message : String(error)}`);
+			}
+			updateModel3dDisplay(entry, bitmap, request.localMs);
+		}
+	}
+
+	/** Drop the frames of model3d entries this frame does not draw (CF-308). */
+	private dropStaleModels(drawn: ReadonlySet<string>): void {
+		for (const entry of this.model3dEntries) if (entry.model3d?.bitmap && !drawn.has(entry.node.id)) releaseModel3dTexture(entry.model3d);
+	}
+
+	/** Release the bridge's models of prepared nodes that are not in `keep` (every one without `keep`). */
+	private disposeModels(bridge: Model3dBridge | null, keep?: ReadonlySet<string>): void {
+		for (const id of [...this.preparedModels]) {
+			if (keep?.has(id)) continue;
+			this.preparedModels.delete(id);
+			try {
+				bridge?.dispose(id);
+			} catch (error) {
+				warnOnce(`model3d-dispose:${id}`, `3D node "${id}" could not be released: ${error instanceof Error ? error.message : String(error)}`);
+			}
+		}
 	}
 
 	/** Drop the textures of video entries this frame does not draw (their provider resources may be released). */
@@ -1165,23 +1279,49 @@ class PixiRenderer implements Renderer {
 			} else if (this.videoEntries.size > 0) {
 				this.dropStaleVideos(new Set());
 			}
+			// 3D nodes of this frame (CF-308): every model is loaded before anything is drawn.
+			const modelsA: Model3dRequest[] = [];
+			const modelsB: Model3dRequest[] = [];
+			const bridge = this.bridge;
+			if (bridge) {
+				this.modelRequests(doc, scenes[0] as Scene, outgoingMs, request.hideGuides, modelsA);
+				if (scenes[1]) this.modelRequests(doc, scenes[1], 0, request.hideGuides, modelsB);
+				const all = modelsB.length > 0 ? [...modelsA, ...modelsB] : modelsA;
+				this.dropStaleModels(new Set(all.map((model) => model.node.id)));
+				if (all.length > 0) {
+					const context = { assets: this.options.assets };
+					await Promise.all(
+						all.map((model) => {
+							this.preparedModels.add(model.node.id);
+							return bridge.prepare(model.node, model.asset, context).catch((error: unknown) => {
+								warnOnce(`model3d-prepare:${model.node.id}`, `3D node "${model.node.id}" could not be prepared: ${error instanceof Error ? error.message : String(error)}`);
+							});
+						})
+					);
+					this.assertAlive();
+					if (version !== this.version || this.bridge !== bridge) continue;
+					if (this.contextLost) return false;
+				}
+			} else if (this.model3dEntries.size > 0) {
+				this.dropStaleModels(new Set());
+			}
 			const into = targets ?? this.targets;
 			if (request.kind === 'scene' || !frame) {
 				const scene = scenes[0] as Scene;
-				this.drawScene(doc, scene, outgoingMs, FULL_NORM_RECT, request.hideGuides, into.frame, videosA);
+				this.drawScene(doc, scene, outgoingMs, FULL_NORM_RECT, request.hideGuides, into.frame, videosA, modelsA);
 				this.evict(doc, [doc.scenes.indexOf(scene)]);
 				return true;
 			}
 			const outgoing = doc.scenes[frame.sceneIndex] as Scene;
 			if (!frame.transition) {
-				this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, into.frame, videosA);
+				this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, into.frame, videosA, modelsA);
 				this.evict(doc, [frame.sceneIndex]);
 				return true;
 			}
 			const incoming = doc.scenes[frame.transition.toSceneIndex] as Scene;
 			const incomingRect = incoming.camera ? sampleNormRect(incoming.camera.rect, 0) : FULL_NORM_RECT;
-			this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, into.a, videosA);
-			this.drawScene(doc, incoming, 0, incomingRect, request.hideGuides, into.b, videosB);
+			this.drawScene(doc, outgoing, frame.localMs, frame.cameraRect, request.hideGuides, into.a, videosA, modelsA);
+			this.drawScene(doc, incoming, 0, incomingRect, request.hideGuides, into.b, videosB, modelsB);
 			this.composite(into, frame.transition.transition, frame.transition.progress);
 			this.evict(doc, [frame.sceneIndex, frame.transition.toSceneIndex]);
 			return true;
@@ -1204,17 +1344,21 @@ class PixiRenderer implements Renderer {
 		for (const id of [...this.scenes.keys()]) if (!retained.has(id)) this.destroyScene(id);
 		const used = new Set<string>();
 		const usedRasters = new Set<string>();
+		const models = new Set<string>();
 		for (const entry of this.scenes.values()) {
 			for (const layer of entry.layers.values()) {
 				for (const top of layer.nodes.values()) {
 					for (const item of walkEntries(top)) {
 						if (item.assetId !== undefined) used.add(item.assetId);
 						if (item.rasterKey !== undefined) usedRasters.add(item.rasterKey);
+						if (item.model3d) models.add(item.node.id);
 					}
 				}
 			}
 		}
 		this.assets.release(used, usedRasters);
+		// CF-308: a 3D node outside the retained scenes (or deleted) gives its model back.
+		if (this.preparedModels.size > 0) this.disposeModels(this.bridge, models);
 	}
 
 	/** Render task of `renderAt` / `renderScene`: draw, remember the request, present when drawn. */
@@ -1375,6 +1519,18 @@ class PixiRenderer implements Renderer {
 		return this.provider;
 	}
 
+	setModel3dBridge(bridge: Model3dBridge | null): void {
+		this.assertAlive();
+		if (bridge === this.bridge) return;
+		for (const entry of this.model3dEntries) if (entry.model3d) releaseModel3dTexture(entry.model3d);
+		this.disposeModels(this.bridge);
+		this.bridge = bridge;
+	}
+
+	model3dBridge(): Model3dBridge | null {
+		return this.bridge;
+	}
+
 	resize(width: number, height: number): void {
 		this.assertAlive();
 		if (!(width > 0 && height > 0)) throw new Error(`invalid size ${width}x${height}`);
@@ -1398,7 +1554,9 @@ class PixiRenderer implements Renderer {
 			scenesRetained: this.scenes.size,
 			texturesLive: this.assets.liveTextureCount(),
 			managedTextures: managedTextureCount(this.app),
-			videoTextures: [...this.videoEntries].filter((entry) => entry.video?.source !== undefined).length
+			videoTextures: [...this.videoEntries].filter((entry) => entry.video?.source !== undefined).length,
+			model3dTextures: [...this.model3dEntries].filter((entry) => entry.model3d?.bitmap !== undefined).length,
+			model3dPrepared: this.preparedModels.size
 		};
 	}
 
@@ -1410,6 +1568,8 @@ class PixiRenderer implements Renderer {
 		this.app.renderer.runners.contextChange.remove(this.gpuRunner);
 		for (const id of [...this.scenes.keys()]) this.destroyScene(id);
 		this.provider = null;
+		this.disposeModels(this.bridge);
+		this.bridge = null;
 		this.presentSprite.texture = null as never;
 		this.destroyTargets(this.targets);
 		this.presentRoot.destroy({ children: true });

@@ -12,17 +12,32 @@ document as a `data:` URL with their pixel size. Videos (CF-303): WebM or
 MP4 up to 200 MB and 5 minutes, probed by the editor's media module. Audio
 (CF-304): WAV, MP3, Ogg, WebM or M4A up to 50 MB and 20 minutes (the
 editor's `audioLimits`), inserted as an audio node of the active scene (not
-drawn; listed in Layers). SVG files go through the
+drawn; listed in Layers). 3D (CF-308, when the editor has 3D on): a cube,
+torus, crystal or phone mockup primitive, or a GLB, single-file glTF or OBJ
+model file up to 30 MB, checked by the 3D bridge (the 3D module and Three are
+loaded on first use). SVG files go through the
 editor's SVG import (sanitised, CF-206). A live region reports what was
 inserted or why nothing was.
 
 Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 -->
 <script lang="ts">
-	import { AUDIO_ACCEPT, MAX_IMAGE_BYTES, VIDEO_MIME_TYPES, findNode, type Editor, type ElementDefaults, type ElementKind as EditorElementKind } from '@canvasforge/editor';
+	import {
+		AUDIO_ACCEPT,
+		MAX_IMAGE_BYTES,
+		MAX_MODEL3D_FILE_BYTES,
+		MODEL3D_ACCEPT,
+		MODEL3D_PRIMITIVES,
+		VIDEO_MIME_TYPES,
+		findNode,
+		type Editor,
+		type ElementDefaults,
+		type ElementKind as EditorElementKind,
+		type Model3dPrimitive
+	} from '@canvasforge/editor';
 	import { untrack } from 'svelte';
 	import { useEditor } from './context.js';
-	import { audioInsertErrorText, audioLimitsText as limitsTextOf, insertErrorText, svgImportErrorText, videoInsertErrorText, videoLimitValues } from './import-errors.js';
+	import { audioInsertErrorText, audioLimitsText as limitsTextOf, insertErrorText, model3dInsertErrorText, model3dWarningsText, svgImportErrorText, videoInsertErrorText, videoLimitValues } from './import-errors.js';
 	import { formatMessage, resolveMessages, type ElementKind, type MessageOverrides } from './messages.js';
 
 	interface Props {
@@ -58,6 +73,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	let svgInput: HTMLInputElement | undefined = $state();
 	let videoInput: HTMLInputElement | undefined = $state();
 	let audioInput: HTMLInputElement | undefined = $state();
+	let modelInput: HTMLInputElement | undefined = $state();
 	const uid = $props.id();
 
 	const shapes: readonly EditorElementKind[] = ['rect', 'ellipse', 'polygon', 'star', 'line', 'arrow', 'text', 'chart', 'particles', 'spectrum'];
@@ -75,6 +91,36 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			if (kind === 'text') editor.beginTextEdit(id);
 		} catch (error) {
 			setStatus(insertErrorText(error, m));
+		}
+	}
+
+	function insert3d(shape: Model3dPrimitive): void {
+		try {
+			const id = editor.insertModel3d(shape);
+			setStatus(formatMessage(m.insertedElement, { name: nameOf(id, shape) }));
+		} catch (error) {
+			setStatus(insertErrorText(error, m));
+		}
+	}
+
+	const model3dLimitsText = $derived(formatMessage(m.model3dLimits, { maxMb: Math.round((MAX_MODEL3D_FILE_BYTES / (1024 * 1024)) * 10) / 10 }));
+
+	async function onModel(event: Event): Promise<void> {
+		const input = event.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file) return;
+		busy = true;
+		try {
+			const { nodeId, warnings } = await editor.insertModel3dFile(file);
+			const inserted = formatMessage(m.insertedElement, { name: findNode(editor.getState().document, nodeId)?.node.name || m.nodeTypes.model3d });
+			// Import warnings (many triangles, downscaled textures) follow the inserted status.
+			const warned = model3dWarningsText(warnings, m);
+			setStatus(warned ? `${inserted} ${warned}` : inserted);
+		} catch (error) {
+			setStatus(model3dInsertErrorText(error, m, MAX_MODEL3D_FILE_BYTES));
+		} finally {
+			busy = false;
 		}
 	}
 
@@ -151,7 +197,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	}
 </script>
 
-{#snippet icon(kind: ElementKind | 'image' | 'video' | 'audio')}
+{#snippet icon(kind: ElementKind | 'image' | 'video' | 'audio' | 'model3d')}
 	<svg class="cf-elements__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
 		{#if kind === 'rect'}<rect x="3" y="6" width="18" height="12" rx="2" />
 		{:else if kind === 'ellipse'}<ellipse cx="12" cy="12" rx="9" ry="7" />
@@ -165,6 +211,11 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		{:else if kind === 'spectrum'}<path d="M4 14 V10 M8 17 V7 M12 19 V5 M16 15 V9 M20 13 V11" class="cf-elements__stroke" />
 		{:else if kind === 'video'}<rect x="3" y="5" width="18" height="14" rx="2" class="cf-elements__stroke" /><path d="M10 9 L15 12 L10 15 Z" />
 		{:else if kind === 'audio'}<path d="M4 9 H8 L13 5 V19 L8 15 H4 Z" /><path d="M16 9 C17.5 10.5 17.5 13.5 16 15 M18.5 6.5 C21.5 9.5 21.5 14.5 18.5 17.5" class="cf-elements__stroke" />
+		{:else if kind === 'cube'}<path d="M12 3 L20 7.5 V16.5 L12 21 L4 16.5 V7.5 Z M4 7.5 L12 12 L20 7.5 M12 12 V21" class="cf-elements__stroke" />
+		{:else if kind === 'torus'}<ellipse cx="12" cy="12" rx="9" ry="6" class="cf-elements__stroke" /><ellipse cx="12" cy="11" rx="3.5" ry="1.8" class="cf-elements__stroke" />
+		{:else if kind === 'crystal'}<path d="M12 2 L19 12 L12 22 L5 12 Z M5 12 H19 M12 2 L10 12 L12 22 M12 2 L14 12 L12 22" class="cf-elements__stroke" />
+		{:else if kind === 'mockup'}<rect x="7" y="2.5" width="10" height="19" rx="2" class="cf-elements__stroke" /><rect x="8.5" y="4.5" width="7" height="14" rx="0.8" />
+		{:else if kind === 'model3d'}<path d="M12 3 L20 7.5 V16.5 L12 21 L4 16.5 V7.5 Z M4 7.5 L12 12 L20 7.5 M12 12 V21" class="cf-elements__stroke" /><path d="M15 17 H21 M18 14 V20" class="cf-elements__stroke" />
 		{:else if kind === 'image'}<rect x="3" y="5" width="18" height="14" rx="2" class="cf-elements__stroke" /><path d="M5 17 L10 11 L14 15 L16 13 L19 17 Z" />
 		{:else}<path d="M7 4 H14 L18 8 V20 H7 Z" class="cf-elements__stroke" /><path d="M10 13 L12 16 L15 11" class="cf-elements__stroke" />{/if}
 	</svg>
@@ -224,10 +275,37 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		<button type="button" class="cf-elements__button" aria-label={m.insertSvgLabel} data-cf-element="svg" disabled={playing || busy} onclick={() => svgInput?.click()}>
 			{@render icon('svg')}<span aria-hidden="true">{m.elementKinds.svg}</span>
 		</button>
+		{#if editor.model3dAvailable}
+			{#each MODEL3D_PRIMITIVES as shape (shape)}
+				<button
+					type="button"
+					class="cf-elements__button"
+					aria-label={formatMessage(m.insertElement, { element: m.elementKinds[shape] })}
+					data-cf-element={shape}
+					disabled={playing}
+					onclick={() => insert3d(shape)}
+				>
+					{@render icon(shape)}<span aria-hidden="true">{m.elementKinds[shape]}</span>
+				</button>
+			{/each}
+			<button
+				type="button"
+				class="cf-elements__button"
+				aria-label={m.insertModel3dLabel}
+				aria-describedby="{uid}-model3d-hint"
+				title={model3dLimitsText}
+				data-cf-element="model3d"
+				disabled={playing || busy}
+				onclick={() => modelInput?.click()}
+			>
+				{@render icon('model3d')}<span aria-hidden="true">{m.insertModel3d}</span>
+			</button>
+		{/if}
 	</div>
 	<span id="{uid}-image-hint" class="cf-elements__hidden">{m.imageLimits}</span>
 	<span id="{uid}-video-hint" class="cf-elements__hidden">{videoLimitsText}</span>
 	<span id="{uid}-audio-hint" class="cf-elements__hidden">{audioLimitsText}</span>
+	<span id="{uid}-model3d-hint" class="cf-elements__hidden">{model3dLimitsText}</span>
 	<input
 		bind:this={imageInput}
 		type="file"
@@ -261,6 +339,19 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		data-max-bytes={editor.audioLimits.maxBytes}
 		onchange={onAudio}
 	/>
+	{#if editor.model3dAvailable}
+		<input
+			bind:this={modelInput}
+			type="file"
+			accept={MODEL3D_ACCEPT}
+			class="cf-elements__hidden"
+			tabindex="-1"
+			aria-hidden="true"
+			data-cf-model3d-input=""
+			data-max-bytes={MAX_MODEL3D_FILE_BYTES}
+			onchange={onModel}
+		/>
+	{/if}
 	<input bind:this={svgInput} type="file" accept=".svg,image/svg+xml" class="cf-elements__hidden" tabindex="-1" aria-hidden="true" data-cf-elements-svg-input="" onchange={onSvg} />
 	<p class="cf-elements__status" role="status">{shownStatus}</p>
 </section>

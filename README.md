@@ -26,7 +26,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 |---|---|---|
 | `@canvasforge/core` | Schema, store and commands, timeline, effects, text layout, SVG sanitising, classification and recolour, `.cfz` bundles, templates and variables ([README](packages/core/README.md)) | In progress |
 | `@canvasforge/renderer-pixi` | Draws a document with PixiJS v8 (blur, colour, drop shadow and chroma key filters, masks, SVG as vectors or textures with recolour); PNG/JPEG/WebP export; single-node rasters for SVG export | In progress |
-| `@canvasforge/renderer-3d` | Three.js nodes | Planned |
+| `@canvasforge/renderer-3d` | [3D bridge](packages/renderer-3d/README.md): `model3d` nodes (cube, torus, crystal, phone mockup primitives; GLB, glTF and OBJ files) drawn with Three.js for renderer-pixi, deterministic by scene time, limits and typed errors | In progress |
 | `@canvasforge/interaction` | Selection, move/resize/rotate/skew handles, marquee, grouping, smart guides and snapping, non-destructive crop, use as mask / release mask, inline rich text editing with IME, and keyboard commands over a DOM overlay | In progress |
 | `@canvasforge/video` | [Media pipeline](packages/video/README.md): video preview with `<video>` elements kept in sync with the clock, frame-exact decoding with mediabunny for paused frames and exports; browser video export later | In progress |
 | `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene, filter, mask and SVG recolour commands, element and image insert, layers-tree and inspector models, SVG import, PNG/JSON export, SVG export through a host-provided exporter | In progress |

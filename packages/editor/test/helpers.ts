@@ -1,5 +1,5 @@
 import type { CFDocument, CFPatch, FrameScheduler, Layer, Node, NodeTransform, Scene, ShapeNode } from '@canvasforge/core';
-import type { Renderer, RendererOptions, VideoFrameProvider } from '@canvasforge/renderer-pixi';
+import type { Model3dBridge, Renderer, RendererOptions, VideoFrameProvider } from '@canvasforge/renderer-pixi';
 import { createEditor, type Editor, type EditorOptions } from '../src/editor.js';
 
 export const identity: NodeTransform = { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 };
@@ -79,7 +79,8 @@ export type FakeCall =
 	| { kind: 'extract'; format: string; scale: number }
 	| { kind: 'setHiddenNodes'; ids: string[] }
 	| { kind: 'setTemplateValues'; values: Readonly<Record<string, string>> | null }
-	| { kind: 'setVideoProvider'; provider: VideoFrameProvider | null };
+	| { kind: 'setVideoProvider'; provider: VideoFrameProvider | null }
+	| { kind: 'setModel3dBridge'; bridge: Model3dBridge | null };
 
 interface Deferred {
 	resolve(): void;
@@ -125,6 +126,7 @@ export function fakeRendererFactory(): { factory: (options: RendererOptions) => 
 		const calls: FakeCall[] = [];
 		let hidden: string[] = [];
 		let videoProvider: VideoFrameProvider | null = null;
+		let model3dBridge: Model3dBridge | null = options.model3d ?? null;
 		let templateValues: Readonly<Record<string, string>> | null = null;
 		const render = (call: FakeCall): Promise<void> => {
 			if (fake.destroyed) return Promise.reject(new Error('renderer destroyed'));
@@ -189,7 +191,12 @@ export function fakeRendererFactory(): { factory: (options: RendererOptions) => 
 				calls.push({ kind: 'resize', width, height });
 			},
 			getErrors: () => [],
-			stats: () => ({ scenesRetained: 0, texturesLive: 0, managedTextures: 0, videoTextures: 0 }),
+			stats: () => ({ scenesRetained: 0, texturesLive: 0, managedTextures: 0, videoTextures: 0, model3dTextures: 0, model3dPrepared: 0 }),
+			setModel3dBridge(bridge) {
+				model3dBridge = bridge;
+				calls.push({ kind: 'setModel3dBridge', bridge });
+			},
+			model3dBridge: () => model3dBridge,
 			setVideoProvider(provider) {
 				videoProvider = provider;
 				calls.push({ kind: 'setVideoProvider', provider });

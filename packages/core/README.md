@@ -55,6 +55,10 @@ Effects (`NodeBase.effects`, applied by `evalEffects` to every node type) gain e
 
 Template variables reach procedural params: `{{name}}` in a string param counts as a text use (`listTemplateVariables`), `resolveTemplate` / `applyTemplateVariables` substitute it (the template view uses the variable's default so the chart still draws), and `renameVariable` / `removeVariable({ inline: true })` rewrite params too.
 
+## 3D models (CF-308)
+
+`src/model3d.ts` (pure) holds what every 3D backend shares: `MODEL3D_PRIMITIVES` (`cube`, `torus`, `crystal`, `mockup`) and their default materials `MODEL3D_PRIMITIVE_MATERIALS`, `DEFAULT_MODEL3D_CAMERA` (35°, 4 units), the field ranges `MODEL3D_FOV_RANGE`, `MODEL3D_DISTANCE_RANGE` and `MODEL3D_SPIN_RANGE`, `model3dRotation(node, localMs, out?)` (the keyframed `rotX` / `rotY` / `rotZ` in degrees plus `autoSpin.degPerSec × localMs / 1000` on its axis), `model3dClipSeconds(localMs)` (the animation clip time) and `documentHasModel3d(doc)`. A frame depends only on the node and its local time. The store command `addModel3d(store, parent, { node, asset? })` adds a primitive, or a model file with its `model3d` asset, in one `add-model3d` transaction (asset reuse and refusal rules as `addImage`). [`@canvasforge/renderer-3d`](../renderer-3d/README.md) draws them.
+
 ## Templates (CF-209)
 
 A document can be a template. It declares its variables in `CFDocument.variables` as `{ [name]: { type: 'text' | 'image' | 'color', default } }` and uses them in three ways:

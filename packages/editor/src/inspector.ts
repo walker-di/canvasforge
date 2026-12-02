@@ -6,6 +6,10 @@ import {
 	MAX_VIDEO_PLAYBACK_RATE,
 	MIN_VIDEO_PLAYBACK_RATE,
 	MIXED,
+	MODEL3D_DISTANCE_RANGE,
+	MODEL3D_FOV_RANGE,
+	MODEL3D_PRIMITIVE_MATERIALS,
+	MODEL3D_SPIN_RANGE,
 	isAnimated,
 	sampleNumber,
 	type Animatable,
@@ -76,7 +80,15 @@ export type NumberFieldKey =
 	| 'playbackRate'
 	| 'volume'
 	| 'fadeInMs'
-	| 'fadeOutMs';
+	| 'fadeOutMs'
+	| 'rotX'
+	| 'rotY'
+	| 'rotZ'
+	| 'spinSpeed'
+	| 'fov'
+	| 'cameraDistance'
+	| 'metalness'
+	| 'roughness';
 
 /** Range and step of a numeric field (schema bounds; values outside are clamped by {@link clampField}). */
 export interface NumberFieldSpec {
@@ -126,7 +138,17 @@ export const NUMBER_FIELDS: Readonly<Record<NumberFieldKey, NumberFieldSpec>> = 
 	// whole ms (0 = none: the field is then left out).
 	volume: { min: 0, max: MAX_AUDIO_VOLUME, step: 0.05, display: 100, animatable: true },
 	fadeInMs: { min: 0, max: MAX_MEDIA_MS, step: 100, integer: true },
-	fadeOutMs: { min: 0, max: MAX_MEDIA_MS, step: 100, integer: true }
+	fadeOutMs: { min: 0, max: MAX_MEDIA_MS, step: 100, integer: true },
+	// 3D (CF-308): model rotation in degrees (keyframable), auto-spin speed in degrees per second
+	// (0 = no spin: `autoSpin` is then left out), camera, and material overrides.
+	rotX: { min: -3600, max: 3600, step: 1, animatable: true },
+	rotY: { min: -3600, max: 3600, step: 1, animatable: true },
+	rotZ: { min: -3600, max: 3600, step: 1, animatable: true },
+	spinSpeed: { min: MODEL3D_SPIN_RANGE.min, max: MODEL3D_SPIN_RANGE.max, step: 5 },
+	fov: { min: MODEL3D_FOV_RANGE.min, max: MODEL3D_FOV_RANGE.max, step: 1 },
+	cameraDistance: { min: MODEL3D_DISTANCE_RANGE.min, max: MODEL3D_DISTANCE_RANGE.max, step: 0.1 },
+	metalness: { min: 0, max: 1, step: 0.05 },
+	roughness: { min: 0, max: 1, step: 0.05 }
 });
 
 /** Clamp `value` into the field's range (and round whole-number fields). Not finite → `null`. */
@@ -180,6 +202,21 @@ function rawNumber(node: Node, key: NumberFieldKey): Animatable<number> | undefi
 		case 'fadeInMs':
 		case 'fadeOutMs':
 			return node.type === 'video' || node.type === 'audio' ? (node[key] ?? 0) : undefined;
+		case 'rotX':
+		case 'rotY':
+		case 'rotZ':
+			return node.type === 'model3d' ? node[key] : undefined;
+		case 'spinSpeed':
+			return node.type === 'model3d' ? (node.autoSpin?.degPerSec ?? 0) : undefined;
+		case 'fov':
+			return node.type === 'model3d' ? node.camera.fov : undefined;
+		case 'cameraDistance':
+			return node.type === 'model3d' ? node.camera.distance : undefined;
+		case 'metalness':
+		case 'roughness':
+			// Without an override: the primitive's own value; a model file's materials are shown as 0 metal, fully rough.
+			if (node.type !== 'model3d') return undefined;
+			return node.material?.[key] ?? (node.source.kind === 'primitive' ? MODEL3D_PRIMITIVE_MATERIALS[node.source.shape][key] : key === 'metalness' ? 0 : 1);
 		default:
 			return undefined;
 	}
@@ -269,6 +306,16 @@ export interface ValueFields {
 	loop: boolean;
 	/** Video: its sound is not played (CF-304; preview `<video>` elements are always muted, the audio graph plays the sound). */
 	muted: boolean;
+	/** 3D: axis of the auto-spin (CF-308); kept for a speed of 0 as `'y'`. */
+	spinAxis: 'x' | 'y' | 'z';
+	/** 3D: `'room'` (image-based lighting) or `'none'` (two plain lights). */
+	environment: 'room' | 'none';
+	/** 3D: override colour `#rrggbb` of the model's materials, `'none'` for the model's own colours. */
+	materialColor: string;
+	/** 3D: draw the model as a wireframe. */
+	wireframe: boolean;
+	/** 3D: animation clip of a glTF model, `''` for its first clip. */
+	clipName: string;
 }
 
 /** Keys of {@link ValueFields}. */
@@ -313,6 +360,16 @@ function rawValue<K extends ValueFieldKey>(node: Node, key: K): ValueFields[K] |
 			case 'loop':
 			case 'muted':
 				return node.type === 'video' ? node[key as 'loop' | 'muted'] : undefined;
+			case 'spinAxis':
+				return node.type === 'model3d' ? (node.autoSpin?.axis ?? 'y') : undefined;
+			case 'environment':
+				return node.type === 'model3d' ? node.environment : undefined;
+			case 'materialColor':
+				return node.type === 'model3d' ? (node.material?.color?.slice(0, 7).toLowerCase() ?? 'none') : undefined;
+			case 'wireframe':
+				return node.type === 'model3d' ? (node.material?.wireframe ?? false) : undefined;
+			case 'clipName':
+				return node.type === 'model3d' && node.source.kind === 'asset' ? (node.clipName ?? '') : undefined;
 		}
 		return undefined;
 	})();
@@ -387,6 +444,20 @@ export function numberFieldPatch(node: Node, key: NumberFieldKey, value: number,
 		case 'fadeInMs':
 		case 'fadeOutMs':
 			return { [key]: clamped === 0 ? undefined : clamped };
+		case 'rotX':
+		case 'rotY':
+		case 'rotZ':
+			return { [key]: next };
+		case 'spinSpeed':
+			if (node.type !== 'model3d') return null;
+			return { autoSpin: clamped === 0 ? undefined : { axis: node.autoSpin?.axis ?? 'y', degPerSec: clamped } };
+		case 'fov':
+			return { camera: { fov: clamped } };
+		case 'cameraDistance':
+			return { camera: { distance: clamped } };
+		case 'metalness':
+		case 'roughness':
+			return { material: { [key]: clamped } };
 		default:
 			return null;
 	}
@@ -441,6 +512,26 @@ export function valueFieldPatch<K extends ValueFieldKey>(node: Node, key: K, val
 			return typeof value === 'string' && COLOR.test(value) && value !== node.tint ? { tint: value.toLowerCase() } : null;
 		case 'align':
 			return node.type === 'text' && node.paragraph.align !== value ? { paragraph: { align: value } } : null;
+		case 'spinAxis':
+			if (node.type !== 'model3d' || (value !== 'x' && value !== 'y' && value !== 'z') || (node.autoSpin?.axis ?? 'y') === value) return null;
+			// Without a spin the axis is only the default of the next speed: it starts at 30°/s.
+			return { autoSpin: { axis: value, degPerSec: node.autoSpin?.degPerSec ?? 30 } };
+		case 'environment':
+			return node.type === 'model3d' && (value === 'room' || value === 'none') && node.environment !== value ? { environment: value } : null;
+		case 'materialColor': {
+			if (node.type !== 'model3d') return null;
+			const current = node.material?.color?.slice(0, 7).toLowerCase() ?? 'none';
+			if (value === 'none') return current === 'none' ? null : { material: { color: undefined } };
+			if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/iu.test(value) || value.toLowerCase() === current) return null;
+			return { material: { color: value.toLowerCase() } };
+		}
+		case 'wireframe':
+			return node.type === 'model3d' && typeof value === 'boolean' && (node.material?.wireframe ?? false) !== value ? { material: { wireframe: value ? true : undefined } } : null;
+		case 'clipName': {
+			if (node.type !== 'model3d' || typeof value !== 'string') return null;
+			const name = value.slice(0, 200);
+			return (node.clipName ?? '') === name ? null : { clipName: name === '' ? undefined : name };
+		}
 		case 'autoHeight': {
 			if (node.type !== 'text' || node.autoHeight === value) return null;
 			// A fixed box keeps the height it has now (at least the text's line height).

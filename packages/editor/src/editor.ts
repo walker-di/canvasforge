@@ -25,6 +25,10 @@ import {
 	addImage as coreAddImage,
 	addVideo as coreAddVideo,
 	addAudio as coreAddAudio,
+	addModel3d as coreAddModel3d,
+	documentHasModel3d,
+	type Model3dNode,
+	type Model3dPrimitive,
 	resolveAudioSchedule,
 	addAudioTrack as coreAddAudioTrack,
 	removeAudioTrack as coreRemoveAudioTrack,
@@ -122,6 +126,8 @@ import {
 	type ElementDefaults,
 	type ElementKind
 } from './elements.js';
+import { MAX_MODEL3D_FILE_BYTES, MODEL3D_FILE_TYPES, createModel3dElement, loadModel3dModule, model3dFileType, type Model3dModule, type Model3dModuleLoader } from './model3d.js';
+import type { Model3dBridgeApi, Model3dInfo, Model3dWarning } from '@canvasforge/renderer-3d';
 import { SessionVideos, createGestureAudioContext, documentHasMedia, documentHasVideo, loadMediaModule, type GestureAudioContext, type MediaModule, type MediaModuleLoader } from './media.js';
 import type { AudioPlayer, ExportVideoOptions, LoudnessOptions, MediaPipeline, PlayerAudioContext, VideoExportCapability, VideoExportFormat, VideoExportLimits, VideoExportPlan, VideoExportProgress } from '@canvasforge/video';
 import { insertionLayer, layerHasLocks, type TreeMove } from './panels.js';
@@ -257,6 +263,11 @@ export interface EditorEvents {
 	commit: (document: CFDocument, entry: HistoryEntry) => void;
 	/** Render, patch-sync and listener errors. Without any `error` listener they go to `console.error`. */
 	error: (error: unknown) => void;
+	/**
+	 * When a 3D node's model finished loading or failed (CF-308): its
+	 * {@link Editor.model3dInfo} changed (clip names, triangle count, error).
+	 */
+	model3d: (nodeId: string) => void;
 }
 
 /** Options of {@link createEditor}. */
@@ -331,6 +342,16 @@ export interface EditorOptions {
 	audio?: boolean;
 	/** Defaults of {@link EditorAudioInsertOptions} limits: `maxBytes` (50 MiB) and `maxDurationMs` (20 min). */
 	audioLimits?: { maxBytes?: number; maxDurationMs?: number };
+	/**
+	 * 3D nodes (CF-308). By default the editor loads `@canvasforge/renderer-3d`
+	 * and Three with dynamic `import()`s the first time the document has a
+	 * model3d node or asset (or on {@link Editor.insertModel3d} /
+	 * {@link Editor.insertModel3dFile}), so a host whose documents have no 3D
+	 * never downloads Three. Pass your own loader to control the chunks, or
+	 * `false` to turn 3D off (model3d nodes draw as a placeholder,
+	 * `insertModel3dFile` rejects with code `unsupported`).
+	 */
+	model3d?: false | Model3dModuleLoader;
 }
 
 /** Options of {@link Editor.insertAudio}. */
@@ -1116,6 +1137,39 @@ export interface Editor {
 	insertAudio(file: Blob, options?: EditorAudioInsertOptions): Promise<{ nodeId: string | null; trackId: string | null; assetId: string }>;
 	/** The limits {@link Editor.insertAudio} applies by default: `EditorOptions.audioLimits`, else 50 MiB and 20 minutes. */
 	readonly audioLimits: { readonly maxBytes: number; readonly maxDurationMs: number };
+	/** Whether 3D is on (`EditorOptions.model3d` is not `false`); UIs hide the 3D elements without it. */
+	readonly model3dAvailable: boolean;
+	/**
+	 * Insert a 3D primitive (CF-308): a model3d node drawing `shape` (`cube`,
+	 * `torus`, `crystal` or `mockup`) in a square box half the scene's shorter
+	 * side, room environment, default camera, centred in the view, as ONE undo
+	 * step (core `addModel3d`, label `add-model3d`), then selected. Starts
+	 * loading the 3D module (the node shows a placeholder until it is loaded).
+	 * @returns The new node id.
+	 * @throws CommandError as {@link Editor.insertElement}.
+	 */
+	insertModel3d(shape: Model3dPrimitive, options?: EditorInsertOptions & { name?: string }): string;
+	/**
+	 * Insert a 3D model file (CF-308): `.glb`, single-file `.gltf` (buffers and
+	 * images embedded as `data:` URIs) or `.obj`, at most `MAX_MODEL3D_FILE_BYTES`
+	 * (30 MiB). The file is parsed by the 3D bridge first (format, at most
+	 * 500k triangles, no outside files, Draco / KTX2 only with decoders); its
+	 * bytes become a content-addressed model3d asset (`m3d-<sha256>`, a `data:`
+	 * URL) and a model3d node drawing it (its first animation clip, if any),
+	 * in ONE undo step (label `add-model3d`), then selected. Resolves with the
+	 * bridge's import warnings (`many_triangles` over 200k triangles,
+	 * `texture_downscaled` for textures over 2048 px, `compressed_texture`),
+	 * for the UI to show.
+	 * @throws (rejects) Error with `code` `'unsupported'` (not a GLB / glTF / OBJ file, or 3D off), `'too_large'`, `'too_complex'`, `'external_resource'`, `'decoder_missing'` or `'decode'` (damaged); CommandError as {@link Editor.insertElement}.
+	 */
+	insertModel3dFile(file: Blob, options?: EditorInsertOptions & { name?: string }): Promise<{ nodeId: string; assetId: string; warnings: readonly Model3dWarning[] }>;
+	/**
+	 * What the stage's 3D bridge knows about model3d node `nodeId`: load state,
+	 * animation clip names (for a clip picker), triangle count, warnings and
+	 * the error of a model that cannot be drawn; `undefined` before the 3D
+	 * module is loaded or the node was drawn. The `model3d` event says when it changes.
+	 */
+	model3dInfo(nodeId: string): Model3dInfo | undefined;
 	/** Preview sound: master volume and mute (CF-304). */
 	readonly audio: EditorAudio;
 	/** Select nodes on the stage (interaction `setSelection`); `false` without an interaction. Ends a text session first. */
@@ -1371,7 +1425,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	 */
 	let pendingSelectId: string | undefined;
 
-	const listeners: Listeners = { change: new Set(), scene: new Set(), time: new Set(), commit: new Set(), error: new Set() };
+	const listeners: Listeners = { change: new Set(), scene: new Set(), time: new Set(), commit: new Set(), error: new Set(), model3d: new Set() };
 	const stateListeners = new Set<{ fn: (state: EditorState) => void }>();
 
 	// ---------------------------------------------------------------------
@@ -1526,6 +1580,64 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			}
 		);
 		return mediaLoad;
+	}
+
+	/** CF-308: the stage renderer's 3D bridge (null until `@canvasforge/renderer-3d` and Three are loaded) and its pending load. */
+	let stageBridge: Model3dBridgeApi | null = null;
+	let model3dLoad: Promise<{ module: Model3dModule; three: Awaited<ReturnType<Model3dModule['loadThree']>> } | undefined> | undefined;
+
+	/** Load `@canvasforge/renderer-3d` and Three once (module and namespace). Resolves `undefined` when 3D is off or the load failed (reported). */
+	function loadModel3d(): Promise<{ module: Model3dModule; three: Awaited<ReturnType<Model3dModule['loadThree']>> } | undefined> {
+		if (options.model3d === false) return Promise.resolve(undefined);
+		model3dLoad ??= (options.model3d ?? loadModel3dModule)()
+			.then(async (module) => ({ module, three: await module.loadThree() }))
+			.catch((error: unknown) => {
+				model3dLoad = undefined;
+				if (!destroyed) report(error);
+				return undefined;
+			});
+		return model3dLoad;
+	}
+
+	/**
+	 * A bridge for an export renderer (its own WebGL context; the caller
+	 * destroys it), or `undefined` when `document` has no 3D or 3D is off.
+	 */
+	async function exportBridge(document: CFDocument): Promise<Model3dBridgeApi | undefined> {
+		if (!documentHasModel3d(document)) return undefined;
+		const loaded = await loadModel3d();
+		return loaded ? loaded.module.createModel3dBridge({ three: loaded.three }) : undefined;
+	}
+
+	/**
+	 * Load the 3D module and attach a bridge to the stage renderer (CF-308).
+	 * The bridge's `prepare` is wrapped to fire the `model3d` event when a
+	 * node's load state changes. Resolves with the bridge, or `undefined`.
+	 */
+	function ensureModel3d(): Promise<Model3dBridgeApi | undefined> {
+		if (stageBridge) return Promise.resolve(stageBridge);
+		return loadModel3d().then((loaded) => {
+			if (!loaded || destroyed) return undefined;
+			if (stageBridge) return stageBridge;
+			const bridge = loaded.module.createModel3dBridge({
+				three: loaded.three,
+				// Frames drawn while the bridge's WebGL context was lost show placeholders: draw again once it is back.
+				onContextRestored: () => {
+					if (!destroyed) requestRender();
+				}
+			});
+			const prepare = bridge.prepare.bind(bridge);
+			bridge.prepare = async (node, asset, context) => {
+				const before = bridge.info(node.id)?.state;
+				await prepare(node, asset, context);
+				const after = bridge.info(node.id)?.state;
+				if (after !== before && after !== 'loading' && !destroyed) emit('model3d', node.id);
+			};
+			stageBridge = bridge;
+			renderer.setModel3dBridge(bridge);
+			requestRender();
+			return bridge;
+		});
 	}
 
 	/**
@@ -1835,6 +1947,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		batch(() => {
 			doc = next;
 			if (!pipeline && documentHasMedia(next, audioEnabled)) void ensureMedia();
+			if (!stageBridge && documentHasModel3d(next)) void ensureModel3d();
 			try {
 				if (source === 'replace') renderer.setDocument(next);
 				else renderer.applyPatches(next, patches);
@@ -2192,6 +2305,49 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		return { nodeId, trackId: null, assetId };
 	}
 
+	function insertModel3d(shape: Model3dPrimitive, opts: EditorInsertOptions & { name?: string } = {}): string {
+		assertAlive();
+		cancelDrag();
+		const target = insertTarget(opts);
+		const node = createModel3dElement(freshNodeId(), { kind: 'primitive', shape }, target.size, target.center, opts.name);
+		const nodeId = coreAddModel3d(store, { sceneId: target.sceneId, layerId: target.layer.id }, { node });
+		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
+		return nodeId;
+	}
+
+	async function insertModel3dFile(file: Blob, opts: EditorInsertOptions & { name?: string } = {}): Promise<{ nodeId: string; assetId: string; warnings: readonly Model3dWarning[] }> {
+		assertAlive();
+		const fail = (code: string, message: string): never => {
+			throw Object.assign(new Error(message), { code });
+		};
+		const fileName = (file as { name?: unknown }).name;
+		const type = model3dFileType({ type: file.type, ...(typeof fileName === 'string' ? { name: fileName } : {}) });
+		if (!type) fail('unsupported', `insertModel3dFile: "${(typeof fileName === 'string' && fileName) || file.type || 'unknown'}" is not a .glb, .gltf or .obj model`);
+		if (file.size > MAX_MODEL3D_FILE_BYTES) fail('too_large', `insertModel3dFile: the model is larger than ${MAX_MODEL3D_FILE_BYTES} bytes`);
+		const bridge = await ensureModel3d();
+		if (!bridge) fail('unsupported', 'insertModel3dFile: 3D support is off or could not be loaded');
+		const mime = MODEL3D_FILE_TYPES[type as NonNullable<typeof type>];
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		let warnings: readonly Model3dWarning[] = [];
+		try {
+			({ warnings } = await (bridge as Model3dBridgeApi).probe(bytes, { mime, ...(typeof fileName === 'string' ? { name: fileName } : {}) }));
+		} catch (error) {
+			const code = (error as { code?: unknown }).code;
+			const passed = ['unsupported', 'too_large', 'too_complex', 'external_resource', 'decoder_missing'];
+			fail(typeof code === 'string' && passed.includes(code) ? code : 'decode', `insertModel3dFile: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		const sha256 = await sha256Hex(bytes);
+		assertAlive();
+		const assetId = `m3d-${sha256.slice(0, 16)}`;
+		const asset: AssetRef = { id: assetId, kind: 'model3d', src: `data:${mime};base64,${encodeBase64(bytes)}`, mime, bytes: bytes.length, sha256 };
+		cancelDrag();
+		const target = insertTarget(opts);
+		const node: Model3dNode = createModel3dElement(freshNodeId(), { kind: 'asset', assetId }, target.size, target.center, opts.name ?? fileStem(file));
+		const nodeId = coreAddModel3d(store, { sceneId: target.sceneId, layerId: target.layer.id }, { asset, node });
+		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
+		return { nodeId, assetId, warnings };
+	}
+
 	const audioApi: EditorAudio = {
 		enabled: audioEnabled,
 		get volume() {
@@ -2496,6 +2652,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				resizeRenderer(sceneSize(doc, scene));
 				const localMs = scene.id === activeSceneId ? sceneLocalMs : 0;
 				if (documentHasVideo(doc)) await ensureMedia();
+				if (documentHasModel3d(doc)) await ensureModel3d();
 				if (destroyed) throw new Error('editor destroyed');
 				pipeline?.setMode('exact');
 				// The node being edited inline is hidden on the stage only, never in an export. Editing
@@ -2530,6 +2687,8 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			const document = values === null ? doc : resolveTemplate(doc, values);
 			const localMs = sceneId === activeSceneId ? sceneLocalMs : 0;
 			const media = documentHasVideo(document) ? await ensureMedia() : undefined;
+			// 3D nodes rasterise through a bridge of the rasterizer's own (CF-308).
+			const model3d = documentHasModel3d(document) ? await loadModel3d() : undefined;
 			let rasterizer: NodeRasterizer | undefined;
 			try {
 				return await svgExporter({
@@ -2545,7 +2704,8 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 							renderer: factory,
 							...(options.fonts ? { fonts: options.fonts } : {}),
 							// Video nodes rasterise their frame-exact decode at `localMs`.
-							...(media ? { video: (internal: Renderer) => media.createMediaPipeline({ renderer: internal, assets, mode: 'exact' }) } : {})
+							...(media ? { video: (internal: Renderer) => media.createMediaPipeline({ renderer: internal, assets, mode: 'exact' }) } : {}),
+							...(model3d ? { model3d: () => model3d.module.createModel3dBridge({ three: model3d.three }) } : {})
 						});
 						return rasterizer.rasterize(document, request.sceneId, nodeId, request.localMs, request.box);
 					}
@@ -2591,6 +2751,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			});
 			syncAudio();
 			let exportRenderer: Renderer | undefined;
+			let exportModel3d: Model3dBridgeApi | undefined;
 			// The export's own signal: aborted by the caller's signal or by destroy().
 			const controller = new AbortController();
 			const abort = (reason: unknown): void => controller.abort(reason);
@@ -2605,13 +2766,17 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				const plan = module.planExport?.(snapshotDoc, { ...rest, streaming: rest.target !== undefined });
 				const width = plan?.width ?? Math.max(2, Math.floor(opts.width ?? snapshotDoc.width));
 				const height = plan?.height ?? Math.max(2, Math.floor(opts.height ?? snapshotDoc.height));
+				// 3D nodes draw through a bridge of the export's own: frames depend only on node and time (CF-308).
+				exportModel3d = await exportBridge(snapshotDoc);
+				controller.signal.throwIfAborted();
 				exportRenderer = await factory({
 					width: width - (width % 2),
 					height: height - (height % 2),
 					resolution: 1,
 					assets,
 					measurer,
-					...(options.fonts ? { fonts: options.fonts } : {})
+					...(options.fonts ? { fonts: options.fonts } : {}),
+					...(exportModel3d ? { model3d: exportModel3d } : {})
 				});
 				controller.signal.throwIfAborted();
 				exportRenderer.setDocument(snapshotDoc);
@@ -2632,6 +2797,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				opts.signal?.removeEventListener('abort', onCallerAbort);
 				videoExportAborts.delete(abort);
 				exportRenderer?.destroy();
+				exportModel3d?.destroy();
 				videoExports--;
 				if (!destroyed) {
 					changed();
@@ -3059,6 +3225,14 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		},
 		insertAudio,
 		audioLimits,
+		model3dAvailable: options.model3d !== false,
+		insertModel3d(shape, opts) {
+			const id = insertModel3d(shape, opts);
+			void ensureModel3d();
+			return id;
+		},
+		insertModel3dFile,
+		model3dInfo: (nodeId) => stageBridge?.info(nodeId),
 		audio: audioApi,
 		select(ids) {
 			assertAlive();
@@ -3221,6 +3395,9 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			gestureContext?.close().catch(() => undefined);
 			gestureContext = null;
 			renderer.destroy();
+			// After the renderer, which released its models on the bridge; the bridge is the editor's.
+			stageBridge?.destroy();
+			stageBridge = null;
 			sessionVideos.destroy();
 		}
 	};
@@ -3230,6 +3407,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	else layout();
 	state = snapshot();
 	if (documentHasMedia(doc, audioEnabled)) void ensureMedia();
+	if (documentHasModel3d(doc)) void ensureModel3d();
 	requestRender();
 	return editor;
 }

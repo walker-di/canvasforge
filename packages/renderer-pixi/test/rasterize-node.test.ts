@@ -98,7 +98,7 @@ describe('createNodeRasterizer', () => {
 		const image: ImageNode = { id: 'pic', type: 'image', visible: true, locked: false, opacity: 1, transform: { ...identity }, assetId: 'pic', width: 16, height: 16, fit: 'fill' };
 		const document = doc([scene('s', [image])], { assets: { pic: { id: 'pic', kind: 'image', src: 'asset:pic', mime: 'image/png' } } });
 		const rasterizer = make({ assets: memoryAssets({ pic: png }) });
-		expect(rasterizer.stats()).toEqual({ scenesRetained: 0, texturesLive: 0, managedTextures: 0, videoTextures: 0 });
+		expect(rasterizer.stats()).toEqual({ scenesRetained: 0, texturesLive: 0, managedTextures: 0, videoTextures: 0, model3dTextures: 0, model3dPrepared: 0 });
 		const counts: number[] = [];
 		for (let i = 0; i < 6; i++) {
 			const raster = await decode(await rasterizer.rasterize(document, 's', 'pic', 0, { x: 0, y: 0, width: 16 + (i % 3), height: 16 }));
@@ -109,7 +109,7 @@ describe('createNodeRasterizer', () => {
 		expect(new Set(counts.slice(1)).size).toBe(1);
 		rasterizer.destroy();
 		rasterizer.destroy();
-		expect(rasterizer.stats()).toEqual({ scenesRetained: 0, texturesLive: 0, managedTextures: 0, videoTextures: 0 });
+		expect(rasterizer.stats()).toEqual({ scenesRetained: 0, texturesLive: 0, managedTextures: 0, videoTextures: 0, model3dTextures: 0, model3dPrepared: 0 });
 		await expect(rasterizer.rasterize(document, 's', 'pic', 0, { x: 0, y: 0, width: 16, height: 16 })).rejects.toThrow(/destroyed/u);
 	});
 

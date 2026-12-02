@@ -102,6 +102,17 @@ export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
 export { withDataUrlAssets } from './svg.js';
 export { documentHasAudio, documentHasMedia, documentHasVideo, loadMediaModule, type MediaModule, type MediaModuleLoader } from './media.js';
 export {
+	MAX_MODEL3D_FILE_BYTES,
+	MODEL3D_ACCEPT,
+	MODEL3D_FILE_EXTENSIONS,
+	MODEL3D_FILE_TYPES,
+	createModel3dElement,
+	loadModel3dModule,
+	model3dFileType,
+	type Model3dModule,
+	type Model3dModuleLoader
+} from './model3d.js';
+export {
 	AUDIO_ACCEPT,
 	AUDIO_FILE_EXTENSIONS,
 	AUDIO_MIME_TYPES,
@@ -153,6 +164,14 @@ export {
 // @canvasforge/editor and @canvasforge/storyboard (plan §2.1), so what they need from core and
 // renderer-pixi is re-exported here.
 export {
+	DEFAULT_MODEL3D_CAMERA,
+	MODEL3D_DISTANCE_RANGE,
+	MODEL3D_FOV_RANGE,
+	MODEL3D_PRIMITIVES,
+	MODEL3D_SPIN_RANGE,
+	documentHasModel3d,
+	type Model3dNode,
+	type Model3dPrimitive,
 	EFFECT_AMOUNT_RANGES,
 	EFFECT_DEFAULT_AMOUNTS,
 	EFFECT_PHASE_PRESETS,
@@ -332,6 +351,8 @@ export {
 	type RendererOptions,
 	type RendererStats
 } from '@canvasforge/renderer-pixi';
+// Types of the 3D bridge (CF-308); the runtime stays in the lazily loaded @canvasforge/renderer-3d chunk.
+export type { Model3dErrorCode, Model3dInfo, Model3dWarning } from '@canvasforge/renderer-3d';
 // Types of the video export (CF-305); the runtime stays in the lazily loaded @canvasforge/video chunk.
 export type {
 	LoudnessOptions,

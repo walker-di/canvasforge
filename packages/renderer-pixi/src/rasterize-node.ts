@@ -1,5 +1,6 @@
 import { findNode, type CFDocument, type Node, type Scene, type TextMeasurer } from '@canvasforge/core';
 import type { AssetLoader, FontLoader } from './fonts.js';
+import type { Model3dBridge } from './model3d.js';
 import { createRenderer, type Renderer, type RendererOptions, type RendererStats } from './renderer.js';
 
 /** Options of {@link createNodeRasterizer}. */
@@ -21,6 +22,13 @@ export interface NodeRasterizerOptions {
 	 * rasterizer. Without it video nodes rasterise as the placeholder.
 	 */
 	video?: (renderer: Renderer) => { destroy(): void };
+	/**
+	 * Create a 3D bridge for the internal renderer once it exists (CF-308),
+	 * e.g. `() => createModel3dBridge({ three })` from `@canvasforge/renderer-3d`.
+	 * The bridge is destroyed with the rasterizer. Without it 3D nodes
+	 * rasterise as the placeholder.
+	 */
+	model3d?: () => Model3dBridge;
 }
 
 /** The node box a raster covers, node-local px (core `Rect`). */
@@ -44,8 +52,8 @@ export interface NodeRasterizer {
 	 * attached, see {@link NodeRasterizerOptions.video}; it keeps its clip
 	 * window, so outside it nothing is drawn; a procedural node keeps it too,
 	 * so its animation runs from the window start as on the stage, and draws
-	 * its chart, particles or spectrum; 3D nodes are the renderer's
-	 * placeholders until their pipeline exists). Calls are serialised.
+	 * its chart, particles or spectrum; a 3D node shows its model at `localMs`
+	 * when a `model3d` bridge is attached, see {@link NodeRasterizerOptions.model3d}). Calls are serialised.
 	 * @throws Error (rejects) for an unknown scene or node, an empty box, or after `destroy`.
 	 */
 	rasterize(doc: CFDocument, sceneId: string, nodeId: string, localMs: number, box: RasterBox): Promise<string>;
@@ -58,7 +66,7 @@ export interface NodeRasterizer {
 /** Largest raster side, device px (as texture-mode SVGs). */
 const MAX_SIDE = 4096;
 
-const EMPTY_STATS: RendererStats = { scenesRetained: 0, texturesLive: 0, managedTextures: 0, videoTextures: 0 };
+const EMPTY_STATS: RendererStats = { scenesRetained: 0, texturesLive: 0, managedTextures: 0, videoTextures: 0, model3dTextures: 0, model3dPrepared: 0 };
 
 async function blobToDataUrl(blob: Blob): Promise<string> {
 	const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -82,6 +90,7 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 	const factory = options.renderer ?? createRenderer;
 	let renderer: Renderer | undefined;
 	let video: { destroy(): void } | undefined;
+	let bridge: Model3dBridge | undefined;
 	let creating: Promise<Renderer> | undefined;
 	let destroyed = false;
 	let queue: Promise<unknown> = Promise.resolve();
@@ -108,6 +117,10 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 		}
 		renderer = created;
 		if (options.video) video = options.video(created);
+		if (options.model3d) {
+			bridge = options.model3d();
+			created.setModel3dBridge(bridge);
+		}
 		return created;
 	}
 
@@ -176,6 +189,8 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 			video = undefined;
 			renderer?.destroy();
 			renderer = undefined;
+			bridge?.destroy();
+			bridge = undefined;
 		}
 	};
 }

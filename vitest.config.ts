@@ -8,13 +8,15 @@ const rendererPixiSource = fileURLToPath(new URL('./packages/renderer-pixi/src/i
 const editorSource = fileURLToPath(new URL('./packages/editor/src/index.ts', import.meta.url));
 const interactionSource = fileURLToPath(new URL('./packages/interaction/src/index.ts', import.meta.url));
 const videoSource = fileURLToPath(new URL('./packages/video/src/index.ts', import.meta.url));
+const renderer3dSource = fileURLToPath(new URL('./packages/renderer-3d/src/index.ts', import.meta.url));
 // Tests run against package sources, not the (possibly stale) dist builds.
 const alias = {
 	'@canvasforge/core': coreSource,
 	'@canvasforge/renderer-pixi': rendererPixiSource,
 	'@canvasforge/interaction': interactionSource,
 	'@canvasforge/editor': editorSource,
-	'@canvasforge/video': videoSource
+	'@canvasforge/video': videoSource,
+	'@canvasforge/renderer-3d': renderer3dSource
 };
 /**
  * Headless Chromium with software WebGL (SwiftShader), one provider per browser project. `webgpu` also
@@ -96,6 +98,24 @@ export default defineConfig({
 						enabled: true,
 						headless: true,
 						provider: browserProvider(true),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 800, height: 600 }
+					}
+				}
+			},
+			{
+				// The 3D bridge (CF-308): Three.js on SwiftShader WebGL, drawn alone and through renderer-pixi.
+				resolve: { alias },
+				define: { __CF_CI__: JSON.stringify(Boolean(process.env.CI)), __CF_PLATFORM__: JSON.stringify(process.platform) },
+				test: {
+					name: 'renderer-3d',
+					include: ['packages/renderer-3d/test/**/*.test.ts'],
+					testTimeout: browserTestTimeout,
+
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: browserProvider(),
 						instances: [{ browser: 'chromium' }],
 						viewport: { width: 800, height: 600 }
 					}

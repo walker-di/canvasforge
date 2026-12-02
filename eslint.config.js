@@ -60,7 +60,7 @@ export const RENDERER_PACKAGES = Object.freeze(['pixi.js', 'pixi-*', '@pixi/*', 
 export const DEPENDENCY_GRAPH = Object.freeze({
 	core: { workspace: [], node: false, forbidden: [...RENDERER_PACKAGES, ...DOM_ONLY_PACKAGES] },
 	'renderer-pixi': { workspace: ['core'], node: false, externals: ['pixi.js', 'pixi-filters'] },
-	'renderer-3d': { workspace: ['core', 'renderer-pixi'], node: false },
+	'renderer-3d': { workspace: ['core', 'renderer-pixi'], node: false, externals: ['three'], peers: ['three'] },
 	interaction: { workspace: ['core', 'renderer-pixi'], node: false },
 	video: { workspace: ['core', 'renderer-pixi'], node: false, externals: ['mediabunny'], peers: ['mediabunny'] },
 	'exporter-svg': { workspace: ['core'], node: false, externals: ['opentype.js', 'fflate'] },

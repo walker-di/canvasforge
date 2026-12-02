@@ -277,10 +277,11 @@ describe('checkDeterminism', () => {
 });
 
 describe('defaults', () => {
-	test('scopes cover core (minus store and clock), renderer-pixi, exporter-svg, interaction, editor and video', () => {
+	test('scopes cover core (minus store and clock), renderer-pixi, renderer-3d, exporter-svg, interaction, editor and video', () => {
 		expect(DETERMINISM_SCOPES).toEqual([
 			{ dir: 'packages/core/src', exclude: ['packages/core/src/store/', 'packages/core/src/clock.ts'] },
 			{ dir: 'packages/renderer-pixi/src', exclude: [] },
+			{ dir: 'packages/renderer-3d/src', exclude: [] },
 			{ dir: 'packages/exporter-svg/src', exclude: [] },
 			{ dir: 'packages/interaction/src', exclude: [] },
 			{ dir: 'packages/editor/src', exclude: [] },

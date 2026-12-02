@@ -104,6 +104,19 @@ export {
 	type VideoTiming
 } from './video.js';
 export {
+	DEFAULT_MODEL3D_CAMERA,
+	MODEL3D_DISTANCE_RANGE,
+	MODEL3D_FOV_RANGE,
+	MODEL3D_PRIMITIVES,
+	MODEL3D_PRIMITIVE_MATERIALS,
+	MODEL3D_SPIN_RANGE,
+	documentHasModel3d,
+	model3dClipSeconds,
+	model3dRotation,
+	type Model3dPrimitive,
+	type Model3dRotation
+} from './model3d.js';
+export {
 	AUDIO_GAIN_STEP_MS,
 	AUDIO_GAIN_TOLERANCE,
 	MAX_AUDIO_VOLUME,
