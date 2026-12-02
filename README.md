@@ -6,7 +6,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 
 > **Built for the [AI Maker Lab Storyboard](https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=readme)**, a storyboard, ekonte (絵コンテ) and animatic tool. The integration is in progress.
 
-**Status: early development.** `@canvasforge/core` (document schema, store with undo/redo, timeline, effects, text layout, bundles, templates), `@canvasforge/renderer-pixi` (PixiJS renderer with filters, a chroma key, masks and image export) and `@canvasforge/exporter-svg` (`toSVG`: a scene as standalone SVG markup, drawn like the renderer, in a browser or on a server) exist, with direct manipulation on the stage (`@canvasforge/interaction`: selection, handles, marquee, grouping, smart guides, crop, masks, keyboard commands), a first editor controller (`@canvasforge/editor`), Svelte 5 bindings (`@canvasforge/svelte`) and an example Studio app (`apps/studio`). Nothing is published to npm yet. The [implementation plan](docs/implementation-plan.md) lists what is coming and in what order.
+**Status: early development.** `@canvasforge/core` (document schema, store with undo/redo, timeline, effects, text layout, bundles, templates), `@canvasforge/renderer-pixi` (PixiJS renderer with filters, a chroma key, masks and image export) and `@canvasforge/exporter-svg` (`toSVG`: a scene as standalone SVG markup, drawn like the renderer, in a browser or on a server) and `@canvasforge/exporter-hyperframes` (a document as a HyperFrames project whose canvas the CanvasForge runtime draws frame by frame) exist, with direct manipulation on the stage (`@canvasforge/interaction`: selection, handles, marquee, grouping, smart guides, crop, masks, keyboard commands), a first editor controller (`@canvasforge/editor`), Svelte 5 bindings (`@canvasforge/svelte`) and an example Studio app (`apps/studio`). Nothing is published to npm yet. The [implementation plan](docs/implementation-plan.md) lists what is coming and in what order.
 
 ## What it will do
 
@@ -29,11 +29,12 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 | `@canvasforge/renderer-3d` | [3D bridge](packages/renderer-3d/README.md): `model3d` nodes (cube, torus, crystal, phone mockup primitives; GLB, glTF and OBJ files) drawn with Three.js for renderer-pixi, deterministic by scene time, limits and typed errors | In progress |
 | `@canvasforge/interaction` | Selection, move/resize/rotate/skew handles, marquee, grouping, smart guides and snapping, non-destructive crop, use as mask / release mask, inline rich text editing with IME, and keyboard commands over a DOM overlay | In progress |
 | `@canvasforge/video` | [Media pipeline](packages/video/README.md): video preview with `<video>` elements kept in sync with the clock, frame-exact decoding with mediabunny for paused frames and exports; browser video export later | In progress |
-| `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene, filter, mask and SVG recolour commands, element and image insert, layers-tree and inspector models, SVG import, PNG/JSON export, SVG export through a host-provided exporter | In progress |
+| `@canvasforge/editor` | Framework-free editor controller: store, clock, renderer, scene, filter, mask and SVG recolour commands, element and image insert, layers-tree and inspector models, SVG import, PNG/JSON export, SVG export through a host-provided exporter, HyperFrames project export (lazy loaded) | In progress |
 | `@canvasforge/svelte` | Svelte 5 bindings: `Studio`, `Stage`, `SceneStrip`, `PlaybackBar`, `ElementsPanel`, `LayersPanel`, `Inspector` | In progress |
 | `@canvasforge/react` | React bindings | Planned |
 | `@canvasforge/exporter-svg` | [`toSVG`](packages/exporter-svg/README.md): a scene as a standalone SVG document (pure, deterministic, sanitiser-safe), `importSVG`, an OpenType text measurer for servers | In progress |
-| `@canvasforge/exporter-pdf`, `-hyperframes` | Exporters | Planned |
+| `@canvasforge/exporter-hyperframes` | [HyperFrames export](packages/exporter-hyperframes/README.md), mode 1: a project whose canvas the CanvasForge runtime draws frame by frame (frame source), `<audio>` elements from the audio model, content-addressed assets, a deterministic zip; single-file 2D/3D runtime bundles with a determinism guard. Mode 2 (editable GSAP) later | In progress |
+| `@canvasforge/exporter-pdf` | PDF export | Planned |
 | `@canvasforge/storyboard` | Board, ekonte and animatic helpers | Planned |
 | `@canvasforge/render-server` | Server rendering | Planned |
 

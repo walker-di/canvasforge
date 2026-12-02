@@ -318,6 +318,24 @@ describe('DEPENDENCY_GRAPH', () => {
 		expect(DEPENDENCY_GRAPH.react?.externals).toEqual(['react', 'react-dom']);
 		expect(Object.entries(DEPENDENCY_GRAPH).filter(([, r]) => r.node).map(([k]) => k)).toEqual(['render-server']);
 	});
+
+	test('has exactly the workspace edges the plan §2.1 graph lists', async () => {
+		const plan = await Bun.file(join(REPO_ROOT, 'docs/implementation-plan.md')).text();
+		const section = plan.slice(plan.indexOf('Dependency rules', plan.indexOf('### 2.1 ')), plan.indexOf('### 2.2 '));
+		const open = section.indexOf('```') + 3;
+		const block = section.slice(open, section.indexOf('```', open));
+		const planned = new Map<string, string[]>();
+		for (const line of block.split('\n')) {
+			const match = /^(.+?)\s+→\s+(.+)$/u.exec(line.trim());
+			if (!match) continue;
+			// Edge names: drop annotations such as "(peer)" and "(Node only)", keep "(renderer-3d optional, lazy)".
+			const names = match[2]!.replace(/\((?:peer|Node only)\)/gu, '').replace(/[()]/gu, ',').split(/[,\s]+/u);
+			const workspace = names.filter((name) => DEPENDENCY_GRAPH[name] !== undefined).sort();
+			for (const from of match[1]!.split('/').map((name) => name.trim())) planned.set(from, workspace);
+		}
+		const encoded = Object.fromEntries(Object.entries(DEPENDENCY_GRAPH).map(([name, rule]) => [name, [...rule.workspace].sort()]));
+		expect(encoded).toEqual(Object.fromEntries([...planned.entries()].sort(([a], [b]) => (a < b ? -1 : 1))));
+	});
 });
 
 describe('CLI', () => {

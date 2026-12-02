@@ -47,6 +47,8 @@ describe('CI workflow', () => {
 		for (const command of [
 			'bunx tsc -b',
 			'bun run typecheck:scripts',
+			'bun run typecheck:runtime',
+			'bun run build:runtime',
 			'bun run schema:check',
 			'bun run lint',
 			'bun run check:deps',
@@ -64,18 +66,32 @@ describe('CI workflow', () => {
 		}
 	});
 
+	test('lints the HyperFrames exports once the runtime bundles are built (CF-401)', async () => {
+		const ci = await readFile(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
+		const steps = ci.split(/\n\s+- /).slice(1);
+		const runtime = steps.findIndex((s) => s.trimEnd().endsWith('run: bun run build:runtime'));
+		const lint = steps.findIndex((s) => s.trimEnd().endsWith('run: bun run lint:hyperframes'));
+		expect(steps[runtime]).toContain('id: runtime');
+		expect(lint).toBeGreaterThan(runtime);
+		expect(steps[lint]).toContain("!cancelled() && steps.runtime.outcome == 'success'");
+		// The tests import the bundles too: they are built before the test step.
+		expect(runtime).toBeLessThan(steps.findIndex((s) => s.trimEnd().endsWith('run: bun run test:all')));
+	});
+
 	test('the root check script runs every gate, including the script type-check', async () => {
 		const scripts = (await json('package.json')).scripts as Record<string, string>;
 		expect(scripts.check).toBe(
-			'tsc -b && bun run typecheck:scripts && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte'
+			'tsc -b && bun run typecheck:scripts && bun run typecheck:runtime && bun run schema:check && bun run check:deps && bun run check:determinism && bun run lint && bun run check:svelte'
 		);
 		expect(scripts['check:svelte']).toBe('bun run --cwd packages/svelte check && bun run --cwd apps/studio check');
 		expect(scripts['typecheck:scripts']).toBe('tsc -p scripts/test/tsconfig.json');
+		expect(scripts['typecheck:runtime']).toBe('tsc -p packages/exporter-hyperframes/runtime/tsconfig.json');
 	});
 
-	test('the Svelte package dist is built by the root build, CI and prepack', async () => {
+	test('the Svelte package dist and the HyperFrames runtime bundles are built by the root build, CI and prepack', async () => {
 		const scripts = (await json('package.json')).scripts as Record<string, string>;
-		expect(scripts.build).toBe('tsc -b && bun run build:svelte');
+		expect(scripts.build).toBe('tsc -b && bun run build:runtime && bun run build:svelte');
+		expect(scripts['build:runtime']).toBe('bun scripts/build-hyperframes-runtime.ts');
 		expect(scripts['build:svelte']).toBe('bun run --cwd packages/svelte build');
 		const svelte = await json('packages/svelte/package.json');
 		const own = svelte.scripts as Record<string, string>;

@@ -277,7 +277,7 @@ describe('checkDeterminism', () => {
 });
 
 describe('defaults', () => {
-	test('scopes cover core (minus store and clock), renderer-pixi, renderer-3d, exporter-svg, interaction, editor and video', () => {
+	test('scopes cover core (minus store and clock), renderer-pixi, renderer-3d, exporter-svg, interaction, editor, video and exporter-hyperframes (minus its guard)', () => {
 		expect(DETERMINISM_SCOPES).toEqual([
 			{ dir: 'packages/core/src', exclude: ['packages/core/src/store/', 'packages/core/src/clock.ts'] },
 			{ dir: 'packages/renderer-pixi/src', exclude: [] },
@@ -285,7 +285,9 @@ describe('defaults', () => {
 			{ dir: 'packages/exporter-svg/src', exclude: [] },
 			{ dir: 'packages/interaction/src', exclude: [] },
 			{ dir: 'packages/editor/src', exclude: [] },
-			{ dir: 'packages/video/src', exclude: [] }
+			{ dir: 'packages/video/src', exclude: [] },
+			{ dir: 'packages/exporter-hyperframes/src', exclude: [] },
+			{ dir: 'packages/exporter-hyperframes/runtime', exclude: ['packages/exporter-hyperframes/runtime/guard.ts'] }
 		]);
 	});
 

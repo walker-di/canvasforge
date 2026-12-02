@@ -9,6 +9,7 @@ const editorSource = fileURLToPath(new URL('./packages/editor/src/index.ts', imp
 const interactionSource = fileURLToPath(new URL('./packages/interaction/src/index.ts', import.meta.url));
 const videoSource = fileURLToPath(new URL('./packages/video/src/index.ts', import.meta.url));
 const renderer3dSource = fileURLToPath(new URL('./packages/renderer-3d/src/index.ts', import.meta.url));
+const exporterHyperframesSource = fileURLToPath(new URL('./packages/exporter-hyperframes/src/index.ts', import.meta.url));
 // Tests run against package sources, not the (possibly stale) dist builds.
 const alias = {
 	'@canvasforge/core': coreSource,
@@ -16,7 +17,8 @@ const alias = {
 	'@canvasforge/interaction': interactionSource,
 	'@canvasforge/editor': editorSource,
 	'@canvasforge/video': videoSource,
-	'@canvasforge/renderer-3d': renderer3dSource
+	'@canvasforge/renderer-3d': renderer3dSource,
+	'@canvasforge/exporter-hyperframes': exporterHyperframesSource
 };
 /**
  * Headless Chromium with software WebGL (SwiftShader), one provider per browser project. `webgpu` also
@@ -58,6 +60,7 @@ export default defineConfig({
 						'packages/exporter-svg/test/**/*.test.ts',
 						'packages/interaction/test/**/*.test.ts',
 						'packages/editor/test/**/*.test.ts',
+						'packages/exporter-hyperframes/test/**/*.test.ts',
 						'apps/studio/src/**/*.test.ts'
 					],
 					exclude: [...configDefaults.exclude, '**/*.browser.test.ts'],
@@ -145,6 +148,24 @@ export default defineConfig({
 				test: {
 					name: 'video',
 					include: ['packages/video/test/**/*.test.ts'],
+					testTimeout: browserTestTimeout,
+
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: browserProvider(),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 800, height: 600 }
+					}
+				}
+			},
+			{
+				// HyperFrames mode 1 (CF-401): exported projects served by a test service worker and drawn in an iframe.
+				// Needs the runtime bundles in packages/exporter-hyperframes/dist/runtime (`bun run build`).
+				resolve: { alias },
+				test: {
+					name: 'exporter-hyperframes',
+					include: ['packages/exporter-hyperframes/test/**/*.browser.test.ts'],
 					testTimeout: browserTestTimeout,
 
 					browser: {

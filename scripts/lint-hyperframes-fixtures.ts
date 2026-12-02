@@ -1,0 +1,74 @@
+/**
+ * `bun run lint:hyperframes` (CF-401): export the HyperFrames fixtures (a 2D document, one with
+ * audio and video, and the Studio demo; see packages/exporter-hyperframes/test/node-assets.ts) as
+ * mode 1 projects into a scratch folder and run the pinned HyperFrames CLI (`hyperframes lint
+ * --json`, the exporter package's devDependency, never a download) on each. Fails when any
+ * project has a lint error; warnings and info findings are printed.
+ *
+ * Needs the built runtime bundles (`bun run build`).
+ *
+ * Usage: `bun scripts/lint-hyperframes-fixtures.ts [--keep] [--out <dir>]` (`--keep` leaves the
+ * exported projects on disk and prints where).
+ */
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { exportFrameSourceProject, HYPERFRAMES_VERSION } from '../packages/exporter-hyperframes/src/index.ts';
+import { nodeFixtures } from '../packages/exporter-hyperframes/test/node-assets.ts';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const CLI = join(ROOT, 'packages/exporter-hyperframes/node_modules/.bin/hyperframes');
+
+/** One lint finding as `hyperframes lint --json` prints it. */
+export interface LintFinding {
+	code: string;
+	severity: 'error' | 'warning' | 'info';
+	message: string;
+	file?: string;
+}
+
+/** Write a project map into `dir`. */
+export function writeProject(project: ReadonlyMap<string, string | Uint8Array>, dir: string): void {
+	for (const [path, content] of project) {
+		const file = join(dir, path);
+		mkdirSync(dirname(file), { recursive: true });
+		writeFileSync(file, content);
+	}
+}
+
+/** Run the pinned `hyperframes lint --json` on a project folder. */
+export function lintProject(dir: string): { findings: LintFinding[]; raw: string } {
+	const result = spawnSync(CLI, ['lint', dir, '--json'], { encoding: 'utf8', env: { ...process.env, HYPERFRAMES_NO_UPDATE_CHECK: '1', DO_NOT_TRACK: '1' } });
+	const raw = `${result.stdout ?? ''}`;
+	const start = raw.indexOf('{');
+	if (start < 0) throw new Error(`hyperframes lint printed no JSON (exit ${result.status}): ${raw}${result.stderr ?? ''}`);
+	const parsed = JSON.parse(raw.slice(start)) as { findings?: LintFinding[] };
+	return { findings: parsed.findings ?? [], raw };
+}
+
+if (import.meta.main) {
+	const args = process.argv.slice(2);
+	const keep = args.includes('--keep');
+	const out = args.includes('--out') ? resolve(args[args.indexOf('--out') + 1]!) : mkdtempSync(join(tmpdir(), 'cf-hyperframes-lint-'));
+	let errors = 0;
+	try {
+		for (const fixture of nodeFixtures()) {
+			const project = await exportFrameSourceProject(fixture.document, { assets: fixture.assets });
+			const dir = join(out, fixture.name);
+			rmSync(dir, { recursive: true, force: true });
+			writeProject(project, dir);
+			const { findings } = lintProject(dir);
+			const counts = { error: 0, warning: 0, info: 0 };
+			for (const finding of findings) counts[finding.severity]++;
+			errors += counts.error;
+			console.log(`hyperframes@${HYPERFRAMES_VERSION} lint ${fixture.name}: ${counts.error} errors, ${counts.warning} warnings, ${counts.info} info`);
+			for (const finding of findings) console.log(`  ${finding.severity} ${finding.code}: ${finding.message}`);
+		}
+	} finally {
+		if (keep) console.log(`projects kept in ${out}`);
+		else rmSync(out, { recursive: true, force: true });
+	}
+	if (errors > 0) process.exit(1);
+}

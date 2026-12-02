@@ -100,6 +100,18 @@ export interface Messages {
 	exporting: string;
 	/** Status after a failed export. Placeholder: `{error}`. */
 	exportFailed: string;
+	/** Header button that downloads the document as a HyperFrames project zip (CF-401; shown unless the editor's HyperFrames export is off). */
+	exportHyperframes: string;
+	/** Status while the HyperFrames project is built. Placeholders: `{loaded}`, `{total}` (asset and font files read). */
+	exportHyperframesProgress: string;
+	/** Status while the HyperFrames project is zipped. */
+	exportHyperframesZipping: string;
+	/** Status after a HyperFrames export. Placeholder: `{name}` (the downloaded file). */
+	exportHyperframesDone: string;
+	/** Status when text uses font families the document has no font files for. Placeholder: `{families}` (comma separated). */
+	exportHyperframesMissingFonts: string;
+	/** Status when asset files could not be read. Placeholder: `{count}`. */
+	exportHyperframesMissingAssets: string;
 	/** Header button that opens the video export dialog (CF-305). */
 	exportVideo: string;
 	/** Title of the video export dialog. */
@@ -1108,6 +1120,12 @@ export const en: Messages = Object.freeze({
 	exportSvgWarnings: 'SVG exported; {count} element(s) could not be drawn as in the editor: {names}',
 	exporting: 'Exporting…',
 	exportFailed: 'Export failed: {error}',
+	exportHyperframes: 'Export HyperFrames',
+	exportHyperframesProgress: 'Building the HyperFrames project… {loaded} of {total} files',
+	exportHyperframesZipping: 'Zipping the HyperFrames project…',
+	exportHyperframesDone: 'HyperFrames project exported: {name}',
+	exportHyperframesMissingFonts: 'HyperFrames export failed: no font files for {families}. Add the fonts to the document and try again.',
+	exportHyperframesMissingAssets: 'HyperFrames export failed: {count, plural, one {# media file} other {# media files}} could not be read.',
 	exportVideo: 'Export video',
 	exportVideoTitle: 'Export video',
 	exportVideoNote: 'The whole document with its sound, {width} × {height} at {fps} fps, levelled to −14 LUFS. Edits made while it exports are not included.',
@@ -1728,6 +1746,12 @@ export const ja: Messages = Object.freeze({
 	exportSvgWarnings: 'SVG を書き出しました。{count} 個の要素はエディターと同じには描けませんでした: {names}',
 	exporting: '書き出し中…',
 	exportFailed: '書き出しに失敗しました: {error}',
+	exportHyperframes: 'HyperFrames を書き出す',
+	exportHyperframesProgress: 'HyperFrames プロジェクトを作成中… {loaded} / {total} ファイル',
+	exportHyperframesZipping: 'HyperFrames プロジェクトを ZIP にまとめています…',
+	exportHyperframesDone: 'HyperFrames プロジェクトを書き出しました: {name}',
+	exportHyperframesMissingFonts: 'HyperFrames の書き出しに失敗しました: {families} のフォントファイルがありません。ドキュメントにフォントを追加してからもう一度お試しください。',
+	exportHyperframesMissingAssets: 'HyperFrames の書き出しに失敗しました: {count} 個のメディアファイルを読み込めませんでした。',
 	exportVideo: '動画を書き出す',
 	exportVideoTitle: '動画を書き出す',
 	exportVideoNote: 'ドキュメント全体を音声付きで、{width} × {height}、{fps} fps、−14 LUFS の音量で書き出します。書き出し中の編集は含まれません。',
@@ -2348,6 +2372,12 @@ export const ptBR: Messages = Object.freeze({
 	exportSvgWarnings: 'SVG exportado; {count} elemento(s) não puderam ser desenhados como no editor: {names}',
 	exporting: 'Exportando…',
 	exportFailed: 'Falha ao exportar: {error}',
+	exportHyperframes: 'Exportar HyperFrames',
+	exportHyperframesProgress: 'Criando o projeto HyperFrames… {loaded} de {total} arquivos',
+	exportHyperframesZipping: 'Compactando o projeto HyperFrames…',
+	exportHyperframesDone: 'Projeto HyperFrames exportado: {name}',
+	exportHyperframesMissingFonts: 'Falha ao exportar para HyperFrames: faltam arquivos de fonte para {families}. Adicione as fontes ao documento e tente novamente.',
+	exportHyperframesMissingAssets: 'Falha ao exportar para HyperFrames: {count, plural, one {# arquivo de mídia não pôde ser lido} other {# arquivos de mídia não puderam ser lidos}}.',
 	exportVideo: 'Exportar vídeo',
 	exportVideoTitle: 'Exportar vídeo',
 	exportVideoNote: 'O documento inteiro com o som, {width} × {height} a {fps} fps, nivelado em −14 LUFS. Edições feitas durante a exportação não são incluídas.',

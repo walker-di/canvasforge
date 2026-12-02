@@ -1,0 +1,49 @@
+{
+  "name": "@canvasforge/exporter-hyperframes",
+  "version": "0.0.0",
+  "description": "CanvasForge HyperFrames export: a self-contained project that renders a document through window.__hyperframes.registerFrameSource.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "files": ["dist", "runtime/runtime-source.d.ts"],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "imports": {
+    "#runtime-2d": {
+      "types": "./runtime/runtime-source.d.ts",
+      "default": "./dist/runtime/runtime-2d.js"
+    },
+    "#runtime-3d": {
+      "types": "./runtime/runtime-source.d.ts",
+      "default": "./dist/runtime/runtime-3d.js"
+    }
+  },
+  "scripts": {
+    "build:runtime": "bun ../../scripts/build-hyperframes-runtime.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/exporter-hyperframes"
+  },
+  "dependencies": {
+    "@canvasforge/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@canvasforge/renderer-3d": "workspace:*",
+    "@canvasforge/renderer-pixi": "workspace:*",
+    "@canvasforge/video": "workspace:*",
+    "@fontsource/inter": "^5.3.0",
+    "@hyperframes/core": "0.9.107",
+    "@types/three": "0.187.0",
+    "fflate": "^0.8.3",
+    "hyperframes": "0.9.107",
+    "mediabunny": "^1.61.4",
+    "pixi.js": "^8.23.0",
+    "three": "0.187.0"
+  }
+}

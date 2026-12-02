@@ -8,6 +8,8 @@ export {
 	selfContainedIssues,
 	sha256Hex,
 	unpackBundle,
+	writeZip,
+	type ZipEntry,
 	type BundleErrorCode,
 	type BundleLimits
 } from './bundle.js';

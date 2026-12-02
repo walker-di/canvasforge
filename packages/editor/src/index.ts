@@ -24,6 +24,7 @@ export {
 	type SvgExporter,
 	type SvgExportInput,
 	type SvgExportOptions,
+	type HyperFramesExportOptions,
 	type SvgExportOutput,
 	type SvgExportWarningInfo,
 	type TemplateValues,
@@ -115,6 +116,7 @@ export {
 export { createMemoryAssetLoader, type MemoryAssetSource } from './assets.js';
 export { withDataUrlAssets } from './svg.js';
 export { documentHasAudio, documentHasMedia, documentHasVideo, loadMediaModule, type MediaModule, type MediaModuleLoader } from './media.js';
+export { loadHyperFramesModule, type HyperFramesExportProgress, type HyperFramesExportWarning, type HyperFramesModule, type HyperFramesModuleLoader } from './hyperframes.js';
 export {
 	MAX_MODEL3D_FILE_BYTES,
 	MODEL3D_ACCEPT,

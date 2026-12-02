@@ -285,11 +285,53 @@ export async function packBundle(
 		throw new BundleError('too_large', `bundle would hold ${total} bytes (max ${BUNDLE_LIMITS.maxExpandedBytes})`);
 	}
 
-	const options: ZipOptions = { level: 0, mtime: new Date(2026, 0, 1, 0, 0, 0) };
-	const zippable: Zippable = { [BUNDLE_DOCUMENT_ENTRY]: [documentBytes, options] };
-	for (const name of [...entries.keys()].sort()) zippable[name] = [entries.get(name)!, options];
+	const ordered: ZipEntry[] = [{ path: BUNDLE_DOCUMENT_ENTRY, data: documentBytes }];
+	for (const name of [...entries.keys()].sort()) ordered.push({ path: name, data: entries.get(name)! });
+	return writeZip(ordered);
+}
+
+/** One entry of {@link writeZip}. */
+export interface ZipEntry {
+	/** Entry name: a safe relative path (forward slashes, no `..`, no leading `/` or `./`). */
+	readonly path: string;
+	/** Entry content; a string is written as UTF-8. */
+	readonly data: Uint8Array | string;
+	/** Deflate level 0 (stored, the default) to 9. */
+	readonly level?: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
+}
+
+/**
+ * Write a deterministic zip: entries in the given order, every one stamped
+ * with the DOS date 2026-01-01 00:00:00 (the same fixed time as bundles),
+ * no extra fields or comments, so the same entries give the same bytes on
+ * any machine and in any time zone. Stored unless an entry asks for a
+ * deflate `level` (fflate's deflate output depends only on the input and
+ * the level). Used by `packBundle` and by the HyperFrames exporter (CF-401).
+ * @throws BundleError `bad_path` for an unsafe or duplicate entry name.
+ */
+export function writeZip(entries: readonly ZipEntry[]): Uint8Array {
+	const zippable: Zippable = {};
+	for (const entry of entries) {
+		const reason = unsafePathReason(entry.path, BUNDLE_LIMITS.maxPathLength);
+		if (reason !== null) throw new BundleError('bad_path', `zip entry ${JSON.stringify(entry.path)}: ${reason}`);
+		if (Object.prototype.hasOwnProperty.call(zippable, entry.path)) throw new BundleError('bad_path', `zip entry ${JSON.stringify(entry.path)} appears twice`);
+		const options: ZipOptions = { level: entry.level ?? 0, mtime: ZIP_MTIME };
+		Object.defineProperty(zippable, entry.path, {
+			value: [typeof entry.data === 'string' ? strToU8(entry.data) : entry.data, options],
+			enumerable: true,
+			writable: true,
+			configurable: true
+		});
+	}
 	return zipSync(zippable);
 }
+
+/**
+ * Fixed zip entry time. fflate writes DOS date/time fields from the
+ * local-time getters, so the local-time constructor round-trips to the same
+ * bytes in every time zone.
+ */
+const ZIP_MTIME = new Date(2026, 0, 1, 0, 0, 0);
 
 /** Central-directory facts fflate does not expose to the filter callback. */
 interface CentralEntry {

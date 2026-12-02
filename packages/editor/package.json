@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@canvasforge/core": "workspace:*",
+    "@canvasforge/exporter-hyperframes": "workspace:*",
     "@canvasforge/interaction": "workspace:*",
     "@canvasforge/renderer-3d": "workspace:*",
     "@canvasforge/renderer-pixi": "workspace:*",
@@ -38,6 +39,7 @@
     }
   },
   "devDependencies": {
+    "fflate": "^0.8.3",
     "pixi.js": "^8.23.0"
   }
 }

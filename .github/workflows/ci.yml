@@ -24,6 +24,18 @@ jobs:
       - name: Type-check guard scripts and ESLint config
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run typecheck:scripts
+      - name: Type-check the HyperFrames runtime
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run typecheck:runtime
+      # The single-file runtime bundles of @canvasforge/exporter-hyperframes (CF-401): its tests,
+      # the HyperFrames lint and the Studio build import them from dist/runtime/.
+      - id: runtime
+        name: Build the HyperFrames runtime bundles
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run build:runtime
+      - name: HyperFrames lint of exported fixtures (pinned CLI)
+        if: ${{ !cancelled() && steps.runtime.outcome == 'success' }}
+        run: bun run lint:hyperframes
       - name: Schema freshness
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run schema:check

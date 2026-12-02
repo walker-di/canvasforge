@@ -1,0 +1,78 @@
+/**
+ * Asset bytes of the fixture documents for Node and Bun (tests and `bun run lint:hyperframes`):
+ * the Inter font (OFL, from `@fontsource/inter`) and the Studio's synthetic demo media.
+ */
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type { AssetRef, CFDocument } from '@canvasforge/core';
+import { demoGreenScreenPng } from '../../../apps/studio/src/lib/demo-greenscreen.js';
+import { demoPhotoPng } from '../../../apps/studio/src/lib/demo-photo.js';
+import { DEMO_AUDIO_ASSET, DEMO_GREEN_SCREEN_ASSET, DEMO_MODEL_ASSET, DEMO_PHOTO_ASSET, DEMO_VIDEO_ASSET, demoDocument } from '../../../apps/studio/src/lib/demo.js';
+import type { ExportAssetLoader } from '../src/index.js';
+import { FONT_ASSET, MEDIA_MUSIC_ASSET, MEDIA_VIDEO_ASSET, MEDIA_VOICE_ASSET, fixture2d, fixtureMedia } from './fixtures.js';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
+const STUDIO_LIB = join(ROOT, 'apps/studio/src/lib');
+const require = createRequire(import.meta.url);
+
+/** Bytes of an `@fontsource/inter` file, e.g. `inter-latin-700-normal.woff2`. */
+export function interFont(file: string): Uint8Array {
+	return new Uint8Array(readFileSync(require.resolve(`@fontsource/inter/files/${file}`)));
+}
+
+/** A loader over a table of bytes keyed by asset id. */
+export function tableLoader(table: Readonly<Record<string, Uint8Array>>): ExportAssetLoader & { calls: string[] } {
+	const calls: string[] = [];
+	return {
+		calls,
+		async loadBytes(asset: AssetRef) {
+			calls.push(asset.id);
+			const bytes = table[asset.id];
+			if (!bytes) throw new Error(`no bytes for asset ${asset.id}`);
+			return bytes;
+		}
+	};
+}
+
+const studioFile = (name: string): Uint8Array => new Uint8Array(readFileSync(join(STUDIO_LIB, name)));
+
+/** A named fixture: document and asset loader. */
+export interface NodeFixture {
+	name: string;
+	document: CFDocument;
+	assets: ExportAssetLoader & { calls: string[] };
+}
+
+/**
+ * The three lint fixtures: `2d` (shapes, text, procedural, a crossfade), `media` (video and audio
+ * attributes; the video bytes are the Studio's silent demo clip, and the fixture declares an audio
+ * track on it so the exporter writes its `<audio>` elements, which is all lint reads) and `studio`
+ * (the Studio demo document: video, audio track, procedural, 3D, every transition kind).
+ */
+export function nodeFixtures(): NodeFixture[] {
+	const font = interFont('inter-latin-700-normal.woff2');
+	const audio = studioFile('demo-audio.webm');
+	return [
+		{ name: '2d', document: fixture2d(), assets: tableLoader({ [FONT_ASSET]: font }) },
+		{
+			name: 'media',
+			document: fixtureMedia({ durationMs: 3000, width: 480, height: 270, hasAudio: true }),
+			assets: tableLoader({ [FONT_ASSET]: font, [MEDIA_VIDEO_ASSET]: studioFile('demo-video.webm'), [MEDIA_MUSIC_ASSET]: audio, [MEDIA_VOICE_ASSET]: audio })
+		},
+		{
+			name: 'studio',
+			document: demoDocument({ regular: 'asset:inter-400.woff2', bold: 'asset:inter-700.woff2' }),
+			assets: tableLoader({
+				'inter-400': interFont('inter-latin-400-normal.woff2'),
+				'inter-700': font,
+				[DEMO_PHOTO_ASSET]: demoPhotoPng(),
+				[DEMO_GREEN_SCREEN_ASSET]: demoGreenScreenPng(),
+				[DEMO_VIDEO_ASSET]: studioFile('demo-video.webm'),
+				[DEMO_AUDIO_ASSET]: audio,
+				[DEMO_MODEL_ASSET]: studioFile('demo-model.glb')
+			})
+		}
+	];
+}

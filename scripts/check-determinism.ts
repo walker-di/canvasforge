@@ -27,8 +27,10 @@
  * (dotted or `['X']`), and through parentheses, `as`, `satisfies`, `!` and
  * `<T>` casts. Calls on other receivers (`clock.setTimeout`) are not flagged.
  *
- * The realtime `TimelineClock` (`packages/core/src/clock.ts`) and the store's
- * coalescing clock (`packages/core/src/store/`) are out of scope by design.
+ * The realtime `TimelineClock` (`packages/core/src/clock.ts`), the store's
+ * coalescing clock (`packages/core/src/store/`) and the HyperFrames runtime's
+ * determinism guard (`packages/exporter-hyperframes/runtime/guard.ts`, which
+ * wraps the real globals to catch library calls) are out of scope by design.
  * Anything else must be listed in {@link DETERMINISM_ALLOWLIST} with a reason;
  * an allowlist entry that no longer matches anything also fails, so the list
  * cannot rot.
@@ -117,7 +119,10 @@ export const DETERMINISM_SCOPES: readonly DeterminismScope[] = [
 	// Not render code, but it drives renders: time must come from the TimelineClock (CF-107).
 	{ dir: 'packages/editor/src', exclude: [] },
 	// Preview elements follow render calls, exact frames follow media times: no timers (CF-303).
-	{ dir: 'packages/video/src', exclude: [] }
+	{ dir: 'packages/video/src', exclude: [] },
+	// The HyperFrames exporter and its in-page runtime (CF-401). The guard wraps the real globals by design.
+	{ dir: 'packages/exporter-hyperframes/src', exclude: [] },
+	{ dir: 'packages/exporter-hyperframes/runtime', exclude: ['packages/exporter-hyperframes/runtime/guard.ts'] }
 ];
 
 /**

@@ -507,6 +507,118 @@ describe('<Studio> Export SVG (CF-207)', () => {
 	});
 });
 
+describe('<Studio> Export HyperFrames (CF-401)', () => {
+	async function mountWith(options: Record<string, unknown>): Promise<Editor> {
+		const box: { editor: Editor | undefined } = { editor: undefined };
+		component = mount(Harness, {
+			target: host,
+			props: {
+				document: twoScenes(),
+				assets: noAssets,
+				fonts: noFonts,
+				options: { resolution: 1, scheduler: manualScheduler(), ...options },
+				onready: (editor: Editor) => {
+					box.editor = editor;
+				}
+			}
+		});
+		await vi.waitFor(() => expect(box.editor).toBeDefined(), { timeout: 10_000 });
+		flushSync();
+		await box.editor!.whenIdle();
+		return box.editor!;
+	}
+
+	function documentRegion(): HTMLElement | null {
+		return host.querySelector('[data-cf-status="document"]');
+	}
+
+	function captureDownloads(): { name: string; blob: Blob }[] {
+		const downloads: { name: string; blob: Blob }[] = [];
+		let lastBlob: Blob | undefined;
+		vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+			lastBlob = blob as Blob;
+			return 'blob:test';
+		});
+		vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+		vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+			downloads.push({ name: this.download, blob: lastBlob as Blob });
+		});
+		return downloads;
+	}
+
+	it('downloads <title>.zip, a HyperFrames project of the document, from the keyboard', async () => {
+		await mountWith({});
+		const downloads = captureDownloads();
+		const button = page.getByRole('button', { name: 'Export HyperFrames' });
+		await expect.element(button).toBeEnabled();
+		(button.element() as HTMLButtonElement).focus();
+		await userEvent.keyboard('{Enter}');
+		await vi.waitFor(() => expect(downloads).toHaveLength(1), { timeout: 10_000 });
+		expect(downloads[0]?.name).toBe('two-scenes.zip');
+		expect(downloads[0]?.blob.type).toBe('application/zip');
+		const bytes = new Uint8Array(await downloads[0]!.blob.arrayBuffer());
+		// A zip (local file header) whose first entry, in sorted order, is document.json.
+		expect([...bytes.slice(0, 4)]).toEqual([0x50, 0x4b, 0x03, 0x04]);
+		expect(new TextDecoder().decode(bytes.slice(30, 30 + 'document.json'.length))).toBe('document.json');
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('HyperFrames project exported: two-scenes.zip'));
+		expect(button.element().getAttribute('aria-busy')).toBe('false');
+		expect(consoleErrors).toEqual([]);
+		expect(pageErrors).toEqual([]);
+	});
+
+	it('shows progress and keeps the exports disabled while it runs, then reports failures', async () => {
+		let release: () => void = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const failures: unknown[] = [];
+		const module = {
+			exportFrameSourceProject: vi.fn(async (_document: unknown, options: { onProgress?: (progress: { loaded: number; total: number }) => void }) => {
+				// The exporter reports the files it needs, then each one it reads.
+				options.onProgress?.({ loaded: 0, total: 2 });
+				await gate;
+				const failure = failures.shift();
+				if (failure) throw failure;
+				return new Map([['index.html', '<html></html>']]);
+			}),
+			toZip: () => new Uint8Array([0x50, 0x4b, 0x05, 0x06])
+		};
+		await mountWith({ hyperframes: async () => module });
+		const downloads = captureDownloads();
+		const button = page.getByRole('button', { name: 'Export HyperFrames' });
+		await userEvent.click(button);
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('Building the HyperFrames project… 0 of 2 files'));
+		await expect.element(button).toBeDisabled();
+		expect(button.element().getAttribute('aria-busy')).toBe('true');
+		await expect.element(page.getByRole('button', { name: 'Export PNG' })).toBeDisabled();
+		release();
+		await vi.waitFor(() => expect(downloads).toHaveLength(1));
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('HyperFrames project exported: two-scenes.zip'));
+		await expect.element(button).toBeEnabled();
+
+		failures.push(Object.assign(new Error('fonts'), { name: 'HyperFramesExportError', code: 'missing_fonts', families: ['Brand Sans', 'Mono'], assetIds: [] }));
+		await userEvent.click(button);
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('HyperFrames export failed: no font files for Brand Sans, Mono. Add the fonts to the document and try again.'));
+		failures.push(Object.assign(new Error('assets'), { name: 'HyperFramesExportError', code: 'missing_asset', families: [], assetIds: ['a', 'b'] }));
+		await userEvent.click(button);
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('HyperFrames export failed: 2 media files could not be read.'));
+		failures.push(new Error('disk full'));
+		await userEvent.click(button);
+		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('Export failed: disk full'));
+		expect(downloads).toHaveLength(1);
+	});
+
+	it('is absent when the editor HyperFrames export is off, and translated', async () => {
+		await mountWith({ hyperframes: false });
+		await expect.element(page.getByRole('button', { name: 'Export PNG' })).toBeVisible();
+		expect(page.getByRole('button', { name: 'Export HyperFrames' }).query()).toBeNull();
+		expect(ja.exportHyperframes).toBe('HyperFrames を書き出す');
+		expect(ptBR.exportHyperframes).toBe('Exportar HyperFrames');
+		expect(formatMessage(ptBR.exportHyperframesMissingAssets, { count: 1 })).toBe('Falha ao exportar para HyperFrames: 1 arquivo de mídia não pôde ser lido.');
+		expect(formatMessage(ja.exportHyperframesProgress, { loaded: 1, total: 3 })).toBe('HyperFrames プロジェクトを作成中… 1 / 3 ファイル');
+	});
+});
+
 describe('messages', () => {
 	it('ship every key in every locale', () => {
 		const keys = (messages: object) => Object.keys(messages).sort();

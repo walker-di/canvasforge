@@ -5,7 +5,10 @@ JSON, Export SVG (only when `options.svgExporter` is set, CF-207: downloads
 `<title>-scene-<n>.svg` of the active scene; the status line reports
 elements drawn differently from the stage and failures), Export video (CF-305:
 a dialog with MP4 / WebM, progress and Cancel, downloading `<title>.mp4` or
-`.webm` of the whole document; see `ExportVideo`), then Group, Ungroup and Delete for the stage selection, a "Crop"
+`.webm` of the whole document; see `ExportVideo`), Export HyperFrames (CF-401,
+unless the editor's HyperFrames export is off: downloads `<title>.zip`, a
+HyperFrames project of the whole document; the status line shows its progress
+and says why it failed), then Group, Ungroup and Delete for the stage selection, a "Crop"
 toggle (`aria-pressed`, crop mode for one selected image or video, CF-203)
 and "Reset crop", a "Snap to
 guides" toggle (`aria-pressed`, smart guides on stage drags), a "Camera
@@ -659,6 +662,42 @@ to undo/redo (always with `history: 'external'`).
 		}
 	}
 
+	let exportingHyperframes = $state(false);
+	const hyperframesAvailable = $derived(editor?.export.hyperframesAvailable ?? false);
+
+	/** Status line text for a failed HyperFrames export (`HyperFramesExportError` codes get their own messages). */
+	function hyperframesErrorText(error: unknown): string {
+		const details = (error ?? {}) as { code?: unknown; families?: unknown; assetIds?: unknown };
+		if (details.code === 'missing_fonts' && Array.isArray(details.families) && details.families.length > 0) return formatMessage(m.exportHyperframesMissingFonts, { families: details.families.join(', ') });
+		if (details.code === 'missing_asset' && Array.isArray(details.assetIds)) return formatMessage(m.exportHyperframesMissingAssets, { count: details.assetIds.length });
+		return formatMessage(m.exportFailed, { error: errorText(error) });
+	}
+
+	async function exportHyperframes(): Promise<void> {
+		const current = editor;
+		if (!current || exporting) return;
+		exporting = true;
+		exportingHyperframes = true;
+		status = m.exporting;
+		// Named from the title of this moment, like the other exports.
+		const name = `${fileStem()}.zip`;
+		try {
+			const blob = await current.export.hyperframes({
+				onProgress: ({ phase, loaded, total }) => {
+					if (phase === 'assets') status = formatMessage(m.exportHyperframesProgress, { loaded, total });
+					else if (phase === 'zip') status = m.exportHyperframesZipping;
+				}
+			});
+			download(blob, name);
+			status = formatMessage(m.exportHyperframesDone, { name });
+		} catch (error) {
+			status = hyperframesErrorText(error);
+		} finally {
+			exporting = false;
+			exportingHyperframes = false;
+		}
+	}
+
 	function exportJson(): void {
 		if (!editor) return;
 		download(new Blob([editor.export.json()], { type: 'application/json' }), `${fileStem()}.json`);
@@ -737,6 +776,9 @@ to undo/redo (always with `history: 'external'`).
 			{/if}
 			{#if editor}
 				<ExportVideo {editor} {m} fileStem={fileStem()} buttonClass="cf-studio__export-video" disabled={exporting} />
+			{/if}
+			{#if hyperframesAvailable}
+				<button type="button" class="cf-studio__button" disabled={!editor || exporting} aria-busy={exportingHyperframes} data-cf-export-hyperframes="" onclick={exportHyperframes}>{m.exportHyperframes}</button>
 			{/if}
 			<button type="button" class="cf-studio__button" disabled={!editor || importing} onclick={() => svgInput?.click()}>{m.importSvg}</button>
 			<input

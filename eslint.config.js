@@ -52,6 +52,8 @@ export const RENDERER_PACKAGES = Object.freeze(['pixi.js', 'pixi-*', '@pixi/*', 
  * - `svelte` / `react` get exactly `editor` + `storyboard`, as written, plus only their own
  *   framework from third parties (a UI binding never drives the renderer directly); widen here on purpose.
  * - `editor` may import `renderer-3d` (the plan's optional lazy edge).
+ * - `editor` may import `exporter-hyperframes` (CF-401, lazy `import()` in `editor.export.hyperframes`; plan §2.1). It is
+ *   the one exporter edge: SVG export stays injected (`svgExporter`) so the editor does not pull opentype.js.
  * - `core` keeps a deny-list rather than an allow-list for third-party code,
  *   because its declared dependencies (zod, immer, fflate) are already
  *   policed by the package.json check.
@@ -67,7 +69,7 @@ export const DEPENDENCY_GRAPH = Object.freeze({
 	'exporter-pdf': { workspace: ['core', 'exporter-svg'], node: false },
 	'exporter-hyperframes': { workspace: ['core'], node: false },
 	storyboard: { workspace: ['core'], node: false },
-	editor: { workspace: ['core', 'renderer-pixi', 'interaction', 'video', 'renderer-3d'], node: false },
+	editor: { workspace: ['core', 'renderer-pixi', 'interaction', 'video', 'renderer-3d', 'exporter-hyperframes'], node: false },
 	svelte: { workspace: ['editor', 'storyboard'], node: false, externals: ['svelte'] },
 	react: { workspace: ['editor', 'storyboard'], node: false, externals: ['react', 'react-dom'] },
 	'render-server': { workspace: ['core', 'exporter-svg', 'exporter-hyperframes'], node: true }

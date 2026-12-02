@@ -145,6 +145,7 @@ import {
 } from './elements.js';
 import { MAX_MODEL3D_FILE_BYTES, MODEL3D_FILE_TYPES, createModel3dElement, loadModel3dModule, model3dFileType, type Model3dModule, type Model3dModuleLoader } from './model3d.js';
 import type { Model3dBridgeApi, Model3dInfo, Model3dWarning } from '@canvasforge/renderer-3d';
+import { loadHyperFramesModule, type HyperFramesExportProgress, type HyperFramesExportWarning, type HyperFramesModule, type HyperFramesModuleLoader } from './hyperframes.js';
 import { SessionVideos, createGestureAudioContext, documentHasMedia, documentHasVideo, loadMediaModule, type GestureAudioContext, type MediaModule, type MediaModuleLoader } from './media.js';
 import type { AudioPlayer, ExportVideoOptions, LoudnessOptions, MediaPipeline, PlayerAudioContext, VideoExportCapability, VideoExportFormat, VideoExportLimits, VideoExportPlan, VideoExportProgress } from '@canvasforge/video';
 import { insertionLayer, layerHasLocks, type TreeMove } from './panels.js';
@@ -354,6 +355,14 @@ export interface EditorOptions {
 	 * `unsupported`).
 	 */
 	media?: false | MediaModuleLoader;
+	/**
+	 * HyperFrames export (CF-401, {@link EditorExport.hyperframes}). The editor
+	 * loads `@canvasforge/exporter-hyperframes` (and its runtime bundle) with a
+	 * dynamic `import()` on the first export only. Pass your own loader to
+	 * control the chunk, or `false` to turn the export off (it rejects with
+	 * code `unsupported`).
+	 */
+	hyperframes?: false | HyperFramesModuleLoader;
 	/** Defaults of {@link EditorVideoInsertOptions} limits: `maxBytes` (200 MiB) and `maxDurationMs` (5 min). */
 	videoLimits?: { maxBytes?: number; maxDurationMs?: number };
 	/**
@@ -477,6 +486,22 @@ export interface SvgExportOptions {
 	variables?: TemplateValues | null;
 }
 
+/** Options of {@link EditorExport.hyperframes} (CF-401). */
+export interface HyperFramesExportOptions {
+	/** Template values to bake in, as {@link SvgExportOptions.variables} (default the stage preview, `null` the template view). */
+	variables?: TemplateValues | null;
+	/** Composition frame rate (`data-fps`); default the document's. One of core `FPS_VALUES`. */
+	fps?: number;
+	/** `'require'` (default) refuses a text family without a font face (`missing_fonts`); `'fallback'` exports anyway. */
+	fonts?: 'require' | 'fallback';
+	/** Aborts the export (it rejects with code `aborted`). */
+	signal?: AbortSignal;
+	/** `'assets'` progress comes from the exporter (files read of the files the project needs), then `'zip'` and `'done'`. */
+	onProgress?: (progress: HyperFramesExportProgress) => void;
+	/** What the project cannot reproduce exactly (e.g. `pitch_preserved` for sped-up video audio); the export still resolves. */
+	onWarning?: (warning: HyperFramesExportWarning) => void;
+}
+
 /** Options of {@link EditorExport.video} (CF-305): those of `@canvasforge/video` `exportVideo`, minus what the editor supplies. */
 export interface VideoExportOptions {
 	/** `'mp4'` or `'webm'`; check {@link EditorExport.canVideo} first. */
@@ -578,6 +603,23 @@ export interface EditorExport {
 	 * core `TemplateError` for invalid explicit `variables`.
 	 */
 	video(options: VideoExportOptions): Promise<Blob | null>;
+	/** Whether {@link EditorExport.hyperframes} can be tried (`EditorOptions.hyperframes` is not `false`). */
+	readonly hyperframesAvailable: boolean;
+	/**
+	 * Export the current document as a HyperFrames project in mode 1 (CF-401,
+	 * `@canvasforge/exporter-hyperframes`): `index.html` with the composition
+	 * root, the canvas clip that registers a frame source, one `<audio>` per
+	 * audio event, `document.json`, the CanvasForge runtime bundle (the 3D
+	 * variant when the document has 3D nodes) and the asset and font files it
+	 * uses. Resolves the project zipped (deterministic bytes) as an
+	 * `application/zip` Blob. Works on the committed document of this moment
+	 * (a stage drag is cancelled first); the stage and playback are not
+	 * touched. Loads the exporter on first use.
+	 * @throws (rejects) Error with `code` `'unsupported'` when the export is off or the exporter cannot be loaded;
+	 * `HyperFramesExportError` (`invalid`, `missing_fonts`, `missing_asset`, `no_runtime`, `too_large`, `aborted`);
+	 * core `TemplateError` for invalid explicit `variables`.
+	 */
+	hyperframes(options?: HyperFramesExportOptions): Promise<Blob>;
 }
 
 /** Scene-strip commands. Each edits the document through one store transaction labelled by core. */
@@ -2859,6 +2901,39 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		},
 		json: (variables) => JSON.stringify(variables === undefined ? store.get() : applyTemplateVariables(store.get(), { ...variables }), null, 2),
 		videoAvailable: options.media !== false,
+		hyperframesAvailable: options.hyperframes !== false,
+		async hyperframes(opts = {}) {
+			assertAlive();
+			opts.signal?.throwIfAborted();
+			cancelDrag();
+			const values = exportValues(opts.variables);
+			const snapshot = store.get();
+			// Explicit values were checked strictly by exportValues; preview values apply leniently, as on the stage.
+			const document = values === null ? snapshot : resolveTemplate(snapshot, values);
+			const module = await hyperframesModule();
+			assertAlive();
+			const report = opts.onProgress;
+			// The exporter counts the files it reads (used fonts only, inline data: sources included), so loaded ends at total.
+			let loaded = 0;
+			let total = 0;
+			const project = await module.exportFrameSourceProject(document, {
+				assets,
+				onProgress(progress) {
+					loaded = progress.loaded;
+					total = progress.total;
+					report?.({ phase: 'assets', loaded, total });
+				},
+				...(opts.onWarning ? { onWarning: opts.onWarning } : {}),
+				...(opts.fps !== undefined ? { fps: opts.fps } : {}),
+				...(opts.fonts !== undefined ? { fonts: opts.fonts } : {}),
+				...(opts.signal ? { signal: opts.signal } : {})
+			});
+			assertAlive();
+			report?.({ phase: 'zip', loaded, total });
+			const zip = module.toZip(project);
+			report?.({ phase: 'done', loaded, total });
+			return new Blob([zip.buffer instanceof ArrayBuffer ? (zip as Uint8Array<ArrayBuffer>) : new Uint8Array(zip)], { type: 'application/zip' });
+		},
 		async canVideo(format, opts = {}) {
 			assertAlive();
 			const module = await exportModule();
@@ -2949,6 +3024,20 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			}
 		}
 	};
+
+	/** The HyperFrames exporter module, or a rejection with code `unsupported`. */
+	async function hyperframesModule(): Promise<HyperFramesModule> {
+		const unsupported = (message: string): Error => Object.assign(new Error(message), { code: 'unsupported' });
+		if (options.hyperframes === false) throw unsupported('export.hyperframes: the HyperFrames export is off (EditorOptions.hyperframes is false)');
+		let module: HyperFramesModule;
+		try {
+			module = await (options.hyperframes ?? loadHyperFramesModule)();
+		} catch (error) {
+			throw unsupported(`export.hyperframes: the exporter could not be loaded: ${error instanceof Error ? error.message : String(error)}`);
+		}
+		if (!module || typeof module.exportFrameSourceProject !== 'function' || typeof module.toZip !== 'function') throw unsupported('export.hyperframes: the module has no exportFrameSourceProject');
+		return module;
+	}
 
 	/** The media module with its export functions, or a rejection with code `unsupported`. */
 	async function exportModule(): Promise<MediaModule> {
