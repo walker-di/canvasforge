@@ -86,3 +86,16 @@ describe('Studio demo music (CF-304)', () => {
 		expect(bytes.includes(Buffer.from('V_VP'))).toBe(false);
 	});
 });
+
+describe('Studio demo timeline (CF-306)', () => {
+	const document = demoDocument({ regular: 'inter-400.woff2', bold: 'inter-700.woff2' });
+
+	it('has animated elements with clip windows in a valid document', () => {
+		expect(() => parseDocument(JSON.parse(JSON.stringify(document)))).not.toThrow();
+		const scene = document.scenes.find((item) => item.id === 'timeline')!;
+		const nodes = scene.layers.flatMap((layer) => layer.children);
+		const animated = nodes.filter((node) => JSON.stringify(node).includes('"keyframes"'));
+		expect(animated.map((node) => node.id).sort()).toEqual(['timeline-clip-a', 'timeline-clip-b', 'timeline-clip-c']);
+		expect(nodes.filter((node) => node.clip !== undefined).map((node) => node.id)).toEqual(['timeline-clip-b', 'timeline-clip-c']);
+	});
+});

@@ -336,9 +336,24 @@ export function demoDocument(fonts: DemoFonts): CFDocument {
 				'#0d3b3a',
 				[
 					shape('timeline-track', 'rect', 140, 420, 1000, 16, { fill: '#2b6e6b', cornerRadius: 8 }),
-					shape('timeline-clip-a', 'rect', 140, 400, 300, 56, { fill: '#ffd166', cornerRadius: 12 }),
-					shape('timeline-clip-b', 'rect', 470, 400, 420, 56, { fill: '#06d6a0', cornerRadius: 12 }),
-					shape('timeline-clip-c', 'rect', 920, 400, 220, 56, { fill: '#ef476f', cornerRadius: 12 }),
+					// CF-306: animated elements and clip windows to edit in the timeline panel.
+					shape('timeline-clip-a', 'rect', 140, 400, 300, 56, {
+						fill: '#ffd166',
+						cornerRadius: 12,
+						transform: { ...at(140, 400), y: { keyframes: [{ atMs: 0, value: 340, easing: 'ease_out' }, { atMs: 900, value: 400, easing: 'ease_in_out' }, { atMs: 2400, value: 380 }] } }
+					}),
+					shape('timeline-clip-b', 'rect', 470, 400, 420, 56, {
+						fill: '#06d6a0',
+						cornerRadius: 12,
+						clip: { startMs: 500, durationMs: 2200 },
+						opacity: { keyframes: [{ atMs: 500, value: 0, easing: { cubicBezier: [0.2, 0.9, 0.3, 1.2] } }, { atMs: 1300, value: 1 }] }
+					}),
+					shape('timeline-clip-c', 'rect', 920, 400, 220, 56, {
+						fill: '#ef476f',
+						cornerRadius: 12,
+						clip: { startMs: 1000, durationMs: 2000 },
+						transform: { ...at(920, 400), rotation: { keyframes: [{ atMs: 1000, value: -8, easing: 'ease_in_out' }, { atMs: 2000, value: 8, easing: 'ease_in_out' }, { atMs: 3000, value: 0 }] } }
+					}),
 					text('timeline-title', 'Scenes, video, transitions and export', 140, 150, 560, 64, 700, '#ffffff'),
 					// CF-303: a synthetic clip (moving shapes and a frame counter), frame-exact while paused or scrubbing.
 					{

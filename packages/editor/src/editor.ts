@@ -35,6 +35,7 @@ import {
 	addLayer as coreAddLayer,
 	removeLayer as coreRemoveLayer,
 	setNodesProps as coreSetNodesProps,
+	planNodesProps,
 	sha256Hex,
 	updateDocument as coreUpdateDocument,
 	updateLayer as coreUpdateLayer,
@@ -68,8 +69,11 @@ import {
 	type Filter,
 	type CFPatch,
 	type DocumentStore,
+	type Easing,
 	type FrameScheduler,
+	type Gesture,
 	type HistoryEntry,
+	type NodeLocation,
 	type PatchSource,
 	type Scene,
 	type SvgColorUse,
@@ -115,7 +119,36 @@ import {
 import { SessionVideos, createGestureAudioContext, documentHasMedia, documentHasVideo, loadMediaModule, type GestureAudioContext, type MediaModule, type MediaModuleLoader } from './media.js';
 import type { AudioPlayer, ExportVideoOptions, LoudnessOptions, MediaPipeline, PlayerAudioContext, VideoExportCapability, VideoExportFormat, VideoExportLimits, VideoExportPlan, VideoExportProgress } from '@canvasforge/video';
 import { insertionLayer, layerHasLocks, type TreeMove } from './panels.js';
+import { lockedNodeIds } from './inspector.js';
 import { fileStem, readSvgSource, withDataUrlAssets } from './svg.js';
+import {
+	adjacentKeyframeTime,
+	copyKeyframes as copyTimelineKeyframes,
+	animatableAt as animatableOf,
+	frameStepMs,
+	keyframeKey,
+	lastPlayheadMs,
+	playheadKeyframes,
+	planAddKeyframe,
+	planAudioClipMove,
+	planClipWindow,
+	planKeyframeDelete,
+	planKeyframeEasing,
+	planKeyframeMove,
+	planKeyframePaste,
+	planSetClipWindow,
+	propertyRowId,
+	sceneStart as timelineSceneStart,
+	timelineSnapTargets,
+	type ClipEdge,
+	type ClipWindow,
+	type KeyframeClipboard,
+	type KeyframeMovePlan,
+	type KeyframePastePlan,
+	type KeyframeProperty,
+	type KeyframeRef,
+	type TimelineSnap
+} from './timeline.js';
 
 /** Smallest zoom {@link Editor.setZoom} accepts; smaller numbers are clamped up to it. */
 export const MIN_ZOOM = 0.1;
@@ -719,6 +752,151 @@ export interface EditorSvgImport {
 	warnings: SvgImportWarning[];
 }
 
+/** What a timeline drag edits (CF-306, {@link EditorTimeline.beginDrag}). */
+export type TimelineDragSpec =
+	/** A node's clip window: the whole window (`move`) or one edge. */
+	| { readonly kind: 'clip'; readonly nodeId: string; readonly edge: ClipEdge }
+	/** Keyframes of the active scene, moved together; `anchor` is the one under the pointer (it snaps). */
+	| { readonly kind: 'keyframes'; readonly refs: readonly KeyframeRef[]; readonly anchor?: KeyframeRef }
+	/** The start of a document audio track clip. */
+	| { readonly kind: 'audio-clip'; readonly trackId: string; readonly index: number };
+
+/** What one {@link TimelineDrag.update} did. */
+export interface TimelineDragResult {
+	/** The shift applied (ms) after snapping and clamping. */
+	readonly deltaMs: number;
+	/** The time an edge or the anchor snapped to (scene ms; document ms for an audio clip), or `null`. */
+	readonly snappedTo: number | null;
+	/** `clip`: the window now. */
+	readonly clip?: ClipWindow;
+	/** `keyframes`: the moved keyframes at their new times. */
+	readonly refs?: readonly KeyframeRef[];
+	/** `audio-clip`: the clip's start now (document ms). */
+	readonly startMs?: number;
+}
+
+/**
+ * A live timeline drag: a store gesture, so every update shows at once and the
+ * whole drag is ONE undo step (label `timeline-move-clip`,
+ * `timeline-trim-clip-start`, `timeline-trim-clip-end`,
+ * `timeline-move-keyframes` or `timeline-move-audio-clip`).
+ */
+export interface TimelineDrag {
+	/** `true` until `commit` or `cancel` (or an edit elsewhere cancels it). */
+	readonly active: boolean;
+	/**
+	 * Apply the shift `deltaMs` from where the drag started (not cumulative).
+	 * `snap` (the timeline zoom in px per ms) snaps to the playhead, scene
+	 * edges, other clip edges and keyframes within `TIMELINE_SNAP_PX`; leave it
+	 * out (Shift held) for no snapping.
+	 */
+	update(deltaMs: number, options?: { snap?: TimelineSnap }): TimelineDragResult;
+	/** End the drag, recording one history entry (or none when nothing changed). Emits `commit`. */
+	commit(): HistoryEntry | null;
+	/** End the drag and restore the document as it was when it began. */
+	cancel(): void;
+}
+
+/**
+ * Timeline editing (CF-306) on the active scene. Every call is one undo step
+ * (one store transaction or one gesture) labelled `timeline-*`; locked nodes
+ * (themselves, their layer or a group) are never changed (`CommandError`
+ * `invalid` for commands that name one). A stage drag or inline text session
+ * ends first. The planners behind these (`planClipWindow`, `planKeyframeMove`,
+ * ...) are exported for other bindings.
+ */
+export interface EditorTimeline {
+	/**
+	 * Start a drag (see {@link TimelineDrag}); a running timeline drag or stage
+	 * drag is cancelled first.
+	 * @throws CommandError `not_found` / `invalid` (a locked node).
+	 */
+	beginDrag(spec: TimelineDragSpec): TimelineDrag;
+	/**
+	 * Set a node's clip window (scene ms, clamped into the scene, at least one
+	 * frame; label `timeline-set-clip`), or clear it with `null` (label
+	 * `timeline-clear-clip`: visible for the whole scene).
+	 */
+	setClipWindow(nodeId: string, clip: ClipWindow | null): void;
+	/**
+	 * Move a clip window (`move`) or one edge by whole `frames` on the frame
+	 * grid (keyboard), clamped like a drag. Quick repeats on the same node and
+	 * edge coalesce into one undo step (label `timeline-nudge-clip`).
+	 */
+	nudgeClip(nodeId: string, edge: ClipEdge, frames: number): ClipWindow;
+	/**
+	 * Move the start of a document audio track clip by whole `frames` on the
+	 * document's frame grid (keyboard), never before the document start
+	 * (`planAudioClipMove`). Quick repeats on the same clip coalesce into one
+	 * undo step (label `timeline-nudge-audio-clip`). Returns the clip's start
+	 * (document ms).
+	 * @throws CommandError `not_found`.
+	 */
+	nudgeAudioClip(trackId: string, index: number, frames: number): number;
+	/** Move a clip window (`move`) or one edge to the playhead (label `timeline-set-clip`): for `move` its start goes there. */
+	clipToPlayhead(nodeId: string, edge: ClipEdge): ClipWindow;
+	/**
+	 * Add a keyframe of `property` at the playhead holding its current value
+	 * (`planAddKeyframe`; label `timeline-add-keyframe`). Returns its ref (also
+	 * when one was already there; nothing changes then).
+	 */
+	addKeyframe(nodeId: string, property: KeyframeProperty): KeyframeRef;
+	/**
+	 * The Inspector's keyframe toggle: when every unlocked node of `nodeIds`
+	 * that has `property` has a keyframe at the playhead, remove those
+	 * (`timeline-remove-keyframe`); otherwise add one where missing
+	 * (`timeline-add-keyframe`). One undo step. Returns what it did, `null`
+	 * when nothing applies.
+	 */
+	toggleKeyframe(nodeIds: readonly string[], property: KeyframeProperty): 'added' | 'removed' | null;
+	/** Delete keyframes (`planKeyframeDelete`; label `timeline-delete-keyframes`). Returns how many properties changed. */
+	deleteKeyframes(refs: readonly KeyframeRef[]): number;
+	/**
+	 * Move keyframes by `deltaMs`, clamped so they keep their order and stay
+	 * in the scene (`planKeyframeMove`; label `timeline-move-keyframes`).
+	 */
+	moveKeyframes(refs: readonly KeyframeRef[], deltaMs: number): KeyframeMovePlan;
+	/**
+	 * Move keyframes by whole `frames` (keyboard: arrows 1, Shift 10), the
+	 * first ref landing on the frame grid. Quick repeats that move the
+	 * keyframes the previous nudge left coalesce into one undo step (label
+	 * `timeline-nudge-keyframes`); nudging another selection starts a new step.
+	 */
+	nudgeKeyframes(refs: readonly KeyframeRef[], frames: number): KeyframeMovePlan;
+	/**
+	 * Move keyframes so the earliest is at the scene start (`'start'`) or the
+	 * latest at the last ms the playhead can reach (`'end'`: the scene end on
+	 * the last scene, one ms before elsewhere; `lastPlayheadMs`), clamped like a move.
+	 */
+	moveKeyframesToEdge(refs: readonly KeyframeRef[], edge: 'start' | 'end'): KeyframeMovePlan;
+	/** Set the easing of keyframes (`'linear'` removes it; label `timeline-easing`). @throws CommandError `invalid` (see `easingIssue`). */
+	setEasing(refs: readonly KeyframeRef[], easing: Easing): void;
+	/** Copy keyframes into the editor's keyframe clipboard. Returns how many were copied. */
+	copyKeyframes(refs: readonly KeyframeRef[]): number;
+	/** What {@link EditorTimeline.copyKeyframes} holds, or `null`. */
+	readonly clipboard: KeyframeClipboard | null;
+	/**
+	 * Paste the clipboard onto `nodeId` from the playhead (`planKeyframePaste`;
+	 * label `timeline-paste-keyframes`); one copied property may go to
+	 * `property` instead.
+	 * @throws CommandError `invalid` with an empty clipboard or a locked node.
+	 */
+	pasteKeyframes(nodeId: string, property?: KeyframeProperty): KeyframePastePlan;
+	/**
+	 * Move the playhead to the previous (-1) or next (1) keyframe of
+	 * `nodeIds` (every animated property, or `property`) in the active scene.
+	 * Returns the new scene-local time, or `null` (no keyframe that way).
+	 */
+	seekKeyframe(direction: 1 | -1, nodeIds: readonly string[], property?: KeyframeProperty): number | null;
+	/**
+	 * Move the playhead to `localMs` of the active scene, clamped into it (the
+	 * very end only on the last scene; elsewhere it belongs to the next scene).
+	 */
+	seekLocal(localMs: number): void;
+	/** The keyframes of `nodeIds` at the playhead (rounded to whole ms; `playheadKeyframes`, which counts a keyframe on the end of a scene that is not the last at its last ms). */
+	keyframesAtPlayhead(nodeIds: readonly string[], property?: KeyframeProperty): KeyframeRef[];
+}
+
 /** The editor controller. See {@link createEditor}. */
 export interface Editor {
 	/** The document store (core `createStore`). Edits made directly on it are picked up like commands. */
@@ -733,6 +911,8 @@ export interface Editor {
 	readonly commands: EditorCommands;
 	/** Export helpers. */
 	readonly export: EditorExport;
+	/** Timeline editing: clip windows, keyframes, easing, keyframe clipboard, drags (CF-306). */
+	readonly timeline: EditorTimeline;
 	/**
 	 * The stage interaction (selection, handles, marquee, keyboard commands),
 	 * created on the first {@link Editor.mount} unless `interactive: false`;
@@ -999,6 +1179,44 @@ function paddingOf(element: HTMLElement): { x: number; y: number } {
 	return { x: read(style.paddingLeft) + read(style.paddingRight), y: read(style.paddingTop) + read(style.paddingBottom) };
 }
 
+/** Whether `value` is a plain object (not an array or null). */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Write `value` into `owner[key]` leaf by leaf (an immer draft): equal numbers and strings are left
+ * alone, objects and arrays of the same shape are written member by member, anything else is
+ * replaced (a copy) and `undefined` removes the key. Values that return to where they started then
+ * produce no patch.
+ */
+function assignValue(owner: Record<string, unknown>, key: string, value: unknown): void {
+	if (value === undefined) {
+		if (key in owner) delete owner[key];
+		return;
+	}
+	const current = owner[key];
+	if (isPlainRecord(value) && isPlainRecord(current)) {
+		for (const item of Object.keys(current)) if (!(item in value)) delete current[item];
+		for (const [item, next] of Object.entries(value)) assignValue(current, item, next);
+		return;
+	}
+	if (Array.isArray(value) && Array.isArray(current) && current.length === value.length) {
+		for (const [index, next] of value.entries()) assignValue(current as unknown as Record<string, unknown>, String(index), next);
+		return;
+	}
+	if (current !== value) owner[key] = typeof value === 'object' && value !== null ? structuredClone(value) : value;
+}
+
+/** Merge a node patch like core `setNodesProps` (plain objects merged one level, `undefined` removes), value by value. */
+function mergeNodeValues(node: Record<string, unknown>, patch: Readonly<Record<string, unknown>>): void {
+	for (const [key, value] of Object.entries(patch)) {
+		const current = node[key];
+		if (isPlainRecord(value) && isPlainRecord(current)) for (const [item, next] of Object.entries(value)) assignValue(current, item, next);
+		else assignValue(node, key, value);
+	}
+}
+
 /**
  * Create an editor controller (plan §2.11, CF-107): a document store, a
  * realtime timeline clock and a renderer wired together, plus scene-strip
@@ -1098,6 +1316,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		const id = interactionState?.textEditing ?? null;
 		return id === null ? [] : [id];
 	};
+	/** The store gesture of a running timeline drag (CF-306), or `null`. */
+	let timelineGesture: Gesture | null = null;
+	/** The timeline's keyframe clipboard (CF-306). */
+	let keyframeClipboard: KeyframeClipboard | null = null;
 	/** Smart-guide snapping (CF-202); mirrors the interaction's once it exists. */
 	let snapping = options.snapping ?? options.interaction?.smartGuides ?? true;
 	let offInteraction: (() => void) | undefined;
@@ -1473,7 +1695,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	 */
 	function cancelDrag(): boolean {
 		interaction?.endTextEdit();
-		return interaction?.cancelGesture() ?? false;
+		const timelineCancelled = timelineGesture !== null && timelineGesture.active;
+		timelineGesture?.cancel();
+		timelineGesture = null;
+		return (interaction?.cancelGesture() ?? false) || timelineCancelled;
 	}
 
 	/**
@@ -2342,9 +2567,326 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		return module;
 	}
 
+	// ---------------------------------------------------------------------
+	// Timeline (CF-306)
+
+	/** The active scene as the store sees it now (the store may be ahead of `doc` inside a listener). */
+	function timelineScene(): { latest: CFDocument; sceneId: string; scene: Scene; localMs: number } {
+		const latest = store.get();
+		const sceneId = pendingSelectId ?? activeSceneId;
+		const scene = latest.scenes[requireSceneIndex(latest, sceneId)] as Scene;
+		const localMs = sceneId === activeSceneId ? sceneLocalMs : 0;
+		return { latest, sceneId, scene, localMs };
+	}
+
+	function applyTimelineEdits(edits: readonly NodePropsEdit[], label: string, target?: string): void {
+		if (edits.length === 0) return;
+		coreSetNodesProps(store, edits, target === undefined ? { label } : { label, target });
+	}
+
+	function seekLocal(localMs: number): void {
+		assertAlive();
+		if (!Number.isFinite(localMs)) throw new RangeError(`seekLocal: time must be a finite number of ms, got ${localMs}`);
+		const index = activeSceneIndex;
+		seek(sceneStartMs(doc, index) + clampLocal(index, localMs));
+	}
+
+	const CLIP_DRAG_LABELS: Readonly<Record<ClipEdge, string>> = { move: 'timeline-move-clip', start: 'timeline-trim-clip-start', end: 'timeline-trim-clip-end' };
+
+	function beginTimelineDrag(spec: TimelineDragSpec): TimelineDrag {
+		assertAlive();
+		cancelDrag();
+		const { latest: start, sceneId, localMs } = timelineScene();
+		const sceneOffset = timelineSceneStart(start, sceneId);
+		let label: string;
+		let targets: number[];
+		if (spec.kind === 'clip') {
+			// Validates the node (exists, unlocked) before the gesture starts.
+			planClipWindow(start, sceneId, spec.nodeId, spec.edge, 0);
+			label = CLIP_DRAG_LABELS[spec.edge];
+			targets = timelineSnapTargets(start, sceneId, localMs, { clipsOf: [spec.nodeId] });
+		} else if (spec.kind === 'keyframes') {
+			label = 'timeline-move-keyframes';
+			targets = timelineSnapTargets(start, sceneId, localMs, { keyframesOf: [...new Set(spec.refs.map((ref) => propertyRowId(ref.nodeId, ref.property)))] });
+		} else {
+			planAudioClipMove(start, spec.trackId, spec.index, 0);
+			label = 'timeline-move-audio-clip';
+			// Document time: the scene's targets shifted by its start, plus the other clips' edges.
+			targets = timelineSnapTargets(start, sceneId, localMs).map((ms) => ms + sceneOffset);
+			for (const track of start.audioTracks) {
+				for (const [index, clip] of track.clips.entries()) {
+					if (track.id === spec.trackId && index === spec.index) continue;
+					targets.push(clip.startMs, clip.startMs + clip.durationMs);
+				}
+			}
+		}
+		const gesture = store.beginGesture(label);
+		timelineGesture = gesture;
+		/** Top-level node keys the drag has written (restored from `start` when a later update changes nothing). */
+		const touched = new Map<string, Set<string>>();
+		/**
+		 * Where each node of `start` lives, indexed once per drag (an update over hundreds of nodes
+		 * must not walk the document per node). Nodes keep their paths during the drag: an edit
+		 * elsewhere cancels it.
+		 */
+		let startIndex: Map<string, NodeLocation> | null = null;
+		const locate = (id: string): NodeLocation | undefined => {
+			if (startIndex === null) {
+				startIndex = new Map();
+				for (const location of iterateNodes(start)) if (!startIndex.has(location.node.id)) startIndex.set(location.node.id, location);
+			}
+			return startIndex.get(id);
+		};
+		const write = (edits: readonly NodePropsEdit[]): void => {
+			const byId = new Map<string, NodePropsEdit>();
+			for (const edit of edits) {
+				byId.set(edit.id, edit);
+				let keys = touched.get(edit.id);
+				if (!keys) touched.set(edit.id, (keys = new Set()));
+				for (const key of Object.keys(edit.patch)) keys.add(key);
+			}
+			const restore: NodePropsEdit[] = [];
+			for (const [id, keys] of touched) {
+				const own = byId.get(id);
+				const original = locate(id)?.node as unknown as Record<string, unknown> | undefined;
+				if (!original) continue;
+				const patch: Record<string, unknown> = {};
+				for (const key of keys) if (!own || !(key in own.patch)) patch[key] = original[key];
+				if (Object.keys(patch).length > 0) restore.push({ id, patch });
+			}
+			const all = [...restore, ...edits];
+			// Validated like setNodesProps (throws CommandError), then written value by value, so a value
+			// dragged back to where it started leaves no patch in the gesture's single history entry.
+			if (planNodesProps(store.get(), all) === null) return;
+			gesture.update((draft) => {
+				for (const edit of all) {
+					const location = locate(edit.id);
+					if (!location) continue;
+					let target: unknown = draft;
+					for (const step of location.path) target = (target as Record<string | number, unknown>)[step];
+					if (target) mergeNodeValues(target as Record<string, unknown>, edit.patch);
+				}
+			});
+		};
+		let last: TimelineDragResult = { deltaMs: 0, snappedTo: null };
+		const drag: TimelineDrag = {
+			get active() {
+				return gesture.active;
+			},
+			update(deltaMs, opts = {}) {
+				if (!gesture.active || destroyed) return last;
+				const snap = opts.snap;
+				if (spec.kind === 'clip') {
+					const plan = planClipWindow(start, sceneId, spec.nodeId, spec.edge, deltaMs, { snap, targets });
+					write(plan.edits);
+					const base = findNode(start, spec.nodeId)?.node.clip;
+					const from = spec.edge === 'end' ? (base ? base.startMs + base.durationMs : start.scenes.find((item) => item.id === sceneId)!.durationMs) : (base?.startMs ?? 0);
+					const to = spec.edge === 'end' ? plan.clip.startMs + plan.clip.durationMs : plan.clip.startMs;
+					last = { deltaMs: to - from, snappedTo: plan.snappedTo, clip: plan.clip };
+				} else if (spec.kind === 'keyframes') {
+					const plan = planKeyframeMove(start, sceneId, spec.refs, deltaMs, { snap, targets, ...(spec.anchor ? { anchor: spec.anchor } : {}) });
+					write(plan.edits);
+					last = { deltaMs: plan.deltaMs, snappedTo: plan.snappedTo, refs: plan.refs };
+				} else {
+					const plan = planAudioClipMove(start, spec.trackId, spec.index, deltaMs, { snap, targets });
+					const trackIndex = start.audioTracks.findIndex((track) => track.id === spec.trackId);
+					const original = start.audioTracks[trackIndex]!.clips[spec.index]!.startMs;
+					if ((store.get().audioTracks[trackIndex]?.clips[spec.index]?.startMs ?? original) !== plan.startMs) {
+						gesture.update((draft) => {
+							(draft as unknown as CFDocument).audioTracks[trackIndex]!.clips[spec.index]!.startMs = plan.startMs;
+						});
+					}
+					last = { deltaMs: plan.startMs - original, snappedTo: plan.snappedTo, startMs: plan.startMs };
+				}
+				return last;
+			},
+			commit() {
+				if (!gesture.active) return null;
+				if (timelineGesture === gesture) timelineGesture = null;
+				const entry = gesture.commit();
+				if (entry && !destroyed) {
+					changed();
+					emit('commit', store.get(), entry);
+				}
+				return entry;
+			},
+			cancel() {
+				if (timelineGesture === gesture) timelineGesture = null;
+				gesture.cancel();
+			}
+		};
+		return drag;
+	}
+
+	/**
+	 * Coalescing of keyboard nudges: a nudge continues the previous one (same store target, so quick
+	 * repeats merge into one undo step) only when it moves exactly the keyframes the previous nudge
+	 * left (times change with every nudge); another selection starts a new target.
+	 */
+	let lastNudge: { readonly target: string; readonly keys: string } | null = null;
+	let nudgeSequence = 0;
+	const nudgeKeys = (refs: readonly KeyframeRef[]): string => refs.map(keyframeKey).sort().join('\u0001');
+	function nudgeTarget(refs: readonly KeyframeRef[]): string {
+		const keys = nudgeKeys(refs);
+		return lastNudge !== null && lastNudge.keys === keys ? lastNudge.target : `timeline-nudge:${++nudgeSequence}`;
+	}
+
+	const timeline: EditorTimeline = {
+		beginDrag: beginTimelineDrag,
+		setClipWindow(nodeId, clip) {
+			assertAlive();
+			cancelDrag();
+			const { latest, sceneId } = timelineScene();
+			applyTimelineEdits(planSetClipWindow(latest, sceneId, nodeId, clip), clip === null ? 'timeline-clear-clip' : 'timeline-set-clip');
+		},
+		nudgeClip(nodeId, edge, frames) {
+			assertAlive();
+			cancelDrag();
+			const { latest, sceneId, scene } = timelineScene();
+			const node = findNode(latest, nodeId)?.node;
+			const clip = node?.clip;
+			const at = edge === 'end' ? (clip ? clip.startMs + clip.durationMs : scene.durationMs) : (clip?.startMs ?? 0);
+			const plan = planClipWindow(latest, sceneId, nodeId, edge, frameStepMs(at, Math.round(frames), latest.fps));
+			applyTimelineEdits(plan.edits, 'timeline-nudge-clip', `timeline-clip:${nodeId}:${edge}`);
+			return plan.clip;
+		},
+		nudgeAudioClip(trackId, index, frames) {
+			assertAlive();
+			cancelDrag();
+			const latest = store.get();
+			const trackIndex = latest.audioTracks.findIndex((track) => track.id === trackId);
+			const clip = latest.audioTracks[trackIndex]?.clips[index];
+			const plan = planAudioClipMove(latest, trackId, index, clip ? frameStepMs(clip.startMs, Math.round(frames), latest.fps) : 0);
+			if (clip && plan.startMs !== clip.startMs) {
+				store.transact(
+					'timeline-nudge-audio-clip',
+					(draft) => {
+						(draft as unknown as CFDocument).audioTracks[trackIndex]!.clips[index]!.startMs = plan.startMs;
+					},
+					{ target: `timeline-audio:${trackId}:${index}` }
+				);
+			}
+			return plan.startMs;
+		},
+		clipToPlayhead(nodeId, edge) {
+			assertAlive();
+			cancelDrag();
+			const { latest, sceneId, scene, localMs } = timelineScene();
+			const node = findNode(latest, nodeId)?.node;
+			const clip = node?.clip;
+			const at = edge === 'end' ? (clip ? clip.startMs + clip.durationMs : scene.durationMs) : (clip?.startMs ?? 0);
+			const plan = planClipWindow(latest, sceneId, nodeId, edge, Math.round(localMs) - at);
+			applyTimelineEdits(plan.edits, 'timeline-set-clip');
+			return plan.clip;
+		},
+		addKeyframe(nodeId, property) {
+			assertAlive();
+			cancelDrag();
+			const { latest, sceneId, localMs } = timelineScene();
+			const plan = planAddKeyframe(latest, sceneId, nodeId, property, localMs);
+			applyTimelineEdits(plan.edits, 'timeline-add-keyframe');
+			return plan.ref;
+		},
+		toggleKeyframe(nodeIds, property) {
+			assertAlive();
+			cancelDrag();
+			const { latest, sceneId, localMs } = timelineScene();
+			const locked = lockedNodeIds(latest);
+			const ids = [...new Set(nodeIds)].filter((id) => {
+				const node = findNode(latest, id)?.node;
+				return node !== undefined && !locked.has(id) && animatableOf(node, property) !== undefined;
+			});
+			if (ids.length === 0) return null;
+			const at = playheadKeyframes(latest, sceneId, ids, localMs, property);
+			if (at.length === ids.length) {
+				applyTimelineEdits(planKeyframeDelete(latest, sceneId, at, localMs), 'timeline-remove-keyframe');
+				return 'removed';
+			}
+			const edits: NodePropsEdit[] = [];
+			for (const id of ids) edits.push(...planAddKeyframe(latest, sceneId, id, property, localMs).edits);
+			applyTimelineEdits(edits, 'timeline-add-keyframe');
+			return 'added';
+		},
+		deleteKeyframes(refs) {
+			assertAlive();
+			cancelDrag();
+			const { latest, sceneId, localMs } = timelineScene();
+			const edits = planKeyframeDelete(latest, sceneId, refs, localMs);
+			applyTimelineEdits(edits, 'timeline-delete-keyframes');
+			return edits.length;
+		},
+		moveKeyframes(refs, deltaMs) {
+			assertAlive();
+			cancelDrag();
+			const { latest, sceneId } = timelineScene();
+			const plan = planKeyframeMove(latest, sceneId, refs, deltaMs);
+			applyTimelineEdits(plan.edits, 'timeline-move-keyframes');
+			return plan;
+		},
+		nudgeKeyframes(refs, frames) {
+			assertAlive();
+			cancelDrag();
+			const { latest, sceneId } = timelineScene();
+			const first = refs[0];
+			if (!first) return { deltaMs: 0, refs: [], edits: [], snappedTo: null };
+			const plan = planKeyframeMove(latest, sceneId, refs, frameStepMs(first.atMs, Math.round(frames), latest.fps));
+			const target = nudgeTarget(refs);
+			applyTimelineEdits(plan.edits, 'timeline-nudge-keyframes', target);
+			lastNudge = { target, keys: nudgeKeys(plan.refs) };
+			return plan;
+		},
+		moveKeyframesToEdge(refs, edge) {
+			assertAlive();
+			cancelDrag();
+			const { latest, sceneId, scene } = timelineScene();
+			if (refs.length === 0) return { deltaMs: 0, refs: [], edits: [], snappedTo: null };
+			const times = refs.map((ref) => ref.atMs);
+			const delta = edge === 'start' ? -Math.min(...times) : lastPlayheadMs(latest, scene.id) - Math.max(...times);
+			const plan = planKeyframeMove(latest, sceneId, refs, delta);
+			applyTimelineEdits(plan.edits, 'timeline-move-keyframes');
+			return plan;
+		},
+		setEasing(refs, easing) {
+			assertAlive();
+			cancelDrag();
+			const { latest, sceneId } = timelineScene();
+			applyTimelineEdits(planKeyframeEasing(latest, sceneId, refs, easing), 'timeline-easing');
+		},
+		copyKeyframes(refs) {
+			assertAlive();
+			const copied = copyTimelineKeyframes(store.get(), refs);
+			if (copied) keyframeClipboard = copied;
+			return copied?.items.length ?? 0;
+		},
+		get clipboard() {
+			return keyframeClipboard;
+		},
+		pasteKeyframes(nodeId, property) {
+			assertAlive();
+			if (!keyframeClipboard) throw new CommandError('invalid', 'the keyframe clipboard is empty');
+			cancelDrag();
+			const { latest, sceneId, localMs } = timelineScene();
+			const plan = planKeyframePaste(latest, sceneId, keyframeClipboard, nodeId, localMs, property);
+			applyTimelineEdits(plan.edits, 'timeline-paste-keyframes');
+			return plan;
+		},
+		seekKeyframe(direction, nodeIds, property) {
+			assertAlive();
+			const time = adjacentKeyframeTime(doc, activeSceneId, nodeIds, sceneLocalMs, direction, property);
+			if (time === null) return null;
+			seekLocal(time);
+			return time;
+		},
+		seekLocal,
+		keyframesAtPlayhead(nodeIds, property) {
+			return playheadKeyframes(doc, activeSceneId, nodeIds, sceneLocalMs, property);
+		}
+	};
+
 	const editor: Editor = {
 		store,
 		clock,
+		timeline,
 		renderer,
 		canvas,
 		commands,

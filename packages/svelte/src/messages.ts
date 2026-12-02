@@ -1,4 +1,4 @@
-import type { BLEND_MODES, FILTER_TYPES, Node, Transition, VariableType } from '@canvasforge/editor';
+import type { AnimatableProperty, BLEND_MODES, FILTER_TYPES, Node, Transition, VariableType } from '@canvasforge/editor';
 
 /** Every transition kind of the document schema (`Scene.transitionIn.kind`). */
 export type TransitionKind = Transition['kind'];
@@ -15,8 +15,11 @@ export type BlendMode = (typeof BLEND_MODES)[number];
 /** Every filter type of the schema. */
 export type FilterType = (typeof FILTER_TYPES)[number];
 
+/** Names of the keyframable properties of the Timeline (CF-306): core's animatable properties, plus `blur` for a blur filter's radius. */
+export type KeyframePropertyName = AnimatableProperty | 'blur';
+
 /** Keys of {@link Messages} whose values are records (merged key by key by {@link resolveMessages}). */
-const NESTED = ['transitions', 'nodeTypes', 'elementKinds', 'blendModes', 'filterNames', 'variableTypes'] as const;
+const NESTED = ['transitions', 'nodeTypes', 'elementKinds', 'blendModes', 'filterNames', 'variableTypes', 'keyframeProperties'] as const;
 type NestedKey = (typeof NESTED)[number];
 
 /**
@@ -737,9 +740,126 @@ export interface Messages {
 	blendModes: Record<BlendMode, string>;
 	/** Names of the filter types (Inspector). */
 	filterNames: Record<FilterType, string>;
+	/** Timeline (CF-306): section title and its show / hide toggle (`aria-expanded`). */
+	timeline: string;
+	/** `aria-label` of the timeline's tracks tree. */
+	timelineTracks: string;
+	/** `aria-label` of the timeline toolbar. */
+	timelineActions: string;
+	/** Keyboard help of the tracks tree (its description). */
+	timelineHelp: string;
+	/** Zoom buttons of the timeline. */
+	timelineZoomIn: string;
+	timelineZoomOut: string;
+	/** Fit the whole scene in the timeline width. */
+	timelineZoomFit: string;
+	/** `aria-label` of the time ruler (a slider that moves the playhead inside the scene). */
+	timelinePlayhead: string;
+	/** Toolbar: move the playhead to the previous / next keyframe of the current row. */
+	timelinePreviousKeyframe: string;
+	timelineNextKeyframe: string;
+	/** Toolbar: add a keyframe at the playhead to the current row. */
+	timelineAddKeyframe: string;
+	/** Toolbar: delete the selected keyframes. */
+	timelineDeleteKeyframes: string;
+	/** Toolbar: open the easing editor for the selected keyframes. */
+	timelineEditEasing: string;
+	/** Toolbar: copy / paste keyframes (paste at the playhead). */
+	timelineCopyKeyframes: string;
+	timelinePasteKeyframes: string;
+	/** Toolbar: remove the current row's clip window (shown for the whole scene). */
+	timelineClearClip: string;
+	/** Name of an element row. Placeholders: `{name}`, `{type}`, `{start}`, `{end}` (timecodes of its clip window). */
+	timelineNodeRow: string;
+	/** Name of a property row. Placeholders: `{property}`, `{name}`. */
+	timelinePropertyRow: string;
+	/** Name of a document audio track row. Placeholders: `{name}`, `{count}` (clips in this scene). */
+	timelineAudioRow: string;
+	/** Row name parts. Placeholder: `{count}`. */
+	timelineRowKeyframes: string;
+	timelineRowSelected: string;
+	timelineRowLocked: string;
+	timelineRowHidden: string;
+	/** Row name part while its clip window is selected (arrows move it). */
+	timelineRowClipSelected: string;
+	/** Row name part when the clip windows of the groups above an element limit where it shows. Placeholders: `{start}`, `{end}`. */
+	timelineRowLimited: string;
+	/** Row name part when the clip windows of the groups above an element leave no time to show it. */
+	timelineRowHiddenByGroup: string;
+	/** Audio row name part while one of its clips is selected (arrows move it). Placeholders: `{position}`, `{time}` (its start). */
+	timelineRowAudioClipSelected: string;
+	/** Shown when the scene has no elements and the document no audio track. */
+	timelineEmpty: string;
+	/** Names of the keyframable properties (`blur`: a blur filter's radius). */
+	keyframeProperties: Record<KeyframePropertyName, string>;
+	/** Timeline status: keyframes moved. Placeholders: `{count}`, `{time}` (where the first one is now). */
+	timelineMoved: string;
+	/** Placeholder: `{count}`. */
+	timelineDeleted: string;
+	/** Placeholder: `{time}`. */
+	timelineAdded: string;
+	/** Placeholders: `{count}`, `{easing}`. */
+	timelineEasingApplied: string;
+	/** Placeholder: `{count}`. */
+	timelineCopied: string;
+	/** Placeholders: `{count}`, `{time}`. */
+	timelinePasted: string;
+	/** Paste with an empty keyframe clipboard. */
+	timelinePasteEmpty: string;
+	/** Placeholders: `{name}`, `{start}`, `{end}`. */
+	timelineClipSet: string;
+	/** Placeholder: `{name}`. */
+	timelineClipCleared: string;
+	/** Placeholders: `{name}` (track), `{time}`. */
+	timelineAudioMoved: string;
+	/** Space on an audio row selected a clip. Placeholders: `{name}` (track), `{position}`, `{count}`, `{time}` (its start). */
+	timelineAudioClipSelected: string;
+	/** Space on an audio row with no clip in this scene. Placeholder: `{name}`. */
+	timelineAudioNoClips: string;
+	/** Escape, a cancelled pointer or lost pointer capture ended a drag without changing anything. */
+	timelineDragCancelled: string;
+	/** A keyframe command without a selection. */
+	timelineNoKeyframes: string;
+	/** Placeholder: `{count}`. */
+	timelineSelectedKeyframes: string;
+	/** Placeholder: `{name}`. */
+	timelineLockedRow: string;
+	/** Placeholder: `{error}`. */
+	timelineEditFailed: string;
+	/** Easing editor (CF-306): dialog title. */
+	easingEditorTitle: string;
+	/** Easing editor description. */
+	easingEditorNote: string;
+	/** Shown when the selected keyframes have different easings. */
+	easingMixed: string;
+	/** `aria-label` of the curve preview. */
+	easingCurve: string;
+	/** Names of the two curve handles. */
+	easingHandleStart: string;
+	easingHandleEnd: string;
+	/** Value of a handle. Placeholders: `{x}`, `{y}`. */
+	easingHandleValue: string;
+	/** Labels of the four numbers. */
+	easingX1: string;
+	easingY1: string;
+	easingX2: string;
+	easingY2: string;
+	/** Placeholder: `{label}`. */
+	easingRangeError: string;
+	/** Placeholder: `{label}`. */
+	easingNumberError: string;
+	/** Applies the custom curve. */
+	easingApply: string;
+	/** Closes the easing editor. */
+	easingClose: string;
+	/** Inspector keyframe navigation (CF-306). Placeholder: `{label}` (the field). */
+	keyframePrevious: string;
+	keyframeNext: string;
+	/** The add / remove keyframe toggle (`aria-pressed` when a keyframe is at the playhead). Placeholder: `{label}`. */
+	keyframeToggle: string;
 }
 
-/** Partial overrides accepted by every component; the records (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`) are merged key by key. */
+/** Partial overrides accepted by every component; the records (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`) are merged key by key. */
 export type MessageOverrides = Partial<Omit<Messages, NestedKey>> & { [K in NestedKey]?: Partial<Messages[K]> };
 
 /** English messages (the default). */
@@ -1122,7 +1242,86 @@ export const en: Messages = Object.freeze({
 	variableTypes: Object.freeze({ text: 'Text', image: 'Image', color: 'Colour' }),
 	elementKinds: Object.freeze({ rect: 'Rectangle', ellipse: 'Ellipse', polygon: 'Polygon', star: 'Star', line: 'Line', arrow: 'Arrow', text: 'Text', svg: 'SVG' }),
 	blendModes: Object.freeze({ normal: 'Normal', multiply: 'Multiply', screen: 'Screen', add: 'Add', overlay: 'Overlay' }),
-	filterNames: Object.freeze({ blur: 'Blur', color: 'Colour adjustment', color_matrix: 'Colour matrix', drop_shadow: 'Drop shadow', chroma_key: 'Chroma key' })
+	filterNames: Object.freeze({ blur: 'Blur', color: 'Colour adjustment', color_matrix: 'Colour matrix', drop_shadow: 'Drop shadow', chroma_key: 'Chroma key' }),
+	timeline: 'Timeline',
+	timelineTracks: 'Tracks',
+	timelineActions: 'Timeline actions',
+	timelineHelp:
+		'Up and Down move between rows; Right and Left open or close an element. Alt+Left and Alt+Right select the previous or next keyframe of the row (Shift adds it). On a row with selected keyframes, arrows move the selection by one frame (Shift: 10 frames), Home and End to the scene start or end, Enter edits their easing. K adds a keyframe at the playhead, Delete removes the selected ones. Space selects the row’s clip window: arrows move it, [ and ] set its start or end to the playhead, Delete clears it; on an audio track Space selects the next clip and arrows move it. Escape cancels a drag, then clears the selection. H shows or hides, L locks. Ctrl+C and Ctrl+V copy and paste keyframes at the playhead; + and - zoom.',
+	timelineZoomIn: 'Zoom in',
+	timelineZoomOut: 'Zoom out',
+	timelineZoomFit: 'Fit',
+	timelinePlayhead: 'Playhead in this scene',
+	timelinePreviousKeyframe: 'Previous keyframe',
+	timelineNextKeyframe: 'Next keyframe',
+	timelineAddKeyframe: 'Add keyframe',
+	timelineDeleteKeyframes: 'Delete keyframes',
+	timelineEditEasing: 'Easing',
+	timelineCopyKeyframes: 'Copy',
+	timelinePasteKeyframes: 'Paste',
+	timelineClearClip: 'Clear clip window',
+	timelineNodeRow: '{name}, {type}, shown {start} to {end}',
+	timelinePropertyRow: '{property} of {name}',
+	timelineAudioRow: '{name}, audio track, {count, plural, one {# clip} other {# clips}} in this scene',
+	timelineRowKeyframes: '{count, plural, one {# keyframe} other {# keyframes}}',
+	timelineRowSelected: '{count} selected',
+	timelineRowLocked: 'locked',
+	timelineRowHidden: 'hidden',
+	timelineRowClipSelected: 'clip window selected',
+	timelineRowLimited: 'its group shows it only from {start} to {end}',
+	timelineRowHiddenByGroup: 'its group’s clip window hides it',
+	timelineRowAudioClipSelected: 'clip {position} selected, starts at {time}',
+	timelineEmpty: 'This scene has no elements yet.',
+	keyframeProperties: Object.freeze({
+		'transform.x': 'X',
+		'transform.y': 'Y',
+		'transform.scaleX': 'Scale X',
+		'transform.scaleY': 'Scale Y',
+		'transform.rotation': 'Rotation',
+		'transform.skewX': 'Skew X',
+		'transform.skewY': 'Skew Y',
+		opacity: 'Opacity',
+		volume: 'Volume',
+		rotX: 'Rotation X',
+		rotY: 'Rotation Y',
+		rotZ: 'Rotation Z',
+		blur: 'Blur'
+	}),
+	timelineMoved: '{count, plural, one {# keyframe moved to {time}} other {# keyframes moved; the first is at {time}}}',
+	timelineDeleted: '{count, plural, one {# keyframe} other {# keyframes}} deleted',
+	timelineAdded: 'Keyframe added at {time}',
+	timelineEasingApplied: 'Easing of {count, plural, one {# keyframe} other {# keyframes}}: {easing}',
+	timelineCopied: '{count, plural, one {# keyframe} other {# keyframes}} copied',
+	timelinePasted: '{count, plural, one {# keyframe} other {# keyframes}} pasted at {time}',
+	timelinePasteEmpty: 'Copy keyframes first.',
+	timelineClipSet: '{name} shown from {start} to {end}',
+	timelineClipCleared: '{name} shown for the whole scene',
+	timelineAudioMoved: '{name}: the clip starts at {time}',
+	timelineAudioClipSelected: '{name}: clip {position} of {count} selected, starts at {time}',
+	timelineAudioNoClips: '{name} has no clip in this scene.',
+	timelineDragCancelled: 'Drag cancelled',
+	timelineNoKeyframes: 'Select keyframes first.',
+	timelineSelectedKeyframes: '{count, plural, one {# keyframe} other {# keyframes}} selected',
+	timelineLockedRow: '{name} is locked.',
+	timelineEditFailed: 'Could not change the timeline: {error}',
+	easingEditorTitle: 'Keyframe easing',
+	easingEditorNote: 'Shapes the motion from each selected keyframe to the next one.',
+	easingMixed: 'The selected keyframes have different easings.',
+	easingCurve: 'Curve preview',
+	easingHandleStart: 'First handle',
+	easingHandleEnd: 'Second handle',
+	easingHandleValue: 'x {x}, y {y}',
+	easingX1: 'x1',
+	easingY1: 'y1',
+	easingX2: 'x2',
+	easingY2: 'y2',
+	easingRangeError: '{label} must be between 0 and 1.',
+	easingNumberError: '{label} must be a number.',
+	easingApply: 'Apply curve',
+	easingClose: 'Close',
+	keyframePrevious: 'Previous keyframe of {label}',
+	keyframeNext: 'Next keyframe of {label}',
+	keyframeToggle: 'Keyframe of {label} at the playhead'
 });
 
 /** Japanese messages. */
@@ -1505,7 +1704,86 @@ export const ja: Messages = Object.freeze({
 	variableTypes: Object.freeze({ text: 'テキスト', image: '画像', color: '色' }),
 	elementKinds: Object.freeze({ rect: '長方形', ellipse: '楕円', polygon: '多角形', star: '星', line: '線', arrow: '矢印', text: 'テキスト', svg: 'SVG' }),
 	blendModes: Object.freeze({ normal: '通常', multiply: '乗算', screen: 'スクリーン', add: '加算', overlay: 'オーバーレイ' }),
-	filterNames: Object.freeze({ blur: 'ぼかし', color: '色調補正', color_matrix: 'カラーマトリクス', drop_shadow: 'ドロップシャドウ', chroma_key: 'クロマキー' })
+	filterNames: Object.freeze({ blur: 'ぼかし', color: '色調補正', color_matrix: 'カラーマトリクス', drop_shadow: 'ドロップシャドウ', chroma_key: 'クロマキー' }),
+	timeline: 'タイムライン',
+	timelineTracks: 'トラック',
+	timelineActions: 'タイムラインの操作',
+	timelineHelp:
+		'上下キーで行を移動し、右キーと左キーで要素を開閉します。Alt+左/右で行の前後のキーフレームを選択します（Shift で追加）。選択したキーフレームがある行では、矢印キーで 1 フレーム（Shift で 10 フレーム）移動し、Home と End でシーンの先頭か末尾へ移動し、Enter でイージングを編集します。K で再生位置にキーフレームを追加、Delete で選択したものを削除します。Space で行の表示範囲を選択し、矢印キーで移動、[ と ] で開始・終了を再生位置に合わせ、Delete で解除します。オーディオトラックでは Space で次のクリップを選択し、矢印キーで移動します。Escape でドラッグを取り消し、続けて押すと選択を解除します。H で表示切り替え、L でロックします。Ctrl+C と Ctrl+V でキーフレームを再生位置にコピー＆ペーストし、+ と - で拡大・縮小します。',
+	timelineZoomIn: '拡大',
+	timelineZoomOut: '縮小',
+	timelineZoomFit: '全体を表示',
+	timelinePlayhead: 'このシーンの再生位置',
+	timelinePreviousKeyframe: '前のキーフレーム',
+	timelineNextKeyframe: '次のキーフレーム',
+	timelineAddKeyframe: 'キーフレームを追加',
+	timelineDeleteKeyframes: 'キーフレームを削除',
+	timelineEditEasing: 'イージング',
+	timelineCopyKeyframes: 'コピー',
+	timelinePasteKeyframes: '貼り付け',
+	timelineClearClip: '表示範囲を解除',
+	timelineNodeRow: '{name}、{type}、{start} から {end} まで表示',
+	timelinePropertyRow: '{name} の{property}',
+	timelineAudioRow: '{name}、オーディオトラック、このシーンのクリップ {count} 個',
+	timelineRowKeyframes: 'キーフレーム {count} 個',
+	timelineRowSelected: '{count} 個選択中',
+	timelineRowLocked: 'ロック中',
+	timelineRowHidden: '非表示',
+	timelineRowClipSelected: '表示範囲を選択中',
+	timelineRowLimited: 'グループにより {start} から {end} までのみ表示',
+	timelineRowHiddenByGroup: 'グループの表示範囲外のため非表示',
+	timelineRowAudioClipSelected: 'クリップ {position} を選択中、開始 {time}',
+	timelineEmpty: 'このシーンにはまだ要素がありません。',
+	keyframeProperties: Object.freeze({
+		'transform.x': 'X',
+		'transform.y': 'Y',
+		'transform.scaleX': '拡大率 X',
+		'transform.scaleY': '拡大率 Y',
+		'transform.rotation': '回転',
+		'transform.skewX': '傾斜 X',
+		'transform.skewY': '傾斜 Y',
+		opacity: '不透明度',
+		volume: '音量',
+		rotX: '回転 X',
+		rotY: '回転 Y',
+		rotZ: '回転 Z',
+		blur: 'ぼかし'
+	}),
+	timelineMoved: 'キーフレーム {count} 個を移動しました。先頭は {time}',
+	timelineDeleted: 'キーフレーム {count} 個を削除しました',
+	timelineAdded: '{time} にキーフレームを追加しました',
+	timelineEasingApplied: 'キーフレーム {count} 個のイージング: {easing}',
+	timelineCopied: 'キーフレーム {count} 個をコピーしました',
+	timelinePasted: '{time} にキーフレーム {count} 個を貼り付けました',
+	timelinePasteEmpty: '先にキーフレームをコピーしてください。',
+	timelineClipSet: '{name} を {start} から {end} まで表示',
+	timelineClipCleared: '{name} をシーン全体で表示',
+	timelineAudioMoved: '{name}: クリップの開始は {time}',
+	timelineAudioClipSelected: '{name}: クリップ {position}/{count} を選択中、開始 {time}',
+	timelineAudioNoClips: '{name} にはこのシーンのクリップがありません。',
+	timelineDragCancelled: 'ドラッグを取り消しました',
+	timelineNoKeyframes: '先にキーフレームを選択してください。',
+	timelineSelectedKeyframes: 'キーフレーム {count} 個を選択中',
+	timelineLockedRow: '{name} はロックされています。',
+	timelineEditFailed: 'タイムラインを変更できません: {error}',
+	easingEditorTitle: 'キーフレームのイージング',
+	easingEditorNote: '選択した各キーフレームから次のキーフレームまでの動きの形を決めます。',
+	easingMixed: '選択したキーフレームのイージングが異なります。',
+	easingCurve: 'カーブのプレビュー',
+	easingHandleStart: '1 つ目のハンドル',
+	easingHandleEnd: '2 つ目のハンドル',
+	easingHandleValue: 'x {x}、y {y}',
+	easingX1: 'x1',
+	easingY1: 'y1',
+	easingX2: 'x2',
+	easingY2: 'y2',
+	easingRangeError: '{label} は 0 から 1 の間で指定してください。',
+	easingNumberError: '{label} は数値で指定してください。',
+	easingApply: 'カーブを適用',
+	easingClose: '閉じる',
+	keyframePrevious: '{label} の前のキーフレーム',
+	keyframeNext: '{label} の次のキーフレーム',
+	keyframeToggle: '再生位置の {label} のキーフレーム'
 });
 
 /** Brazilian Portuguese messages. */
@@ -1888,7 +2166,86 @@ export const ptBR: Messages = Object.freeze({
 	variableTypes: Object.freeze({ text: 'Texto', image: 'Imagem', color: 'Cor' }),
 	elementKinds: Object.freeze({ rect: 'Retângulo', ellipse: 'Elipse', polygon: 'Polígono', star: 'Estrela', line: 'Linha', arrow: 'Seta', text: 'Texto', svg: 'SVG' }),
 	blendModes: Object.freeze({ normal: 'Normal', multiply: 'Multiplicação', screen: 'Tela', add: 'Adição', overlay: 'Sobreposição' }),
-	filterNames: Object.freeze({ blur: 'Desfoque', color: 'Ajuste de cor', color_matrix: 'Matriz de cor', drop_shadow: 'Sombra projetada', chroma_key: 'Chroma key' })
+	filterNames: Object.freeze({ blur: 'Desfoque', color: 'Ajuste de cor', color_matrix: 'Matriz de cor', drop_shadow: 'Sombra projetada', chroma_key: 'Chroma key' }),
+	timeline: 'Linha do tempo',
+	timelineTracks: 'Faixas',
+	timelineActions: 'Ações da linha do tempo',
+	timelineHelp:
+		'Para cima e para baixo mudam de linha; direita e esquerda abrem ou fecham um elemento. Alt+esquerda e Alt+direita selecionam o quadro-chave anterior ou seguinte da linha (Shift o adiciona). Numa linha com quadros-chave selecionados, as setas movem a seleção um quadro (Shift: 10 quadros), Home e End até o início ou o fim da cena, e Enter edita a suavização. K adiciona um quadro-chave na posição de reprodução, Delete remove os selecionados. Espaço seleciona o intervalo visível da linha: as setas o movem, [ e ] levam o início ou o fim até a posição de reprodução, Delete o remove; numa faixa de áudio, Espaço seleciona o próximo clipe e as setas o movem. Escape cancela um arraste e depois limpa a seleção. H mostra ou oculta, L bloqueia. Ctrl+C e Ctrl+V copiam e colam quadros-chave na posição de reprodução; + e - aproximam e afastam.',
+	timelineZoomIn: 'Aproximar',
+	timelineZoomOut: 'Afastar',
+	timelineZoomFit: 'Ajustar',
+	timelinePlayhead: 'Posição de reprodução nesta cena',
+	timelinePreviousKeyframe: 'Quadro-chave anterior',
+	timelineNextKeyframe: 'Próximo quadro-chave',
+	timelineAddKeyframe: 'Adicionar quadro-chave',
+	timelineDeleteKeyframes: 'Excluir quadros-chave',
+	timelineEditEasing: 'Suavização',
+	timelineCopyKeyframes: 'Copiar',
+	timelinePasteKeyframes: 'Colar',
+	timelineClearClip: 'Remover intervalo visível',
+	timelineNodeRow: '{name}, {type}, visível de {start} a {end}',
+	timelinePropertyRow: '{property} de {name}',
+	timelineAudioRow: '{name}, faixa de áudio, {count, plural, one {# clipe} other {# clipes}} nesta cena',
+	timelineRowKeyframes: '{count, plural, one {# quadro-chave} other {# quadros-chave}}',
+	timelineRowSelected: '{count, plural, one {# selecionado} other {# selecionados}}',
+	timelineRowLocked: 'bloqueado',
+	timelineRowHidden: 'oculto',
+	timelineRowClipSelected: 'intervalo visível selecionado',
+	timelineRowLimited: 'o grupo só o mostra de {start} a {end}',
+	timelineRowHiddenByGroup: 'o intervalo visível do grupo o oculta',
+	timelineRowAudioClipSelected: 'clipe {position} selecionado, começa em {time}',
+	timelineEmpty: 'Esta cena ainda não tem elementos.',
+	keyframeProperties: Object.freeze({
+		'transform.x': 'X',
+		'transform.y': 'Y',
+		'transform.scaleX': 'Escala X',
+		'transform.scaleY': 'Escala Y',
+		'transform.rotation': 'Rotação',
+		'transform.skewX': 'Inclinação X',
+		'transform.skewY': 'Inclinação Y',
+		opacity: 'Opacidade',
+		volume: 'Volume',
+		rotX: 'Rotação X',
+		rotY: 'Rotação Y',
+		rotZ: 'Rotação Z',
+		blur: 'Desfoque'
+	}),
+	timelineMoved: '{count, plural, one {# quadro-chave movido para {time}} other {# quadros-chave movidos; o primeiro está em {time}}}',
+	timelineDeleted: '{count, plural, one {# quadro-chave excluído} other {# quadros-chave excluídos}}',
+	timelineAdded: 'Quadro-chave adicionado em {time}',
+	timelineEasingApplied: 'Suavização de {count, plural, one {# quadro-chave} other {# quadros-chave}}: {easing}',
+	timelineCopied: '{count, plural, one {# quadro-chave copiado} other {# quadros-chave copiados}}',
+	timelinePasted: '{count, plural, one {# quadro-chave colado} other {# quadros-chave colados}} em {time}',
+	timelinePasteEmpty: 'Copie quadros-chave primeiro.',
+	timelineClipSet: '{name} visível de {start} a {end}',
+	timelineClipCleared: '{name} visível na cena inteira',
+	timelineAudioMoved: '{name}: o clipe começa em {time}',
+	timelineAudioClipSelected: '{name}: clipe {position} de {count} selecionado, começa em {time}',
+	timelineAudioNoClips: '{name} não tem clipe nesta cena.',
+	timelineDragCancelled: 'Arraste cancelado',
+	timelineNoKeyframes: 'Selecione quadros-chave primeiro.',
+	timelineSelectedKeyframes: '{count, plural, one {# quadro-chave selecionado} other {# quadros-chave selecionados}}',
+	timelineLockedRow: '{name} está bloqueado.',
+	timelineEditFailed: 'Não foi possível alterar a linha do tempo: {error}',
+	easingEditorTitle: 'Suavização do quadro-chave',
+	easingEditorNote: 'Define a forma do movimento de cada quadro-chave selecionado até o seguinte.',
+	easingMixed: 'Os quadros-chave selecionados têm suavizações diferentes.',
+	easingCurve: 'Prévia da curva',
+	easingHandleStart: 'Primeira alça',
+	easingHandleEnd: 'Segunda alça',
+	easingHandleValue: 'x {x}, y {y}',
+	easingX1: 'x1',
+	easingY1: 'y1',
+	easingX2: 'x2',
+	easingY2: 'y2',
+	easingRangeError: '{label} deve estar entre 0 e 1.',
+	easingNumberError: '{label} deve ser um número.',
+	easingApply: 'Aplicar curva',
+	easingClose: 'Fechar',
+	keyframePrevious: 'Quadro-chave anterior de {label}',
+	keyframeNext: 'Próximo quadro-chave de {label}',
+	keyframeToggle: 'Quadro-chave de {label} na posição de reprodução'
 });
 
 /** The shipped dictionaries by BCP 47 tag. */
@@ -1896,7 +2253,7 @@ export const locales: Readonly<Record<'en' | 'ja' | 'pt-BR', Messages>> = Object
 
 /**
  * Merge overrides onto a base dictionary (default {@link en}). The records
- * (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`) are merged key by key; `undefined` values are ignored.
+ * (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`) are merged key by key; `undefined` values are ignored.
  */
 export function resolveMessages(overrides?: MessageOverrides, base: Messages = en): Messages {
 	if (!overrides) return base;
@@ -1915,10 +2272,19 @@ export function resolveMessages(overrides?: MessageOverrides, base: Messages = e
 	return merged as unknown as Messages;
 }
 
+/** `{name, plural, one {...} other {...}}`; a branch may hold `#` (the number) and `{placeholders}`. */
+const PLURAL = /\{(\w+), plural, one \{((?:[^{}]|\{\w+\})*)\} other \{((?:[^{}]|\{\w+\})*)\}\}/g;
+
 /**
- * Fill `{name}` placeholders of `template` from `values`. Unknown placeholders
- * are left as written, so a missing value is visible rather than silently empty.
+ * Fill `{name}` placeholders of `template` from `values`. A count can pick
+ * between a singular and a plural form with
+ * `{count, plural, one {# item} other {# items}}` (`one` when the value is 1;
+ * `#` is the number; a branch may hold other placeholders). Unknown
+ * placeholders are left as written, so a missing value is visible rather than
+ * silently empty.
  */
 export function formatMessage(template: string, values: Readonly<Record<string, string | number>>): string {
-	return template.replace(/\{(\w+)\}/g, (match, name: string) => (Object.hasOwn(values, name) ? String(values[name]) : match));
+	return template
+		.replace(PLURAL, (match, name: string, one: string, other: string) => (Object.hasOwn(values, name) ? (Number(values[name]) === 1 ? one : other).replace(/#/g, String(values[name])) : match))
+		.replace(/\{(\w+)\}/g, (match, name: string) => (Object.hasOwn(values, name) ? String(values[name]) : match));
 }

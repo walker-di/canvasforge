@@ -23,6 +23,12 @@ scene and the document when nothing is selected.
 - A keyframed field (◆) shows its value at the playhead; a change sets a
   keyframe there, like a stage drag (between whole milliseconds the keyframe
   value is clamped into the field's range).
+- Keyframe navigation (CF-306): under each animatable field (opacity,
+  position, scale, rotation, skew, volume, blur strength) "previous" and
+  "next" move the playhead to the selected elements' previous / next
+  keyframe of that field, and the ◆ toggle (`aria-pressed` when there is a
+  keyframe at the playhead) adds a keyframe holding the current value or
+  removes the one there (one undo step each).
 - Number fields commit on Enter or leaving the field, Escape reverts, the
   arrow keys step (Shift: ×10; nothing on a mixed field); out-of-range values
   are clamped and text that is not a number (or a dash pattern or colour
@@ -71,6 +77,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		numberField,
 		numberFieldEdits,
 		parseDash,
+		playheadKeyframes,
 		sampleNumber,
 		transitionEasing,
 		valueField,
@@ -89,6 +96,7 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		type Node,
 		type NodePropsEdit,
 		type NumberFieldKey,
+		type KeyframeProperty,
 		type Paint,
 		type Scene,
 		type Transition,
@@ -154,6 +162,20 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	 * no field recomputes per frame.
 	 */
 	const sampleMs = $derived(animated ? localMs : 0);
+	/** Playhead for the keyframe toggles (whole ms); `-1` while playing, so nothing recomputes per frame. */
+	const navMs = $derived(playing ? -1 : Math.round(localMs));
+	/** Number fields that are keyframable, with their timeline property. */
+	const KEYFRAME_FIELDS: Partial<Record<NumberFieldKey, KeyframeProperty>> = {
+		opacity: 'opacity',
+		x: 'transform.x',
+		y: 'transform.y',
+		scaleX: 'transform.scaleX',
+		scaleY: 'transform.scaleY',
+		rotation: 'transform.rotation',
+		skewX: 'transform.skewX',
+		skewY: 'transform.skewY',
+		volume: 'volume'
+	};
 	const has = $derived.by(() => {
 		const types = new Set(nodes.map((node) => node.type));
 		return {
@@ -201,6 +223,16 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	function apply(edits: readonly NodePropsEdit[], key: string, continuous = true): void {
 		if (edits.length === 0) return;
 		run(() => editor.commands.setNodesProps(edits, continuous ? { label: `inspector-${key}`, target: `inspector:${key}:${selectionKey}` } : { label: `inspector-${key}` }));
+	}
+
+	/** Keyframe toggle and navigation of the Inspector (CF-306). */
+	function toggleKeyframe(ids: readonly string[], property: KeyframeProperty): void {
+		run(() => editor.timeline.toggleKeyframe(ids, property));
+	}
+
+	function seekKeyframe(direction: 1 | -1, ids: readonly string[], property: KeyframeProperty): void {
+		if (editor.timeline.seekKeyframe(direction, ids, property) === null) status = m.timelineNoKeyframes;
+		else status = '';
 	}
 
 	function editNumber(key: NumberFieldKey, value: number): void {
@@ -568,23 +600,61 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	{@const field = numberField(document, nodes, key, sampleMs)}
 	{#if field}
 		{@const spec = NUMBER_FIELDS[key]}
-		<NumberField
-			{label}
-			value={field.value}
-			min={spec.min}
-			max={spec.max}
-			step={spec.step}
-			integer={spec.integer ?? false}
-			display={spec.display ?? 1}
-			disabled={playing || field.locked || off}
-			mixedText={m.mixed}
-			invalidText={invalidText(label)}
-			keyframed={field.keyframed}
-			keyframedLabel={formatMessage(m.keyframedField, { label })}
-			describedby={[field.keyframed ? `${uid}-keyframed` : undefined, hintId].filter(Boolean).join(' ') || undefined}
-			oncommit={(value) => editNumber(key, value)}
-		/>
+		{@const property = KEYFRAME_FIELDS[key]}
+		{#snippet input()}
+			<NumberField
+				{label}
+				value={field.value}
+				min={spec.min}
+				max={spec.max}
+				step={spec.step}
+				integer={spec.integer ?? false}
+				display={spec.display ?? 1}
+				disabled={playing || field.locked || off}
+				mixedText={m.mixed}
+				invalidText={invalidText(label)}
+				keyframed={field.keyframed}
+				keyframedLabel={formatMessage(m.keyframedField, { label })}
+				describedby={[field.keyframed ? `${uid}-keyframed` : undefined, hintId].filter(Boolean).join(' ') || undefined}
+				oncommit={(value) => editNumber(key, value)}
+			/>
+		{/snippet}
+		{#if property}
+			<div class="cf-inspector__animatable">
+				{@render input()}
+				{@render keyNav(
+					nodes.filter((node) => !isLocked(node.id)).map((node) => node.id),
+					property,
+					label,
+					field.keyframed,
+					playing || field.locked || off
+				)}
+			</div>
+		{:else}
+			{@render input()}
+		{/if}
 	{/if}
+{/snippet}
+
+{#snippet keyNav(ids: readonly string[], property: KeyframeProperty, label: string, keyframed: boolean, disabled: boolean)}
+	{@const at = navMs < 0 || ids.length === 0 ? 0 : playheadKeyframes(document, sceneId, ids, navMs, property).length}
+	<div class="cf-inspector__keynav" data-cf-keynav={property}>
+		<button type="button" class="cf-inspector__keynav-button" aria-label={formatMessage(m.keyframePrevious, { label })} disabled={!keyframed} onclick={() => seekKeyframe(-1, ids, property)}
+			><span aria-hidden="true">◀</span></button
+		>
+		<button
+			type="button"
+			class="cf-inspector__keynav-button"
+			aria-label={formatMessage(m.keyframeToggle, { label })}
+			aria-pressed={at > 0 && at === ids.length}
+			{disabled}
+			data-cf-keyframe-toggle={property}
+			onclick={() => toggleKeyframe(ids, property)}><span aria-hidden="true">◆</span></button
+		>
+		<button type="button" class="cf-inspector__keynav-button" aria-label={formatMessage(m.keyframeNext, { label })} disabled={!keyframed} onclick={() => seekKeyframe(1, ids, property)}
+			><span aria-hidden="true">▶</span></button
+		>
+	</div>
 {/snippet}
 
 {#snippet select<T extends string | number>(label: string, value: T | Mixed | undefined, options: readonly { value: T; label: string }[], disabled: boolean, onchange: (value: T) => void)}
@@ -1178,7 +1248,8 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 							<div class="cf-inspector__grid">
 								{#if filter.type === 'blur'}
 									{@const keyframed = isAnimated(filter.strength)}
-									<NumberField
+									<div class="cf-inspector__animatable">
+<NumberField
 										label={m.fieldBlurStrength}
 										value={Math.round(sampleNumber(filter.strength, sampleMs) * 10_000) / 10_000}
 										min={0}
@@ -1191,6 +1262,8 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 										describedby={keyframed ? `${uid}-keyframed` : undefined}
 										oncommit={(value) => setBlur(index, filter, value)}
 									/>
+									{@render keyNav([single.id], `filters.${index}.strength`, m.fieldBlurStrength, keyframed, locked)}
+</div>
 								{:else if filter.type === 'color_matrix'}
 									<div class="cf-inspector__field cf-inspector__field--wide">
 										<label class="cf-inspector__label" for="{uid}-matrix-{index}">{m.fieldMatrix}</label>
@@ -1402,6 +1475,46 @@ release. Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		font: inherit;
 		font-size: 0.75rem;
 		cursor: pointer;
+	}
+
+	.cf-inspector__animatable {
+		display: grid;
+		gap: 2px;
+		min-width: 0;
+	}
+
+	.cf-inspector__keynav {
+		display: flex;
+		gap: 2px;
+		justify-self: start;
+	}
+
+	.cf-inspector__keynav-button {
+		min-width: 24px;
+		min-height: 24px;
+		padding: 0 4px;
+		border: 1px solid var(--cf-border, #c9cdd6);
+		border-radius: 4px;
+		background: var(--cf-panel, #ffffff);
+		color: var(--cf-muted, #575d6b);
+		font: inherit;
+		font-size: 0.6875rem;
+		cursor: pointer;
+	}
+
+	.cf-inspector__keynav-button[aria-pressed='true'] {
+		border-color: var(--cf-accent, #3446c7);
+		color: var(--cf-accent, #3446c7);
+	}
+
+	.cf-inspector__keynav-button:disabled {
+		cursor: not-allowed;
+		opacity: 0.5;
+	}
+
+	.cf-inspector__keynav-button:focus-visible {
+		outline: 2px solid var(--cf-focus, #1a5fd1);
+		outline-offset: 1px;
 	}
 
 	.cf-inspector__icon-button {

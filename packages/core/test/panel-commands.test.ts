@@ -8,6 +8,7 @@ import {
 	maskBlocker,
 	maskBlockers,
 	parseDocument,
+	planNodesProps,
 	setNodesProps,
 	updateDocument,
 	updateLayer,
@@ -200,5 +201,26 @@ describe('maskBlockers (CF-208)', () => {
 			expect([...all.keys()]).toEqual(ids);
 			for (const id of ids) expect(all.get(id), `${id} -> ${target}`).toBe(maskBlocker(document, id, target));
 		}
+	});
+});
+
+describe('planNodesProps (CF-306)', () => {
+	it('validates like setNodesProps and returns a recipe without touching the store', () => {
+		const store = makeStore();
+		const before = store.get();
+		const recipe = planNodesProps(before, [{ id: 'a', patch: { opacity: 0.25 } }]);
+		expect(recipe).toBeTypeOf('function');
+		expect(store.get()).toBe(before);
+		expect(store.history()).toHaveLength(0);
+		store.transact('plan', recipe!);
+		expect(node(store, 'a').opacity).toBe(0.25);
+		expect(store.history()).toHaveLength(1);
+	});
+
+	it('returns null for no edits and throws on invalid or locked ones', () => {
+		const document = fixture();
+		expect(planNodesProps(document, [])).toBeNull();
+		expect(() => planNodesProps(document, [{ id: 'a', patch: { opacity: 2 } }])).toThrow(CommandError);
+		expect(() => planNodesProps(document, [{ id: 'missing', patch: { opacity: 0.5 } }])).toThrow(CommandError);
 	});
 });

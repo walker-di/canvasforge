@@ -27,7 +27,7 @@ colours"), and a status
 line with two live regions: export and document status, and the
 selection), the stage in the centre (with the
 editor's selection overlay: click, Shift-click, marquee, handles), and the
-playback bar and scene strip at the bottom. It creates the editor when it mounts and destroys it when it unmounts.
+timeline (CF-306, collapsible; see `Timeline`), playback bar and scene strip at the bottom. It creates the editor when it mounts and destroys it when it unmounts.
 It renders no page landmarks (`header`, `main`, `footer`), so it can sit inside
 a host layout; the title is a heading of level `headingLevel` (default 2).
 
@@ -77,6 +77,7 @@ to undo/redo (always with `history: 'external'`).
 	import ExportVideo from './ExportVideo.svelte';
 	import PlaybackBar from './PlaybackBar.svelte';
 	import SceneStrip from './SceneStrip.svelte';
+	import Timeline from './Timeline.svelte';
 	import Stage from './Stage.svelte';
 	import { formatMessage, resolveMessages, type MessageOverrides, type Messages } from './messages.js';
 	import { errorText, svgImportErrorText } from './import-errors.js';
@@ -131,6 +132,13 @@ to undo/redo (always with `history: 'external'`).
 		 * alone (the SVG colour group then sits in the header).
 		 */
 		panels?: boolean;
+		/**
+		 * Show the timeline (CF-306: tracks, clip windows, keyframes, easing)
+		 * under the stage, above the playback bar. Default `true`.
+		 */
+		timeline?: boolean;
+		/** Whether the timeline's tracks are open (bindable; its heading button opens and collapses them). Default `false` (collapsed, so the stage keeps its room). */
+		timelineOpen?: boolean;
 	}
 
 	let {
@@ -145,7 +153,9 @@ to undo/redo (always with `history: 'external'`).
 		actions,
 		headingLevel = 2,
 		pageShortcuts = false,
-		panels = true
+		panels = true,
+		timeline = true,
+		timelineOpen = $bindable(false)
 	}: Props = $props();
 
 	/** This instance's identity for {@link engagedStudio}. */
@@ -884,6 +894,9 @@ to undo/redo (always with `history: 'external'`).
 				{/if}
 			</div>
 			<div class="cf-studio__footer">
+				{#if timeline}
+					<Timeline {editor} {messages} headingLevel={sectionLevel} height={168} bind:open={timelineOpen} />
+				{/if}
 				<PlaybackBar {editor} {messages} />
 				<SceneStrip {editor} {messages} />
 			</div>

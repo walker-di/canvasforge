@@ -1476,11 +1476,33 @@ function mergeNodePatch(node: AnyRecord, patch: Readonly<Record<string, unknown>
  * @throws CommandError `not_found` (a node, or a mask target) or `invalid`.
  */
 export function setNodesProps(store: DocumentStore, edits: readonly NodePropsEdit[], opts: { label?: string; target?: string } = {}): void {
-	if (edits.length === 0) return;
-	const doc = store.get();
+	const recipe = planNodesProps(store.get(), edits);
+	if (recipe === null) return;
+	store.transact(opts.label ?? 'set-props', recipe, opts.target === undefined ? {} : { target: opts.target });
+}
+
+/**
+ * The checks and writes of {@link setNodesProps} without the transaction
+ * (CF-306): validates `edits` against `doc` exactly like `setNodesProps`
+ * (throwing the same `CommandError`s) and returns a recipe that writes the
+ * changed keys, or `null` when the list is empty. Used for live edits inside a
+ * store gesture (`gesture.update(planNodesProps(start, edits))`), where every
+ * update rewrites the same node paths from the gesture's start document. The
+ * recipe expects a document whose nodes sit at the same paths as in `doc`.
+ * @throws CommandError `not_found` (a node, or a mask target) or `invalid`.
+ */
+export function planNodesProps(doc: CFDocument, edits: readonly NodePropsEdit[]): ((draft: CFDraft<CFDocument>) => void) | null {
+	if (edits.length === 0) return null;
 	const results = new Map<string, { location: NodeLocation; value: AnyRecord }>();
+	// Many edits: index the nodes in one walk instead of one walk per edit (a timeline drag over
+	// hundreds of nodes validates every update). The first node with an id wins, like findNode.
+	let index: Map<string, NodeLocation> | null = null;
+	if (edits.length > 4) {
+		index = new Map();
+		for (const location of iterateNodes(doc)) if (!index.has(location.node.id)) index.set(location.node.id, location);
+	}
 	for (const { id, patch } of edits) {
-		const location = requireNode(doc, id);
+		const location = index ? (index.get(id) ?? fail('not_found', `node "${id}" not found`)) : requireNode(doc, id);
 		const previous = results.get(id)?.value ?? (location.node as unknown as AnyRecord);
 		for (const key of ['id', 'type'] as const) {
 			if (key in patch && patch[key] !== previous[key]) fail('invalid', `node "${key}" cannot be changed`);
@@ -1500,17 +1522,13 @@ export function setNodesProps(store: DocumentStore, edits: readonly NodePropsEdi
 		for (const [key, item] of Object.entries(value)) if (item !== original[key]) set.push([key, cloneJson(item)]);
 		return { location, set, removed: Object.keys(original).filter((key) => !(key in value)) };
 	});
-	store.transact(
-		opts.label ?? 'set-props',
-		(draft) => {
-			for (const { location, set, removed } of writes) {
-				const node = getAt(draft, location.path) as AnyRecord;
-				for (const key of removed) delete node[key];
-				for (const [key, item] of set) node[key] = item;
-			}
-		},
-		opts.target === undefined ? {} : { target: opts.target }
-	);
+	return (draft) => {
+		for (const { location, set, removed } of writes) {
+			const node = getAt(draft, location.path) as AnyRecord;
+			for (const key of removed) delete node[key];
+			for (const [key, item] of set) node[key] = cloneJson(item);
+		}
+	};
 }
 
 /**

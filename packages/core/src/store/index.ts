@@ -57,6 +57,7 @@ export {
 	MAX_SVG_RECOLOR_ENTRIES,
 	setNodeProps,
 	setNodesProps,
+	planNodesProps,
 	updateDocument,
 	ungroup,
 	updateAudioClip,

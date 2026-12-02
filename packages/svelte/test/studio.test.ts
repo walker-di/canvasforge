@@ -554,5 +554,11 @@ describe('messages', () => {
 		for (const dictionary of [en, ja, ptBR]) expect(dictionary.canvasArea).toContain('Cmd+A');
 		expect(resolveMessages(undefined)).toBe(en);
 		expect(formatMessage('{a} of {b} {c}', { a: 1, b: 'two' })).toBe('1 of two {c}');
+		// Singular and plural forms of a count (CF-306); a branch may hold placeholders.
+		const moved = '{count, plural, one {# keyframe moved to {time}} other {# keyframes moved; the first is at {time}}}';
+		expect(formatMessage(moved, { count: 1, time: '0:01' })).toBe('1 keyframe moved to 0:01');
+		expect(formatMessage(moved, { count: 3, time: '0:01' })).toBe('3 keyframes moved; the first is at 0:01');
+		expect(formatMessage(moved, { time: '0:01' })).toBe(moved.replaceAll('{time}', '0:01'));
+		for (const dictionary of [en, ptBR]) expect(formatMessage(dictionary.timelineSelectedKeyframes, { count: 1 })).not.toMatch(/keyframes|quadros/u);
 	});
 });

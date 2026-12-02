@@ -93,7 +93,9 @@ describe('<Studio> SVG import', () => {
 		// A file is named after the file (the markup's <title> names pasted text).
 		expect(node).toMatchObject({ name: 'badge', width: 16, height: 8, mode: 'vector' });
 		// The 64 x 48 scene's centre.
-		expect(node.transform).toMatchObject({ x: 24, y: 20 });
+		// (within 0.01: the view centre comes from the stage size at a fractional fit zoom)
+		expect(node.transform.x).toBeCloseTo(24, 2);
+		expect(node.transform.y).toBeCloseTo(20, 2);
 		expect(editor.getState().selection).toEqual([node.id]);
 		expect(editor.store.history().length).toBe(history + 1);
 		await vi.waitFor(() => expect(statusText()).toBe('Imported badge.'));

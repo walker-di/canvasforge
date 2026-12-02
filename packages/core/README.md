@@ -55,6 +55,8 @@ Colour design: the binding sits next to the colour, not inside it. The literal c
 
 When a document's literal is stale anyway, the binding wins, and a bound gradient fill draws as the variable's solid colour.
 
+`planNodesProps(doc, edits)` (CF-306) runs the checks of `setNodesProps` without a store and returns the recipe (or `null` for no edits), so a binding can validate a live gesture step before writing it. Over more than a few edits both find their nodes through one walk of the document (a drag over hundreds of nodes stays linear).
+
 `setNodeProps` and `setNodesProps` check `colorVars` like `parseDocument` (declared colour variables, a stroke for a stroke binding), and removing a bound stroke drops that binding, so node edits never leave a document that fails to parse.
 
 Variable names match `VARIABLE_NAME_PATTERN` (`^[A-Za-z_][A-Za-z0-9_.-]*$`, at most `MAX_VARIABLE_NAME_LENGTH` = 80 characters, never `__proto__`).

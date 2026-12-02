@@ -49,7 +49,7 @@ async function renderStudio(document: CFDocument = editingScenes(), extra: Recor
 
 const node = (editor: Editor, id: string): Node => findNode(editor.getState().document, id)!.node;
 const labels = (editor: Editor): string[] => editor.store.history().map((entry) => entry.label);
-const rows = (): HTMLElement[] => [...host.querySelectorAll<HTMLElement>('[role="treeitem"]')];
+const rows = (): HTMLElement[] => [...host.querySelectorAll<HTMLElement>('[data-cf-layers-tree] [role="treeitem"]')];
 const row = (id: string): HTMLElement => host.querySelector<HTMLElement>(`[data-cf-row="${id}"]`)!;
 const field = (label: string): HTMLInputElement => page.getByLabelText(label, { exact: true }).element() as HTMLInputElement;
 
@@ -531,7 +531,7 @@ describe('panels: locale and labels', () => {
 		await expect.element(page.getByRole('tree', { name: 'Camadas' })).toBeInTheDocument();
 		box.editor!.select(['a']);
 		flushSync();
-		await expect.element(page.getByLabelText('Opacidade (%)')).toBeInTheDocument();
+		await expect.element(page.getByLabelText('Opacidade (%)', { exact: true })).toBeInTheDocument();
 	});
 
 	it('every panel control has a label', async () => {

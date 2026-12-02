@@ -43,7 +43,7 @@
 
 <main class="page">
 	<!-- The Studio is the whole page: its title is the page heading and it takes page-level shortcuts. -->
-	<Studio {document} {assets} {options} headingLevel={1} pageShortcuts onchange={(next) => (document = next)}>
+	<Studio {document} {assets} {options} headingLevel={1} pageShortcuts timelineOpen onchange={(next) => (document = next)}>
 		{#snippet actions()}
 			<a class="production" href={PRODUCTION_URL} rel="noopener">Used in production: <strong>AI Maker Lab Storyboard</strong></a>
 		{/snippet}

@@ -95,7 +95,7 @@ describe('panels performance (CF-208)', () => {
 		const editor = box.editor!;
 		editor.select(['n150']);
 		flushSync();
-		expect(host.querySelectorAll('[role="treeitem"]')).toHaveLength(NODES + 1);
+		expect(host.querySelectorAll('[data-cf-layers-tree] [role="treeitem"]')).toHaveLength(NODES + 1);
 		const x = host.querySelector<HTMLInputElement>('[data-cf-section="transform"] [data-cf-number]')!;
 		const row = host.querySelector('[data-cf-row="n150"]')!;
 		const otherRow = host.querySelector('[data-cf-row="n10"]')!;

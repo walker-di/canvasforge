@@ -88,7 +88,7 @@ describe('audio in the Svelte panels', () => {
 		expect(labels(editor)).toEqual(['add-audio']);
 		await vi.waitFor(() => expect(host.querySelector('.cf-elements__status')!.textContent).toBe('Inserted rain.'));
 		// Listed in Layers with its type.
-		await expect.element(page.getByRole('treeitem', { name: /rain/u })).toBeVisible();
+		await expect.element(page.getByRole('tree', { name: 'Layers' }).getByRole('treeitem', { name: /rain/u })).toBeVisible();
 		pick(input, new File(['x'], 'song.mid', { type: 'audio/midi' }));
 		await vi.waitFor(() => expect(host.querySelector('.cf-elements__status')!.textContent).toBe(en.audioErrorUnsupported));
 		pick(input, new File([new Uint8Array(500).fill(1)], 'broken.wav', { type: 'audio/wav' }));
