@@ -130,7 +130,9 @@ describe('model3d through renderer-pixi (CF-308)', () => {
 		expect(r.stats().model3dTextures).toBe(0);
 	});
 
-	it('draws five 3D nodes of different sizes at 640x360 within the software-GL frame budget (median and p95, GPU work included)', async () => {
+	// Not on CI: SwiftShader on the shared 2-core runners takes 0.2-8.7 s per 3D frame there, too noisy to
+	// bound and slow enough to time out other test files running beside it.
+	it.skipIf(__CF_CI__)('draws five 3D nodes of different sizes at 640x360 within the software-GL frame budget (median and p95, GPU work included)', async () => {
 		// Five nodes of five sizes (the shared renderer resizes its multisampled canvas between nodes every
 		// frame, as in the Depth demo scene), every one animated, next to 2D nodes. On SwiftShader the 2D
 		// frame alone takes about 13 ms here and the five 3D nodes add about 14 ms, so the bound is the
@@ -180,7 +182,9 @@ describe('model3d through renderer-pixi (CF-308)', () => {
 		expect(result.p95).toBeLessThanOrEqual(SOFTWARE_FRAME_P95_MS);
 	});
 
-	it('adds under 12 ms per 3D node to a 1080p frame on software GL (five 420 px nodes against the same 2D layout)', async () => {
+	// Not on CI: SwiftShader on the shared 2-core runners takes 0.2-8.7 s per 3D frame there, too noisy to
+	// bound and slow enough to time out other test files running beside it.
+	it.skipIf(__CF_CI__)('adds under 12 ms per 3D node to a 1080p frame on software GL (five 420 px nodes against the same 2D layout)', async () => {
 		// Software GL (SwiftShader) is slow at 1080p whatever is drawn, so the 3D cost is measured against
 		// the same layout with plain 2D boxes in place of the 3D nodes, both animated every frame.
 		const layout = (three: boolean): Node[] => {
@@ -222,21 +226,20 @@ describe('model3d through renderer-pixi (CF-308)', () => {
 		const deep = await measure(true);
 		console.info(`[perf] 1920x1080, five 420 px nodes: 2D ${flat.toFixed(1)} ms, 3D ${deep.toFixed(1)} ms per frame (SwiftShader)`);
 		// SwiftShader rasterises on the CPU (the 2D frame alone is far over 33 ms here), so the bound is on
-		// what the 3D nodes add: 12 ms each for a 424 px multisampled frame and its upload into Pixi,
-		// twice that on a shared CI runner. A GPU draws these in well under a millisecond each.
-		expect((deep - flat) / 5).toBeLessThan(__CF_CI__ ? 24 : 12);
+		// what the 3D nodes add: 12 ms each for a 424 px multisampled frame and its upload into Pixi
+		// (not run on CI, see above). A GPU draws these in well under a millisecond each.
+		expect((deep - flat) / 5).toBeLessThan(12);
 	});
 });
 
 declare const __CF_CI__: boolean;
 /**
  * Median frame budget on software GL (SwiftShader, which every browser test uses): one 30 fps frame,
- * with headroom for a machine shared with other work (measured 27-41 ms locally), and about three
- * times that on CI's shared runners; the p95 bound only off CI, where SwiftShader stalls single frames
- * (as in CF-307). The 60 fps budget (16 ms) of several 3D nodes at 1080p needs a GPU (plan CF-308: left open).
+ * with headroom for a machine shared with other work (measured 27-41 ms locally), and the p95 bound.
+ * Both 3D perf tests are skipped on CI (see there). The 60 fps budget (16 ms) of several 3D nodes at 1080p needs a GPU (plan CF-308: left open).
  */
-const SOFTWARE_FRAME_BUDGET_MS = __CF_CI__ ? 150 : 50;
-const SOFTWARE_FRAME_P95_MS = __CF_CI__ ? Number.POSITIVE_INFINITY : 100;
+const SOFTWARE_FRAME_BUDGET_MS = 50;
+const SOFTWARE_FRAME_P95_MS = 100;
 
 /** Wait until the GL work of renderer `r`'s last frame is done: a 1 px read-back of its canvas (a pipeline sync). */
 function finishGl(r: Renderer): void {

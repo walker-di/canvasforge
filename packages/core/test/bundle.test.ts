@@ -589,7 +589,7 @@ describe('review regressions', () => {
 		const json = validDocJson({ sha256: await sha256Hex(content) });
 		const { files } = await unpackBundle(zipOf({ [BUNDLE_DOCUMENT_ENTRY]: json, 'assets/a.png': content }, 9));
 		expect(files.get('assets/a.png')).toEqual(content);
-	});
+	}, 20_000);
 
 	function deepGroupsJson(depth: number): string {
 		const node = (id: number, inner: string): string =>

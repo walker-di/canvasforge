@@ -130,14 +130,14 @@ describe('Studio Export video (CF-305)', () => {
 		await vi.waitFor(() => expect(host.querySelector('[data-cf-export-start]')?.hasAttribute('disabled')).toBe(false), { timeout: 5000 });
 		await userEvent.selectOptions(select, 'webm');
 		await userEvent.click(page.getByRole('button', { name: en.exportVideoStart, exact: true }));
-		await vi.waitFor(() => expect(downloads).toHaveLength(1), { timeout: 10_000 });
+		await vi.waitFor(() => expect(downloads).toHaveLength(1), { timeout: 30_000 });
 		expect(downloads[0]?.name).toBe('two-scenes.webm');
 		await expect.element(page.getByRole('status').filter({ hasText: 'Video exported: two-scenes.webm' })).toBeVisible();
 		const decoded = await decodeExport(downloads[0]?.blob as Blob);
 		expect(decoded.frames).toHaveLength(60);
 		expect(Math.abs(decoded.durationS - 2)).toBeLessThanOrEqual(1 / 30 + 1e-6);
 		expect(decoded.audio).toBeNull();
-	});
+	}, 60_000);
 
 	it('aborts a running export when the Studio unmounts, and downloads nothing afterwards', async () => {
 		const signals: AbortSignal[] = [];
