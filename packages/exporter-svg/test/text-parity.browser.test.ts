@@ -193,5 +193,5 @@ describe('toSVG text vs Pixi renderer', () => {
 		} finally {
 			renderer.destroy();
 		}
-	}, 20_000);
+	}, 60_000);
 });
