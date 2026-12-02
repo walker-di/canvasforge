@@ -96,7 +96,7 @@ Concurrency is per job and per event (`parity-<event>-<pull request or ref>`): a
 
 ### Baselines
 
-Baselines are generated in Docker only (local GPU and font output differs; plan section 2.14). To make or refresh them, run the workflow by hand with `update_baselines` checked: it uploads the Docker client and server frames as the `parity-baselines` artifact. A maintainer looks at them and commits the artifact's `client/` and `server/` folders as `tests/parity/baselines/client/` and `tests/parity/baselines/server/`. From then on the Docker job also gates each side against its baseline (SSIM >= 0.99), so a change that moves both renderers the same way still shows up. No baselines are committed yet.
+Baselines are generated in Docker only (local GPU and font output differs; plan section 2.14). To make or refresh them, run the workflow by hand with `update_baselines` checked: it uploads the Docker client and server frames as the `parity-baselines` artifact. A maintainer looks at them and commits the artifact's `client/` and `server/` folders as `tests/parity/baselines/client/` and `tests/parity/baselines/server/`. From then on the Docker job also gates each side against its baseline (SSIM >= 0.99), so a change that moves both renderers the same way still shows up. The committed baselines come from CI run 46934357984 (06e6213): its `parity-report` artifact holds the same Docker client and server frames, recompressed losslessly (pixel-identical) before committing. Any lossless PNG optimiser is fine for a refresh; re-encoding must never change a pixel.
 
 ## Files
 
