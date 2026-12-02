@@ -71,7 +71,10 @@ export default defineConfig({
 						'apps/studio/src/**/*.test.ts'
 					],
 					exclude: [...configDefaults.exclude, '**/*.browser.test.ts'],
-					environment: 'node'
+					environment: 'node',
+					// A test that cold-imports an exporter (dynamic import plus Vite transform) can pass 5 s on a loaded
+					// 4-CPU CI runner while every browser project runs alongside; locally the 5 s default still applies.
+					testTimeout: process.env.CI ? 20_000 : 5_000
 				}
 			},
 			{
