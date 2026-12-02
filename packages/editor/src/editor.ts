@@ -3,6 +3,7 @@ import {
 	SVG_LIMITS,
 	applyTemplateVariables,
 	resolveTemplate,
+	scenePosterMs,
 	bindColorVariable as coreBindColorVariable,
 	bindImageVariable as coreBindImageVariable,
 	defineVariable as coreDefineVariable,
@@ -515,8 +516,9 @@ export interface PdfExportOptions {
 	dpi?: number;
 	/**
 	 * Scene-local time of each page, ms: one value for every scene or one per
-	 * scene id (others use 0). Default: the active scene at the playhead, every
-	 * other scene at 0 (as `export.png` and `export.svg`).
+	 * scene id (others use their poster time). Default: every scene at its
+	 * poster time (core `scenePosterMs`: the first frame at which its
+	 * entrances have settled), whatever the playhead.
 	 */
 	atMs?: number | Readonly<Record<string, number>>;
 	/** Template values to bake in, as {@link SvgExportOptions.variables} (default the stage preview, `null` the template view). */
@@ -2963,7 +2965,12 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			const snapshot = store.get();
 			// Explicit values were checked strictly by exportValues; preview values apply leniently, as on the stage.
 			const document = values === null ? snapshot : resolveTemplate(snapshot, values);
-			const atMs = opts.atMs ?? { [activeSceneId]: sceneLocalMs };
+			// Every page at its scene's poster time unless the caller chose times (scenes missing from a record too):
+			// the playhead does not change the file. Computed on the document as drawn (the template view resolves
+			// procedural placeholders, e.g. a chart's values, to their defaults).
+			const drawn = values === null ? resolveTemplate(snapshot, null) : document;
+			const posters = Object.fromEntries(drawn.scenes.map((scene) => [scene.id, scenePosterMs(drawn, scene.id)]));
+			const atMs = typeof opts.atMs === 'number' ? opts.atMs : { ...posters, ...opts.atMs };
 			// The export's own signal: aborted by the caller's signal or by destroy().
 			const controller = new AbortController();
 			const abort = (reason: unknown): void => controller.abort(reason);

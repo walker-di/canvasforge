@@ -1,6 +1,6 @@
 // toPDF in Node (CF-403): linkedom as the DOM, pdf.js (legacy build) to open the files and list
 // what each page draws. The Chromium test (render.browser.test.ts) compares the drawn pages with Pixi.
-import { encodeBase64, encodeUtf8, type CFDocument, type Node } from '@canvasforge/core';
+import { applyTemplateVariables, encodeBase64, encodeUtf8, resolveTemplate, scenePosterMs, type CFDocument, type Node, type ProceduralNode } from '@canvasforge/core';
 import { createOpenTypeMeasurer } from '@canvasforge/exporter-svg';
 import { parseHTML } from 'linkedom';
 import { getDocument, OPS } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -106,16 +106,116 @@ describe('pages', () => {
 		expect(pages[0]?.paths).toBeGreaterThan(0);
 	});
 
-	it('draws each scene at atMs (one value or one per scene)', async () => {
+	it('draws each scene at its poster time by default, or at atMs (one value or one per scene)', async () => {
 		const fading: Node = { ...shape('f', 'rect', { width: 50, height: 50 }), clip: { startMs: 500, durationMs: 1000 } } as Node;
 		const document = doc([scene('s1', [layer('l', [fading])]), scene('s2', [layer('l', [{ ...fading, id: 'g' } as Node])])]);
-		const at0 = await inspect(await toPDF(document, { dom: dom() }));
-		const at = await inspect(await toPDF(document, { dom: dom(), atMs: { s2: 600 } }));
+		// Default: the poster time (core scenePosterMs), here the clip start, so the rect is drawn.
+		const poster = await toPDFDetailed(document, { dom: dom() });
+		expect(poster.pages.map((page) => page.atMs)).toEqual([scenePosterMs(document, 's1'), scenePosterMs(document, 's2')]);
+		expect(poster.pages.map((page) => page.atMs)).toEqual([500, 500]);
+		const at0 = await inspect(await toPDF(document, { dom: dom(), atMs: 0 }));
+		const at = await inspect(await toPDF(document, { dom: dom(), atMs: { s2: 100 } }));
 		// The page clip and the background before the clip window starts; the rect too inside it.
+		expect((await inspect(poster.bytes)).pages.map((page) => page.paths)).toEqual([3, 3]);
 		expect(at0.pages.map((page) => page.paths)).toEqual([2, 2]);
-		expect(at.pages.map((page) => page.paths)).toEqual([2, 3]);
+		// A scene left out of the record uses its poster time.
+		expect(at.pages.map((page) => page.paths)).toEqual([3, 2]);
 		const all = await toPDFDetailed(document, { dom: dom(), atMs: 700 });
 		expect(all.pages.map((page) => page.atMs)).toEqual([700, 700]);
+	});
+
+	it('draws a data scene settled: the grown chart bars, the faded-in particles (rasterized) and the spectrum', async () => {
+		const procedural = (id: string, preset: ProceduralNode['preset'], x: number, y: number, params: ProceduralNode['params'], extra: Partial<ProceduralNode>): ProceduralNode => ({
+			id,
+			name: id,
+			type: 'procedural',
+			visible: true,
+			locked: false,
+			transform: { x, y, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+			opacity: 1,
+			width: 140,
+			height: 100,
+			preset,
+			seed: 7,
+			params,
+			...extra
+		});
+		// As the Studio demo's Data scene: a chart that grows in and fades out, particles that zoom in (blurred, so drawn
+		// from a raster), a spectrum that slides up after a delay; a cube transition into the next scene.
+		const chart = procedural('chart', 'bar-chart', 4, 4, { values: '3, 5, 4, 7, 6, 9', growMs: 1200, staggerMs: 120, axis: 'none' }, { effects: [{ phase: 'out', preset: 'fade', durationMs: 400 }] });
+		const particles = procedural('particles', 'particles', 150, 4, { count: 40, size: 3 }, {
+			filters: [{ type: 'blur', strength: 2 }],
+			effects: [
+				{ phase: 'in', preset: 'zoom', durationMs: 500 },
+				{ phase: 'loop', preset: 'pulse', durationMs: 1000, amount: 0.04 }
+			]
+		});
+		const spectrum = procedural('spectrum', 'spectrum', 150, 110, { bars: 12, shape: 'mirror' }, {
+			effects: [
+				{ phase: 'in', preset: 'slide_up', durationMs: 600, delayMs: 300 },
+				{ phase: 'out', preset: 'fade', durationMs: 500 }
+			]
+		});
+		const document = doc(
+			[scene('data', [layer('l', [chart, particles, spectrum])], { durationMs: 3000 }), scene('next', [layer('l', [])], { transitionIn: { kind: 'cube3d', durationMs: 900 } })],
+			{ width: 300, height: 220 }
+		);
+		// 1200 + 5 * 120 ms: every bar grown, before the outgoing cube (2100 ms) and the out fades.
+		expect(scenePosterMs(document, 'data')).toBe(1800);
+		const run = async (atMs?: number) => {
+			const calls: [string, number][] = [];
+			const raster = rasterAtRatio([]);
+			const rasterize: NonNullable<ToPdfOptions['rasterize']> = (nodeId, request) => {
+				calls.push([nodeId, request.localMs]);
+				return raster(nodeId, request);
+			};
+			const result = await toPDFDetailed(document, { dom: dom(), sceneIds: ['data'], rasterize, ...(atMs === undefined ? {} : { atMs }) });
+			return { result, calls, page: (await inspect(result.bytes)).pages[0]! };
+		};
+		const settled = await run();
+		expect(settled.result.pages[0]?.atMs).toBe(1800);
+		// The particles' raster is asked for at the poster time and drawn.
+		expect(settled.calls).toEqual([['particles', 1800]]);
+		expect(settled.page.images).toHaveLength(1);
+		// Six bars, twelve mirrored spectrum bars, the page clip and background (vector paths).
+		expect(settled.page.paths).toBe(2 + 6 + 12);
+		// At the scene start the chart has no bars, the particles and the spectrum are fully transparent.
+		const start = await run(0);
+		expect(start.result.pages[0]?.atMs).toBe(0);
+		expect(start.page.paths).toBe(2);
+		// An explicit time wins over the poster time.
+		const late = await run(2900);
+		expect(late.result.pages[0]?.atMs).toBe(2900);
+		expect(late.calls).toEqual([['particles', 2900]]);
+	});
+
+	it('takes the poster time on the resolved template: a chart bound to a variable grows every bar', async () => {
+		const chart: ProceduralNode = {
+			id: 'chart',
+			type: 'procedural',
+			visible: true,
+			locked: false,
+			transform: { x: 4, y: 4, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+			opacity: 1,
+			width: 200,
+			height: 100,
+			preset: 'bar-chart',
+			seed: 7,
+			params: { values: '{{ sales }}', growMs: 1200, staggerMs: 120, axis: 'none' }
+		};
+		const document = doc([scene('data', [layer('l', [chart])], { durationMs: 4000 })], { width: 220, height: 120, variables: { sales: { type: 'text', default: '3, 5, 4, 7, 6, 9' } } });
+		// The raw template has one "{{ sales }}" item; drawn, the chart has six bars: 1200 + 5 * 120 ms.
+		expect(scenePosterMs(document, 'data')).toBe(1200);
+		expect(scenePosterMs(resolveTemplate(document, null), 'data')).toBe(1800);
+		const view = await toPDFDetailed(document, { dom: dom() });
+		expect(view.pages[0]?.atMs).toBe(1800);
+		expect((await inspect(view.bytes)).pages[0]?.paths).toBe(2 + 6);
+		// With values: as many bars as the value has (8 here: 1200 + 7 * 120 ms, up to the next frame).
+		const variables = { sales: '1, 2, 3, 4, 5, 6, 7, 8' };
+		const baked = await toPDFDetailed(document, { dom: dom(), variables });
+		expect(baked.pages[0]?.atMs).toBe(scenePosterMs(applyTemplateVariables(document, variables), 'data'));
+		expect(baked.pages[0]?.atMs).toBeGreaterThanOrEqual(2040);
+		expect((await inspect(baked.bytes)).pages[0]?.paths).toBe(2 + 8);
 	});
 
 	it('is deterministic: the same input gives the same bytes', async () => {

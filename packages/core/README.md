@@ -55,6 +55,23 @@ Effects (`NodeBase.effects`, applied by `evalEffects` to every node type) gain e
 
 Template variables reach procedural params: `{{name}}` in a string param counts as a text use (`listTemplateVariables`), `resolveTemplate` / `applyTemplateVariables` substitute it (the template view uses the variable's default so the chart still draws), and `renameVariable` / `removeVariable({ inline: true })` rewrite params too.
 
+## Poster time (CF-403 follow-up)
+
+`scenePosterMs(doc, sceneId)` (`src/poster.ts`, pure) picks the scene-local time a still of the scene is drawn at: exporter-pdf draws every page there by default, and so does `editor.export.pdf`. Pass the document as it is drawn (a template resolved with `resolveTemplate` / `applyTemplateVariables`): a chart whose `values` are bound to a variable has as many bars, and so as long a grow-in, as the value. It is the earliest frame at which every entrance has settled, over the visible, drawn nodes (audio never counts) of visible, non-guide layers (group children included) and the mask targets of those nodes, wherever they sit (a target masks from a hidden or guide layer too):
+
+| What enters | Counts until |
+|---|---|
+| `in` effects (`fade`, `slide_up`, `zoom`, `spin`, `bounce`, a text's `typewriter`) | their end: window start + `delayMs` + `durationMs` (`effectSpans`) |
+| a clip window that starts later | its start, so the node is drawn; a node whose window starts once the scene is leaving (below) is left out |
+| a bar chart's grow-in | `growMs` + `staggerMs` per further bar, from the clip start |
+| keyframed entrances of transform, opacity, blur strength, 3D rotation | the end of the entrance, at most `POSTER_KEYFRAME_SHARE` (half) of the scene, so a move over the whole scene settles at its midpoint. Opacity rising, blur falling and a scale growing from 0 enter; for other values (and a scale between non-zero values) the first run of moving keyframes, up to a hold, enters |
+
+Particles and spectra need no wait (particles start part-way through their lives, so the field is full from the first frame; spectrum levels never fall below `minLevel` and are above 0). Loops and the scene camera never count: any phase or framing is a valid still. The incoming transition does not shift the result: it plays over the previous scene's tail while this scene is held at local 0 (D6), so local time starts once the scene has arrived.
+
+The result is clamped to the last frame before a counted node leaves: no later than an `out` effect's start, before the end of a clip window that ends inside the scene (a node that cuts out), no later than the start of a keyframed exit (opacity falling, blur rising, a scale shrinking to 0, another value moving again after a hold that followed its entrance), no later than the outgoing transition's start (the next scene's `transitionIn` over this scene's last `min(transition.durationMs, durationMs)` ms) and no later than the last frame (`durationMs - 1 frame`); when an entrance settles after that bound, the bound wins. A scene where nothing enters gives 0 (every static frame draws the same pixels; it is the frame a storyboard thumbnail shows). Times snap to the document's frame grid (settle times up, the bound down). Unknown scene ids throw.
+
+PNG and SVG exports keep their own times (`toSVG`'s `localMs`, the editor's playhead); thumbnails are not changed by this rule.
+
 ## 3D models (CF-308)
 
 `src/model3d.ts` (pure) holds what every 3D backend shares: `MODEL3D_PRIMITIVES` (`cube`, `torus`, `crystal`, `mockup`) and their default materials `MODEL3D_PRIMITIVE_MATERIALS`, `DEFAULT_MODEL3D_CAMERA` (35°, 4 units), the field ranges `MODEL3D_FOV_RANGE`, `MODEL3D_DISTANCE_RANGE` and `MODEL3D_SPIN_RANGE`, `model3dRotation(node, localMs, out?)` (the keyframed `rotX` / `rotY` / `rotZ` in degrees plus `autoSpin.degPerSec × localMs / 1000` on its axis), `model3dClipSeconds(localMs)` (the animation clip time) and `documentHasModel3d(doc)`. A frame depends only on the node and its local time. The store command `addModel3d(store, parent, { node, asset? })` adds a primitive, or a model file with its `model3d` asset, in one `add-model3d` transaction (asset reuse and refusal rules as `addImage`). [`@canvasforge/renderer-3d`](../renderer-3d/README.md) draws them.

@@ -4,7 +4,7 @@
  * scenes whose backgrounds differ visibly, so the edge is seen even where no
  * content crosses it.
  */
-import { effectIssues, parseDocument, resolveAudioSchedule, sceneCameraRect } from '@canvasforge/editor';
+import { effectIssues, parseDocument, proceduralPrimitives, resolveAudioSchedule, sceneCameraRect, scenePosterMs, type ProceduralNode } from '@canvasforge/editor';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { DEMO_AUDIO_ASSET, DEMO_MODEL_ASSET, DEMO_VIDEO_ASSET, demoDocument } from './demo.js';
@@ -158,5 +158,21 @@ describe('Studio demo camera (CF-309)', () => {
 		expect(mid.w).toBeLessThan(1);
 		expect(mid.w).toBeGreaterThan(0.9);
 		expect(document.scenes.reduce((total, item) => total + item.durationMs, 0)).toBe(24000);
+	});
+});
+
+describe('Studio demo PDF pages (CF-403 poster time)', () => {
+	const document = demoDocument({ regular: 'inter-400.woff', bold: 'inter-700.woff' });
+
+	it('draws every scene once its entrances have settled, the Data scene with every bar grown', () => {
+		const posters = Object.fromEntries(document.scenes.map((scene) => [scene.id, scenePosterMs(document, scene.id)]));
+		const data = document.scenes.find((scene) => scene.id === 'data')!;
+		const nodes = data.layers.flatMap((layer) => layer.children);
+		const chart = nodes.find((node) => node.id === 'data-chart') as ProceduralNode;
+		// Six bars of 1200 ms, 120 ms apart: grown at 1800 ms, before the out fades and the cube into the next scene.
+		expect(posters.data).toBe(1800);
+		// The Timeline scene waits for its clips' keyframed entrances (capped at half the scene); the others have none to wait for.
+		expect(posters).toEqual({ cover: 0, shapes: 0, svg: 0, effects: 0, timeline: 1500, data: 1800, depth: 0, transitions: 0, end: 0 });
+		expect(proceduralPrimitives(chart, posters.data!)).toEqual(proceduralPrimitives(chart, data.durationMs - 1));
 	});
 });

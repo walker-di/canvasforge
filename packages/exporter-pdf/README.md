@@ -54,7 +54,7 @@ A scene px is a CSS px: 1/96 inch. A PDF point is 1/72 inch, so **1 px = 0.75 pt
 
 ### Page time
 
-A PDF page is a still, so each scene is drawn at one time. The default is the **scene start** (`atMs: 0`): the frame a storyboard thumbnail shows, the same for every export of a document. Nodes whose clip window starts later are not drawn yet. Pass `atMs` to choose another time, for all scenes or per scene. `editor.export.pdf()` draws the active scene at the playhead (what the stage shows) and the other scenes at their start.
+A PDF page is a still, so each scene is drawn at one time. The default is the scene's **poster time**, core `scenePosterMs(doc, sceneId)`: the first frame at which its entrances have settled (in effects done, nodes with a later clip window drawn, a bar chart's bars grown, keyframed entrances done up to the scene's midpoint, mask targets included), before any node leaves (an out effect, a clip window that ends, a keyframed exit) or the transition into the next scene starts, and 0 for a scene where nothing enters. So a data scene shows its grown chart, its particles and its spectrum, not the empty first frame. The rule is deterministic and the same for every export of a document; `PdfPage.atMs` reports the time each page was drawn at. It is taken on the document as drawn: the template view, or `variables` applied, so a chart bound to a variable waits for every bar of the value. Pass `atMs` to choose another time, for all scenes (one number) or per scene id (scenes left out keep their poster time). `editor.export.pdf()` uses the same default for every scene, whatever the playhead. PNG and SVG exports (exporter-svg `toSVG`, `editor.export.png` / `svg`) keep their own times: `localMs` (default 0) and the playhead.
 
 ### Rasters
 

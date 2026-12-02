@@ -5,7 +5,7 @@
  * svg2pdf.js cannot draw (SVG filters, image tints, some SVG assets, text in
  * families without font files) is drawn from rasters at `dpi`.
  */
-import { decodeDataUrl, decodeUtf8, encodeBase64, encodeUtf8, isNeutralFilter, proceduralFontFamily, resolveNodeState, type AssetRef, type CFDocument, type Node, type Scene, type TextMeasurer, type TextStyle } from '@canvasforge/core';
+import { applyTemplateVariables, decodeDataUrl, decodeUtf8, encodeBase64, encodeUtf8, isNeutralFilter, proceduralFontFamily, resolveNodeState, resolveTemplate, scenePosterMs, type AssetRef, type CFDocument, type Node, type Scene, type TextMeasurer, type TextStyle } from '@canvasforge/core';
 import { SvgExportError, sniffImage, toSVGDetailed, type RasterizeRequest, type SvgExportWarning } from '@canvasforge/exporter-svg';
 import { acquireDom, type PdfDom } from './dom.js';
 import { MAX_PAGE_PT, PdfExportError, type PdfExportWarning, type PdfExportWarningReason } from './errors.js';
@@ -50,9 +50,12 @@ export interface ToPdfOptions {
 	sceneIds?: readonly string[];
 	/**
 	 * Scene-local time drawn on each page, ms: one number for every scene, or
-	 * a value per scene id (scenes left out use 0). Default 0, the scene start
-	 * (the frame a storyboard thumbnail shows; nodes whose clip window starts
-	 * later are not drawn yet). Finite and `>= 0`.
+	 * a value per scene id (scenes left out use their poster time). Default
+	 * each scene's poster time, core `scenePosterMs`: the first frame at which
+	 * its entrances (in effects, later clip windows, a chart's grow-in,
+	 * keyframes up to the scene's midpoint) have settled, before any out
+	 * effect or outgoing transition; 0 for a scene where nothing enters.
+	 * Finite and `>= 0`.
 	 */
 	atMs?: number | Readonly<Record<string, number>>;
 	/**
@@ -207,9 +210,16 @@ export async function toPDFDetailed(doc: CFDocument, options: ToPdfOptions = {})
 		if (!scene) throw new PdfExportError('unknown_scene', `scene "${id}" is not in the document`);
 		return scene;
 	});
+	// Poster times are taken on the document as drawn (exporter-svg resolves the template the same way): a
+	// procedural param bound to a variable (a chart's values) changes how long the scene's entrance runs.
+	let drawnDoc: CFDocument | undefined;
+	const posterOf = (scene: Scene): number => {
+		drawnDoc ??= options.variables ? applyTemplateVariables(doc, options.variables) : resolveTemplate(doc, null);
+		return scenePosterMs(drawnDoc, scene.id);
+	};
 	const timeOf = (scene: Scene): number => {
 		const at = options.atMs;
-		const value = typeof at === 'number' ? at : (at?.[scene.id] ?? 0);
+		const value = typeof at === 'number' ? at : (at?.[scene.id] ?? posterOf(scene));
 		if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new PdfExportError('invalid', `atMs of scene "${scene.id}" must be a finite number >= 0, got ${String(value)}`);
 		return value;
 	};

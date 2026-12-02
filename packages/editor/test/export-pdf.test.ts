@@ -1,7 +1,7 @@
 // CF-403: editor.export.pdf wiring over fake renderers and a fake exporter module: the injected,
 // lazily called loader, default page times, template values, the stage's layout measurer, errors
 // and abort. The real exporter runs in export-pdf.browser.test.ts.
-import type { CFDocument, TextMeasurer } from '@canvasforge/core';
+import type { CFDocument, Node, TextMeasurer } from '@canvasforge/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Editor, PdfModule } from '../src/index.js';
 import { doc, makeEditor, rect, scene } from './helpers.js';
@@ -12,7 +12,7 @@ afterEach(() => {
 });
 
 function template(): CFDocument {
-	return doc([scene('s1', 1000, [rect('box', { colorVars: { fill: 'accent' } })]), scene('s2', 500, [rect('plain')])], {
+	return doc([scene('s1', 1000, [rect('box', { colorVars: { fill: 'accent' }, effects: [{ phase: 'in', preset: 'fade', durationMs: 300 }] })]), scene('s2', 500, [rect('plain')])], {
 		title: 'Spring promo',
 		variables: { accent: { type: 'color', default: '#ff0000' } }
 	});
@@ -63,8 +63,8 @@ describe('editor.export.pdf (CF-403)', () => {
 		expect(result.skippedFonts.map((font) => font.reason)).toEqual(['woff2']);
 		expect(progress).toEqual([0]);
 		const options = calls[0]![1];
-		// The active scene at the playhead, the others at their start; the outline measurer; the document title.
-		expect(options.atMs).toEqual({ s1: 400 });
+		// Every scene at its poster time (s1 once its fade-in has settled), not at the playhead; the outline measurer; the document title.
+		expect(options.atMs).toEqual({ s1: 300, s2: 0 });
 		expect(options.dpi).toBe(150);
 		expect(options.sceneIds).toEqual(['s2', 's1']);
 		expect(options.measurer).toBe(outline);
@@ -74,6 +74,20 @@ describe('editor.export.pdf (CF-403)', () => {
 		expect(layouts[0]).toBeDefined();
 		await editor.export.pdf({ atMs: 250 });
 		expect(calls[1]![1].atMs).toBe(250);
+		// A record overrides the scenes it names; the others keep their poster time.
+		await editor.export.pdf({ atMs: { s2: 100 } });
+		expect(calls[2]![1].atMs).toEqual({ s1: 300, s2: 100 });
+	});
+
+	it('does not depend on the playhead: the same page times wherever it is', async () => {
+		const { module, calls } = fakeModule();
+		const { editor } = await makeEditor(template(), { pdf: async () => module });
+		editors.push(editor);
+		for (const ms of [0, 150, 900, 1200, 1499]) {
+			editor.seek(ms);
+			await editor.export.pdf();
+		}
+		expect(calls.map((call) => call[1].atMs)).toEqual(Array.from({ length: 5 }, () => ({ s1: 300, s2: 0 })));
 	});
 
 	it('bakes in preview or explicit template values, and keeps the template with null', async () => {
@@ -87,6 +101,31 @@ describe('editor.export.pdf (CF-403)', () => {
 		expect(calls[0]![0]).toBe(editor.store.get());
 		const fills = calls.map(([document]) => (document.scenes[0]!.layers[0]!.children[0] as { fill: string }).fill);
 		expect(fills.slice(1)).toEqual(['#0000ff', '#00ff00']);
+	});
+
+	it('takes the poster times on the template view with variables null (a chart bound to a variable)', async () => {
+		const chart = {
+			id: 'chart',
+			type: 'procedural',
+			visible: true,
+			locked: false,
+			transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+			opacity: 1,
+			width: 200,
+			height: 100,
+			preset: 'bar-chart',
+			seed: 7,
+			params: { values: '{{ sales }}', growMs: 1200, staggerMs: 120 }
+		} as const;
+		const document = doc([scene('s1', 4000, [chart as unknown as Node])], { variables: { sales: { type: 'text', default: '3, 5, 4, 7, 6, 9' } } });
+		const { module, calls } = fakeModule();
+		const { editor } = await makeEditor(document, { pdf: async () => module });
+		editors.push(editor);
+		await editor.export.pdf({ variables: null });
+		// Six bars drawn (the default value), not the one "{{ sales }}" item of the raw template: 1200 + 5 * 120 ms.
+		expect(calls[0]![1].atMs).toEqual({ s1: 1800 });
+		// The template itself is still what is exported.
+		expect(calls[0]![0]).toBe(editor.store.get());
 	});
 
 	it('reports a loader failure as unsupported', async () => {

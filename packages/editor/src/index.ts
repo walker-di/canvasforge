@@ -298,6 +298,8 @@ export {
 	parseDocument,
 	resolveFrame,
 	resolveTimeline,
+	POSTER_KEYFRAME_SHARE,
+	scenePosterMs,
 	MAX_AUDIO_VOLUME,
 	audioGainAt,
 	resolveAudioSchedule,

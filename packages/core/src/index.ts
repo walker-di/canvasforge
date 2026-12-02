@@ -176,3 +176,4 @@ export * from './bundle/index.js';
 export * from './templates/index.js';
 export * from './svg/index.js';
 export * from './procedural/index.js';
+export { POSTER_KEYFRAME_SHARE, scenePosterMs } from './poster.js';
