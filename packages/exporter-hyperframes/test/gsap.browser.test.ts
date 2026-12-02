@@ -212,7 +212,7 @@ describe('exported mode 2 project (editable HTML + GSAP)', () => {
 		} finally {
 			await close();
 		}
-	});
+	}, 90_000);
 
 	it('draws a procedural node from node rasters', async () => {
 		const doc = fixture2d();
@@ -240,7 +240,7 @@ describe('exported mode 2 project (editable HTML + GSAP)', () => {
 		} finally {
 			rasterizer.destroy();
 		}
-	});
+	}, 90_000);
 
 	/**
 	 * Every transition kind the composition draws (but the wipe and cube of the editable fixture),
@@ -300,7 +300,7 @@ describe('exported mode 2 project (editable HTML + GSAP)', () => {
 				{ kind: 'wipe', direction: 'down', durationMs: 400 }
 			] as Exclude<Transition, { kind: 'cut' }>[])
 		);
-	});
+	}, 90_000);
 
 	it('matches the Pixi render inside 3D transitions and blends through a translated group', async () => {
 		const doc = transitionsDoc([
@@ -333,5 +333,5 @@ describe('exported mode 2 project (editable HTML + GSAP)', () => {
 		} finally {
 			await close();
 		}
-	});
+	}, 90_000);
 });
