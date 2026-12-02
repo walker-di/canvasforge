@@ -1,6 +1,6 @@
 # S1: PixiJS canvas as a HyperFrames frame source
 
-**Verdict: partial pass.** The frame source works with the real HyperFrames 0.9.107 runtime: `hyperframes snapshot` captured correct frames of exported mode 1 projects (a 2D fixture and the Studio demo with video and 3D), and frames drawn in order and in reverse have identical pixels. The spike's own pass criterion, a 150-frame MP4 from `hyperframes render --docker`, was **not run**. Docker was not available on the machine, and the local FFmpeg cannot start because a shared library is missing (it was deliberately left alone, not repaired). The full render moves to CF-404, which builds the render pipeline and its Docker image anyway. The fallback (capturing frames ourselves) is **not** needed for what was verified.
+**Verdict: pass.** The frame source works with the real HyperFrames 0.9.107 runtime: `hyperframes snapshot` captured correct frames of exported mode 1 projects (a 2D fixture and the Studio demo with video and 3D), and frames drawn in order and in reverse have identical pixels. The spike's own pass criterion, a 150-frame MP4, could not run on the development machine (no Docker; its FFmpeg is deliberately left broken) and moved to CF-404, whose `render-server-docker` CI job renders it through the HyperFrames producer in the render image: exactly 150 frames (see below). The fallback (capturing frames ourselves) is **not** needed.
 
 The project under test is what CF-401 ships: `exportFrameSourceProject` from `@canvasforge/exporter-hyperframes` (see its [README](../../packages/exporter-hyperframes/README.md)).
 
@@ -32,8 +32,8 @@ The project under test is what CF-401 ships: `exportFrameSourceProject` from `@c
 - The frame source's `render(sourceTime)` gets seconds. The project rounds `sourceTime * 1000` to whole ms, the same rounding as core `frameToMs`, so a frame index maps to the same document time in the editor, in a CF-305 video export and in HyperFrames.
 - Third-party libraries (PixiJS's ticker and GC, mediabunny, three) read the clock. The runtime build rewrites those references to frame-time stand-ins. The guard covers only CanvasForge's own code, which must never read the clock.
 
-## To do (CF-404)
+## The 150-frame render (CF-404)
 
 The 150-frame check now lives in CI's `render-server-docker` job (`packages/render-server/test/docker/container.test.ts`): the render image renders a 5 s, 30 fps mode 1 project of the 2D fixture to MP4 through `renderBundle` (the HyperFrames 0.9.107 producer), FFprobe in the container counts exactly 150 frames, and stills of frames 90, 37 and 0 rendered out of order (a repeat byte-identical) must each be within SSIM 0.95 of the MP4's frame (pixel-exact hashing is not possible against a lossy H.264 frame).
 
-TODO (orchestrator): once that job has run green, record the run here and change the verdict to pass.
+Result: pass in GitHub Actions run 46886792788 (commit ce85edb), test "S1: a 5 s 30 fps mode 1 project renders to an MP4 of 150 frames" (17 s) and "S1: stills drawn out of order (frames 90, 37, 0, 37) are identical when repeated and match the MP4 frames" (9.6 s).
