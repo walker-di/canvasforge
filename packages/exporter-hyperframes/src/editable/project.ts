@@ -135,13 +135,18 @@ function skippedAssets(doc: CFDocument, rasterized: ReadonlySet<string>): Set<st
 	const keep = new Set<string>();
 	const visit = (nodes: readonly Node[], inside: boolean): void => {
 		for (const node of nodes) {
+			if (!node.visible) continue;
 			const here = inside || rasterized.has(node.id) || node.type === 'model3d';
 			if (node.type !== 'group') for (const id of nodeAssetIds(node, doc)) (here ? skip : keep).add(id);
 			if (node.type === 'group') visit(node.children, here);
 		}
 	};
-	for (const scene of doc.scenes) for (const layer of scene.layers) visit(layer.children, false);
-	for (const variable of Object.values(doc.variables)) if (variable.type === 'image' && variable.default) keep.add(variable.default);
+	for (const scene of doc.scenes) {
+		for (const layer of scene.layers) {
+			if (!layer.visible || layer.role === 'guide') continue;
+			visit(layer.children, false);
+		}
+	}
 	for (const id of keep) skip.delete(id);
 	return skip;
 }
@@ -282,7 +287,8 @@ export async function exportEditableProject(doc: CFDocument, options: EditableEx
 			...(options.fonts ? { fonts: options.fonts } : {}),
 			...(options.signal ? { signal: options.signal } : {}),
 			...(options.onProgress ? { onProgress: (progress: HyperFramesAssetProgress) => options.onProgress?.({ phase: 'assets', ...progress }) } : {}),
-			load: (id) => !skip.has(id)
+			load: (id) => !skip.has(id),
+			onlyDrawn: true
 		});
 		const resolved = resolveTemplate(prepared.document, null);
 		const files = new Map<string, Uint8Array>(prepared.files);

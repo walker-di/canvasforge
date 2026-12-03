@@ -10,10 +10,11 @@ export interface ExportAssetLoader {
 	loadBytes(asset: AssetRef): Promise<Uint8Array>;
 }
 
-function* walkNodes(nodes: readonly Node[]): Generator<Node> {
+function* walkNodes(nodes: readonly Node[], onlyVisible = false): Generator<Node> {
 	for (const node of nodes) {
+		if (onlyVisible && !node.visible) continue;
 		yield node;
-		if (node.type === 'group') yield* walkNodes(node.children);
+		if (node.type === 'group') yield* walkNodes(node.children, onlyVisible);
 	}
 }
 
@@ -21,14 +22,26 @@ function* documentNodes(doc: CFDocument): Generator<Node> {
 	for (const scene of doc.scenes) for (const layer of scene.layers) yield* walkNodes(layer.children);
 }
 
+function* drawnDocumentNodes(doc: CFDocument): Generator<Node> {
+	for (const scene of doc.scenes) {
+		for (const layer of scene.layers) {
+			if (!layer.visible || layer.role === 'guide') continue;
+			yield* walkNodes(layer.children, true);
+		}
+	}
+}
+
 /**
  * Font families the document draws with: every text node's base family and
  * run families, and the label family of procedural nodes that draw labels,
- * sorted. Guide layers count too (the renderer may draw them in previews).
+ * sorted. By default guide layers and hidden nodes/layers count too (the
+ * renderer may draw them in previews); pass `onlyDrawn: true` to skip
+ * hidden layers, guide layers, and hidden nodes.
  */
-export function usedFontFamilies(doc: CFDocument): string[] {
+export function usedFontFamilies(doc: CFDocument, options?: { onlyDrawn?: boolean }): string[] {
 	const families = new Set<string>();
-	for (const node of documentNodes(doc)) {
+	const nodes = options?.onlyDrawn ? drawnDocumentNodes(doc) : documentNodes(doc);
+	for (const node of nodes) {
 		if (node.type === 'text') {
 			families.add(node.base.fontFamily);
 			for (const run of node.runs) if (run.style.fontFamily !== undefined) families.add(run.style.fontFamily);
@@ -67,11 +80,18 @@ export const GENERIC_FONT_FAMILIES: ReadonlySet<string> = new Set([
  * and the defaults of image variables), svg, video, audio and model3d nodes,
  * document audio track clips, image variable defaults and the font faces of
  * `fonts`. Ids missing from `doc.assets` are included (the caller reports them).
+ * Pass `onlyDrawn: true` to skip hidden layers, guide layers, hidden nodes,
+ * and image variable defaults not referenced by a drawn image node.
  */
-export function referencedAssetIds(doc: CFDocument, fonts: readonly CFDocument['fonts'][number][]): string[] {
+export function referencedAssetIds(
+	doc: CFDocument,
+	fonts: readonly CFDocument['fonts'][number][],
+	options?: { onlyDrawn?: boolean }
+): string[] {
 	const ids = new Set<string>();
+	const onlyDrawn = options?.onlyDrawn === true;
 	for (const font of fonts) ids.add(font.assetId);
-	for (const node of documentNodes(doc)) {
+	for (const node of onlyDrawn ? drawnDocumentNodes(doc) : documentNodes(doc)) {
 		if (node.type === 'image') {
 			if (typeof node.assetId === 'string') ids.add(node.assetId);
 			else {
@@ -83,8 +103,10 @@ export function referencedAssetIds(doc: CFDocument, fonts: readonly CFDocument['
 	}
 	for (const track of doc.audioTracks) for (const clip of track.clips) ids.add(clip.assetId);
 	// An image variable's default is an asset id a template value may fall back to.
-	for (const variable of Object.values(doc.variables)) {
-		if (variable.type === 'image' && variable.default && doc.assets[variable.default]) ids.add(variable.default);
+	if (!onlyDrawn) {
+		for (const variable of Object.values(doc.variables)) {
+			if (variable.type === 'image' && variable.default && doc.assets[variable.default]) ids.add(variable.default);
+		}
 	}
 	return [...ids].sort();
 }
@@ -149,6 +171,11 @@ export async function prepareDocument(
 		 * the assets of nodes it draws from rasters).
 		 */
 		load?: (assetId: string) => boolean;
+		/**
+		 * Skip hidden layers, guide layers, and hidden nodes when collecting
+		 * used font families and referenced assets (default `false`).
+		 */
+		onlyDrawn?: boolean;
 	} = {}
 ): Promise<PreparedDocument> {
 	const parsed = parseDocument(doc);
@@ -160,8 +187,9 @@ export async function prepareDocument(
 		throw new HyperFramesExportError('invalid', `the document is not valid: ${detail}`);
 	}
 	const source = parsed.value;
+	const onlyDrawn = options.onlyDrawn === true;
 	const familyKey = (family: string): string => family.trim().toLowerCase();
-	const families = usedFontFamilies(source);
+	const families = usedFontFamilies(source, { onlyDrawn });
 	const manifestFamilies = new Set(source.fonts.map((font) => familyKey(font.family)));
 	const missing = families.filter((family) => !manifestFamilies.has(familyKey(family)) && !GENERIC_FONT_FAMILIES.has(familyKey(family)));
 	if (missing.length > 0 && (options.fonts ?? 'require') === 'require') {
@@ -173,7 +201,7 @@ export async function prepareDocument(
 	}
 	const used = new Set(families.map(familyKey));
 	const fonts = source.fonts.filter((font) => used.has(familyKey(font.family)));
-	const referenced = referencedAssetIds(source, fonts);
+	const referenced = referencedAssetIds(source, fonts, { onlyDrawn });
 	const unknown = referenced.filter((id) => source.assets[id] === undefined);
 	if (unknown.length > 0) {
 		throw new HyperFramesExportError('missing_asset', `the document uses assets that are not in doc.assets: ${unknown.join(', ')}`, { assetIds: unknown });
@@ -186,7 +214,17 @@ export async function prepareDocument(
 	const files = new Map<string, Uint8Array>();
 	const pathOf = new Map<string, string>();
 	const rewritten: Record<string, AssetRef> = {};
-	for (const id of referenced) if (!ids.includes(id)) rewritten[id] = { ...(source.assets[id] as AssetRef) };
+	const loadIds = new Set(ids);
+	for (const id of referenced) if (!loadIds.has(id)) rewritten[id] = { ...(source.assets[id] as AssetRef) };
+	if (onlyDrawn) {
+		// Hidden nodes/layers remain in `source.scenes` (e.g. hidden mask targets), so keep their
+		// AssetRefs unchanged so re-parsing succeeds without loading or bundling their bytes.
+		for (const id of referencedAssetIds(source, [])) {
+			if (!(id in rewritten) && !loadIds.has(id) && source.assets[id] !== undefined) {
+				rewritten[id] = { ...source.assets[id] };
+			}
+		}
+	}
 	const failed: string[] = [];
 	let firstError: unknown;
 	for (const id of ids) {

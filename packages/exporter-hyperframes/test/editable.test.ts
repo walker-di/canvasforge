@@ -957,6 +957,273 @@ describe('regression fixes (mode 2)', () => {
 		const r = replay(html);
 		expect(r.tracks.length).toBeGreaterThan(0);
 	});
+
+	it('skips unloaded fonts in hidden layers, guide layers, and hidden nodes while requiring them for visible text', async () => {
+		const missingText = (id: string, visible = true, family = 'Unloaded Display'): TextNode => {
+			const node = text(id, 'Hidden text', 10, 10, 20);
+			node.visible = visible;
+			node.base = { ...node.base, fontFamily: family };
+			return node;
+		};
+		const doc: CFDocument = {
+			...fixtureEditable(),
+			scenes: [
+				{
+					id: 's',
+					name: 's',
+					background: '#000000',
+					durationMs: 1000,
+					layers: [
+						{
+							id: 'visible-layer',
+							name: 'Visible',
+							visible: true,
+							locked: false,
+							opacity: 1,
+							children: [
+								text('drawn-text', 'Visible Inter', 10, 10, 20),
+								missingText('hidden-text', false, 'Unloaded Hidden'),
+								{
+									id: 'hidden-group',
+									type: 'group',
+									visible: false,
+									locked: false,
+									transform: at(0, 0),
+									opacity: 1,
+									children: [missingText('in-hidden-group', true, 'Unloaded Group')]
+								} as Node
+							]
+						},
+						{
+							id: 'hidden-layer',
+							name: 'Hidden Layer',
+							visible: false,
+							locked: false,
+							opacity: 1,
+							children: [missingText('in-hidden-layer', true, 'Unloaded Layer')]
+						},
+						{
+							id: 'guide-layer',
+							name: 'Guide Layer',
+							visible: true,
+							locked: false,
+							opacity: 1,
+							role: 'guide',
+							children: [missingText('in-guide-layer', true, 'Unloaded Guide')]
+						}
+					]
+				}
+			]
+		};
+		const project = await exportEditableProject(doc, { assets: tableLoader({ [FONT_ASSET]: font }), measurer, fonts: 'require' });
+		const html = project.get('index.html') as string;
+		expect(html).toContain('Visible Inter');
+		expect(html).not.toContain('Hidden text');
+
+		// Visible drawn text still rejects with missing_fonts.
+		const failing: CFDocument = {
+			...doc,
+			scenes: [scene('s', 1000, '#000000', [missingText('visible-missing', true, 'Missing Visible Font')])]
+		};
+		await expect(exportEditableProject(failing, { assets: tableLoader({ [FONT_ASSET]: font }), measurer, fonts: 'require' })).rejects.toMatchObject({
+			code: 'missing_fonts',
+			families: ['Missing Visible Font']
+		});
+	});
+
+	it('does not load image, svg, video, model3d, or audio assets referenced only by hidden layers, guide layers, or hidden nodes', async () => {
+		const hiddenNodes = (prefix: string): Node[] => [
+			{
+				id: `${prefix}-img`,
+				type: 'image',
+				visible: true,
+				locked: false,
+				transform: at(0, 0),
+				opacity: 1,
+				width: 50,
+				height: 50,
+				assetId: 'hidden-img',
+				fit: 'contain'
+			} as Node,
+			{
+				id: `${prefix}-svg`,
+				type: 'svg',
+				visible: true,
+				locked: false,
+				transform: at(0, 0),
+				opacity: 1,
+				width: 50,
+				height: 50,
+				assetId: 'hidden-svg',
+				mode: 'vector'
+			} as Node,
+			{
+				id: `${prefix}-video`,
+				type: 'video',
+				visible: true,
+				locked: false,
+				transform: at(0, 0),
+				opacity: 1,
+				width: 50,
+				height: 50,
+				assetId: 'hidden-video',
+				trimInMs: 0,
+				playbackRate: 1,
+				loop: false,
+				volume: 1,
+				muted: false
+			} as Node,
+			{
+				id: `${prefix}-model`,
+				type: 'model3d',
+				visible: true,
+				locked: false,
+				transform: at(0, 0),
+				opacity: 1,
+				width: 50,
+				height: 50,
+				source: { kind: 'asset', assetId: 'hidden-model' },
+				rotX: 0,
+				rotY: 0,
+				rotZ: 0,
+				camera: { fov: 35, distance: 4 },
+				environment: 'room'
+			} as Node,
+			{
+				id: `${prefix}-audio`,
+				type: 'audio',
+				visible: true,
+				locked: false,
+				transform: at(0, 0),
+				opacity: 1,
+				assetId: 'hidden-audio',
+				trimInMs: 0,
+				volume: 1
+			} as Node
+		];
+
+		const baseDoc = fixtureEditable();
+		const doc: CFDocument = {
+			...baseDoc,
+			assets: {
+				...baseDoc.assets,
+				'hidden-img': { id: 'hidden-img', kind: 'image', src: 'asset:hidden.png', mime: 'image/png', width: 50, height: 50 },
+				'hidden-svg': { id: 'hidden-svg', kind: 'svg', src: 'asset:hidden.svg', mime: 'image/svg+xml' },
+				'hidden-video': { id: 'hidden-video', kind: 'video', src: 'asset:hidden.webm', mime: 'video/webm', width: 50, height: 50, durationMs: 1000, hasAudio: true },
+				'hidden-model': { id: 'hidden-model', kind: 'model3d', src: 'asset:hidden.glb', mime: 'model/gltf-binary' },
+				'hidden-audio': { id: 'hidden-audio', kind: 'audio', src: 'asset:hidden.webm', mime: 'audio/webm', durationMs: 1000 },
+				'hidden-var-img': { id: 'hidden-var-img', kind: 'image', src: 'asset:hidden-var.png', mime: 'image/png', width: 50, height: 50 },
+				'drawn-img': { id: 'drawn-img', kind: 'image', src: 'asset:drawn.png', mime: 'image/png', width: 50, height: 50 },
+				'drawn-audio': { id: 'drawn-audio', kind: 'audio', src: 'asset:drawn.webm', mime: 'audio/webm', durationMs: 1000 },
+				'track-audio': { id: 'track-audio', kind: 'audio', src: 'asset:track.webm', mime: 'audio/webm', durationMs: 1000 }
+			},
+			variables: {
+				hiddenImageVar: { type: 'image', default: 'hidden-var-img' }
+			},
+			audioTracks: [
+				{ id: 'bg', name: 'BG', clips: [{ assetId: 'track-audio', startMs: 0, trimInMs: 0, durationMs: 1000, volume: 0.5, fadeInMs: 0, fadeOutMs: 0 }] }
+			],
+			scenes: [
+				{
+					id: 's',
+					name: 's',
+					background: '#000000',
+					durationMs: 1000,
+					layers: [
+						{
+							id: 'visible-layer',
+							name: 'Visible',
+							visible: true,
+							locked: false,
+							opacity: 1,
+							children: [
+								{
+									id: 'drawn-img-node',
+									type: 'image',
+									visible: true,
+									locked: false,
+									transform: at(0, 0),
+									opacity: 1,
+									width: 50,
+									height: 50,
+									assetId: 'drawn-img',
+									fit: 'contain',
+									clip: { startMs: 100, durationMs: 500 }
+								} as Node,
+								{
+									id: 'drawn-audio-node',
+									type: 'audio',
+									visible: true,
+									locked: false,
+									transform: at(0, 0),
+									opacity: 1,
+									assetId: 'drawn-audio',
+									trimInMs: 0,
+									volume: 1
+								} as Node,
+								...hiddenNodes('hidden').map((node) => ({ ...node, visible: false }) as Node),
+								{
+									id: 'hidden-var-node',
+									type: 'image',
+									visible: false,
+									locked: false,
+									transform: at(0, 0),
+									opacity: 1,
+									width: 50,
+									height: 50,
+									assetId: { var: 'hiddenImageVar' },
+									fit: 'contain'
+								} as Node,
+								{
+									id: 'hidden-group',
+									type: 'group',
+									visible: false,
+									locked: false,
+									transform: at(0, 0),
+									opacity: 1,
+									children: hiddenNodes('group')
+								} as Node
+							]
+						},
+						{
+							id: 'hidden-layer',
+							name: 'Hidden',
+							visible: false,
+							locked: false,
+							opacity: 1,
+							children: hiddenNodes('layer')
+						},
+						{
+							id: 'guide-layer',
+							name: 'Guide',
+							visible: true,
+							locked: false,
+							opacity: 1,
+							role: 'guide',
+							children: hiddenNodes('guide')
+						}
+					]
+				}
+			]
+		};
+
+		const loader = tableLoader({
+			'drawn-img': demoPhotoPng(),
+			'drawn-audio': new Uint8Array([1, 2, 3]),
+			'track-audio': new Uint8Array([4, 5, 6])
+		});
+		const project = await exportEditableProject(doc, { assets: loader, measurer });
+		expect(loader.calls.sort()).toEqual(['drawn-audio', 'drawn-img', 'track-audio']);
+		expect(loader.calls).not.toContain('hidden-img');
+		expect(loader.calls).not.toContain('hidden-svg');
+		expect(loader.calls).not.toContain('hidden-video');
+		expect(loader.calls).not.toContain('hidden-model');
+		expect(loader.calls).not.toContain('hidden-audio');
+		expect(loader.calls).not.toContain('hidden-var-img');
+		const html = project.get('index.html') as string;
+		expect(html).toContain('data-cf-event="drawn-audio-node"');
+		expect(html).toContain('data-cf-event="bg/0"');
+	});
 });
 
 void text;
