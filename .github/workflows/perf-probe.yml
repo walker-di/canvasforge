@@ -16,14 +16,12 @@ jobs:
         include:
           - name: default
             env: ''
-          - name: workers-1
-            env: '-e PRODUCER_MAX_WORKERS=1'
+          - name: workers-2
+            env: '-e RENDER_WORKERS=2'
+          - name: workers-3
+            env: '-e RENDER_WORKERS=3'
           - name: workers-4
-            env: '-e PRODUCER_MAX_WORKERS=4'
-          - name: streaming-encode
-            env: '-e PRODUCER_ENABLE_STREAMING_ENCODE=true'
-          - name: no-warm-worker-compile
-            env: '-e WARM_BROWSER_MS=0 -e HF_COMPILE_WORKER_ENTRY='
+            env: '-e RENDER_WORKERS=4'
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2

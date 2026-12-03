@@ -4,8 +4,9 @@
  * on `PORT` (default 8080) with the bearer token from `TOKEN` (required).
  * `WORK_DIR` sets the job folder (default `<tmpdir>/canvasforge-render`).
  * `WARM_BROWSER_MS` keeps a headless browser warm that long after each still
- * (default 60000; 0 turns it off). `LOG_RENDER_PERF=1` logs where each job's
- * time went (one `perf` line per job on stderr).
+ * (default 30000; 0 turns it off). `LOG_RENDER_PERF=1` logs where each job's
+ * time went (one `perf` line per job on stderr). `RENDER_WORKERS` sets the
+ * Chrome capture workers per video render (default: the producer's sizing).
  * SIGTERM / SIGINT abort a running job, delete outputs and exit.
  */
 import { serve } from '@hono/node-server';
@@ -21,16 +22,22 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 	console.error(`canvasforge render server: PORT must be a TCP port, got ${JSON.stringify(process.env.PORT)}`);
 	process.exit(1);
 }
-const warmBrowserMs = Number(process.env.WARM_BROWSER_MS ?? 60_000);
+const warmBrowserMs = Number(process.env.WARM_BROWSER_MS ?? 30_000);
 if (!Number.isInteger(warmBrowserMs) || warmBrowserMs < 0) {
 	console.error(`canvasforge render server: WARM_BROWSER_MS must be a whole number of milliseconds >= 0, got ${JSON.stringify(process.env.WARM_BROWSER_MS)}`);
+	process.exit(1);
+}
+const workers = process.env.RENDER_WORKERS ? Number(process.env.RENDER_WORKERS) : undefined;
+if (workers !== undefined && (!Number.isInteger(workers) || workers < 1)) {
+	console.error(`canvasforge render server: RENDER_WORKERS must be a whole number >= 1, got ${JSON.stringify(process.env.RENDER_WORKERS)}`);
 	process.exit(1);
 }
 const server = createServer({
 	token,
 	...(process.env.WORK_DIR ? { workDir: process.env.WORK_DIR } : {}),
 	warmBrowserMs,
-	logPerf: process.env.LOG_RENDER_PERF === '1'
+	logPerf: process.env.LOG_RENDER_PERF === '1',
+	...(workers !== undefined ? { workers } : {})
 });
 const http = serve({ fetch: server.fetch, port, hostname: process.env.HOST ?? '0.0.0.0' }, (info) => {
 	console.log(`canvasforge render server listening on ${info.address}:${info.port}`);

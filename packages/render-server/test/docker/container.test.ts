@@ -3,7 +3,8 @@
 // stills matching the MP4 frames, 429 for a second job, DELETE cancelling, the Studio demo (video asset
 // transcoded, music) to MP4 with its duration and an audio stream checked by FFprobe inside the container,
 // PNG / JPEG / SVG / PDF outputs, WebM, a remote-URL bundle rejected before Chrome starts, and no Chrome /
-// FFmpeg children or zombies left after DELETE or at the end.
+// FFmpeg children or zombies left after DELETE (but the server's one warm browser, test/processes.ts) or, once
+// the warm browser's idle time (`WARM_BROWSER_MS`, 30 s by default) has passed, at the end.
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -15,6 +16,7 @@ import type { JobInfo } from '../../src/index.js';
 import { fixtureBundle } from '../helpers.js';
 import { settle as settleJob } from '../settle.js';
 import { decodePng } from '../png.js';
+import { renderLeftovers, type ProcRow } from '../processes.js';
 
 const run = promisify(execFile);
 const URL_BASE = process.env.CF_RENDER_URL ?? '';
@@ -51,22 +53,24 @@ function settle(id: string, accept?: (job: JobInfo) => boolean): Promise<JobInfo
 	return settleJob(() => info(id), accept);
 }
 
-/** Processes in the container (from /proc: no procps in the slim image): pid, state and command name. */
-async function processes(): Promise<{ pid: number; state: string; comm: string }[]> {
-	const script = `const fs=require('fs');const out=[];for(const d of fs.readdirSync('/proc')){if(!/^[0-9]+$/.test(d)||d===String(process.pid))continue;try{const s=fs.readFileSync('/proc/'+d+'/stat','utf8');const m=/^(\\d+) \\((.*)\\) (\\S)/.exec(s);if(m)out.push({pid:+m[1],comm:m[2],state:m[3]});}catch{}}process.stdout.write(JSON.stringify(out));`;
+/** Processes in the container (from /proc: no procps in the slim image): pid, parent, state and command name. */
+async function processes(): Promise<ProcRow[]> {
+	const script = `const fs=require('fs');const out=[];for(const d of fs.readdirSync('/proc')){if(!/^[0-9]+$/.test(d)||d===String(process.pid))continue;try{const s=fs.readFileSync('/proc/'+d+'/stat','utf8');const m=/^(\\d+) \\((.*)\\) (\\S) (\\d+)/.exec(s);if(m)out.push({pid:+m[1],comm:m[2],state:m[3],ppid:+m[4]});}catch{}}process.stdout.write(JSON.stringify(out));`;
 	const { stdout } = await run('docker', ['exec', CONTAINER, 'node', '-e', script]);
-	return JSON.parse(stdout) as { pid: number; state: string; comm: string }[];
+	return JSON.parse(stdout) as ProcRow[];
 }
 
-/** Render children (Chrome and its helpers, FFmpeg) still in the process table, zombies included; waits up to 10 s for them to go. */
-async function leftoverChildren(): Promise<{ pid: number; state: string; comm: string }[]> {
-	let left: { pid: number; state: string; comm: string }[] = [];
-	for (let i = 0; i < 20; i++) {
-		left = (await processes()).filter((proc) => proc.state === 'Z' || /chrome|headless|ffmpeg|ffprobe/iu.test(proc.comm));
-		if (left.length === 0) return left;
+/**
+ * Render children (FFmpeg, zombies, and Chrome other than the server's warm browser; with `allowWarmBrowser`
+ * false, any Chrome) still in the process table; waits up to `waitMs` (default 10 s) for them to go.
+ */
+async function leftoverChildren({ allowWarmBrowser = true, waitMs = 10_000 } = {}): Promise<ProcRow[]> {
+	const deadline = Date.now() + waitMs;
+	for (;;) {
+		const left = renderLeftovers(await processes(), { allowWarmBrowser });
+		if (left.length === 0 || Date.now() >= deadline) return left;
 		await new Promise((resolve) => setTimeout(resolve, 500));
 	}
-	return left;
 }
 
 /** Render to completion and download the output into the local temp folder; returns its path. */
@@ -244,7 +248,8 @@ describe('render server image', () => {
 		expect(job.seconds).toBeLessThan(5);
 	});
 });
-// Last: the whole suite (cancelled, finished and failed jobs) left nothing behind.
+// Last: the whole suite (cancelled, finished and failed jobs) left nothing behind, and the warm browser went
+// once its idle time passed (WARM_BROWSER_MS, 30 s by default).
 it('leaves no render children or zombies behind after the whole suite', async () => {
-	expect(await leftoverChildren()).toEqual([]);
-});
+	expect(await leftoverChildren({ allowWarmBrowser: false, waitMs: 60_000 })).toEqual([]);
+}, 90_000);

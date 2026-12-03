@@ -49,6 +49,8 @@ export interface EnginePerf {
 	/** The producer's stage times (`compileMs`, `videoExtractMs`, `captureMs`, `encodeMs`, ...). */
 	stages: Record<string, number>;
 	workers?: number;
+	/** Why the producer chose that many capture workers (its `workerSizing.boundBy`), when it sized them itself. */
+	workersBoundBy?: string;
 	totalFrames?: number;
 	captureAvgMs?: number;
 	/** Stills: whether the warm browser was reused (`hit`), not used (`miss`) or not enabled (`off`). */
@@ -82,6 +84,12 @@ export interface HyperframesEngineOptions {
 	compileInWorker?: boolean;
 	/** Called after each producer render with where its time went. */
 	onPerf?: (perf: EnginePerf) => void;
+	/**
+	 * Chrome capture workers per video render (default: the producer's automatic sizing). Producer 0.9.107 sizes
+	 * workers from the CPU count and a capture-cost estimate of the composition, and pins a WebGL frame-source
+	 * project like a CanvasForge export to one worker; a number here is passed as the render's `workers`.
+	 */
+	workers?: number;
 }
 
 /** `HF_COMPILE_WORKER_ENTRY` value that makes producer 0.9.107 compile on the calling thread (a file that never exists). */
@@ -162,13 +170,14 @@ export function hyperframesEngine(options: HyperframesEngineOptions = {}): Rende
 		if (held.timer) clearTimeout(held.timer);
 		await held.lease.release().catch(() => undefined);
 	};
-	const report = (perf: Omit<EnginePerf, 'stages' | 'workers' | 'totalFrames' | 'captureAvgMs'>, job: ReturnType<Producer['createRenderJob']>): void => {
+	const report = (perf: Omit<EnginePerf, 'stages' | 'workers' | 'workersBoundBy' | 'totalFrames' | 'captureAvgMs'>, job: ReturnType<Producer['createRenderJob']>): void => {
 		if (!options.onPerf) return;
 		const summary = job.perfSummary;
 		options.onPerf({
 			...perf,
 			stages: { ...(summary?.stages ?? {}) },
 			...(summary?.workers !== undefined ? { workers: summary.workers } : {}),
+			...(summary?.workerSizing?.boundBy !== undefined ? { workersBoundBy: String(summary.workerSizing.boundBy) } : {}),
 			...(summary?.totalFrames !== undefined ? { totalFrames: summary.totalFrames } : {}),
 			...(summary?.captureAvgMs !== undefined ? { captureAvgMs: summary.captureAvgMs } : {})
 		});
@@ -210,6 +219,7 @@ export function hyperframesEngine(options: HyperframesEngineOptions = {}): Rende
 				fps: request.fps,
 				quality: request.quality,
 				format: request.format,
+				...(options.workers !== undefined ? { workers: options.workers } : {}),
 				logger,
 				...producerConfig(hf)
 			});

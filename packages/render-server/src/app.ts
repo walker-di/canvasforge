@@ -72,6 +72,8 @@ export interface RenderServerOptions {
 	warmBrowserMs?: number;
 	/** Log one `canvasforge render <id> perf {...}` line per finished job: time per step and the producer's stage times. Default false. */
 	logPerf?: boolean;
+	/** Chrome capture workers per video render for the default engine (`HyperframesEngineOptions.workers`; default the producer's sizing). */
+	workers?: number;
 }
 
 /** The server: a Hono app plus its fetch handler and a shutdown. */
@@ -158,6 +160,7 @@ export function createServer(options: RenderServerOptions): RenderServer {
 		? undefined
 		: hyperframesEngine({
 				...(options.warmBrowserMs ? { warmBrowserMs: options.warmBrowserMs } : {}),
+				...(options.workers !== undefined ? { workers: options.workers } : {}),
 				...(options.logPerf
 					? {
 							onPerf: (perf: EnginePerf) => {
