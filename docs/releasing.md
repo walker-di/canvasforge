@@ -100,8 +100,8 @@ When every box of [plan section 5](implementation-plan.md#5-definition-of-done) 
 
 Done in the repository: the workflow, the publish and 1.0 scripts, the package metadata, the tarball, consumer and tree-shaking checks, and a dry `changeset version` (all pending changesets, then the 1.0 changeset: every package at 1.0.0) checked in a scratch worktree.
 
-Left before the first 0.x release, all **Owner**: steps 1–4 of the one-time setup, then reviewing and merging the first version pull request.
+The first 0.x release is out (2026-12-03): steps 1–4 of the one-time setup are done and the first Version Packages pull request (#1) published all 13 packages under `next` with provenance (release run 47207449592). Before npm revokes 2FA-bypass tokens in January 2027, move to trusted publishing (step 2, second option).
 
 Left before 1.0.0, the open boxes of plan section 5 (`bun run release:prepare-1.0 --check` lists them from the plan):
 
-- **Owner**: RNF-01 measured on two reference machines (an M1 Air and a mid-range Windows laptop) and recorded; optionally a CI runner with a GPU, so CF-308's 1080p frame budget (`bun run bench:3d`, verified on an M1 Max; CF-308 is done and this is no section 5 box) becomes a continuous gate; the first publish with provenance (CF-506), which can be the 1.0 release itself.
+- **Owner**: RNF-01 measured on two reference machines (an M1 Air and a mid-range Windows laptop) and recorded; optionally a CI runner with a GPU, so CF-308's 1080p frame budget (`bun run bench:3d`, verified on an M1 Max; CF-308 is done and this is no section 5 box) becomes a continuous gate.
