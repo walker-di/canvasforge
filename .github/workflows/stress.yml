@@ -16,7 +16,7 @@ on:
   schedule:
     - cron: '23 4 * * 1'
   push:
-    branches: [main]
+    branches: [main, perf/render-kpis] # TEMP-PERF-BRANCH
     paths:
       - 'tests/bench/**'
       - '.github/workflows/stress.yml'

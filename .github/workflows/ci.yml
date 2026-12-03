@@ -1,7 +1,7 @@
 name: ci
 on:
   push:
-    branches: [main]
+    branches: [main, perf/render-kpis] # TEMP-PERF-BRANCH
   pull_request:
 permissions:
   contents: read
