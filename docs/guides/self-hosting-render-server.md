@@ -92,15 +92,24 @@ The defaults suit a CPU-only container: video up to 1920 x 1080 at 30 fps and 3 
 
 ## Your own process
 
-`dist/server.js` is a small wrapper around `createServer`. Write your own to change limits, logging or the port:
+`dist/server.js` is a small wrapper around `createServer`: it reads `TOKEN`, `PORT`, `HOST`, `WORK_DIR`, `WARM_BROWSER_MS` (default 30000: one browser kept warm between stills), `LOG_RENDER_PERF=1` (a per-render timing log) and `RENDER_WORKERS`. The library's own defaults are `warmBrowserMs: 0` (off) and `logPerf: false`, so a process of your own passes them as the sample does. Write your own to change limits, logging or the port:
 
 <!-- snippet: examples/guides/src/server.ts#own-server -->
 ```ts
-/** Your own process around the server: what `dist/server.js` in the Docker image does, plus your own limits. */
+/**
+ * Your own process around the server: what `dist/server.js` in the Docker image does (a warm browser
+ * for stills, kept 30 s; the perf log with `LOG_RENDER_PERF=1`), plus your own limits.
+ */
 export function startServer(): () => Promise<void> {
 	const token = process.env.TOKEN;
 	if (!token) throw new Error('set TOKEN');
-	const server = createServer({ token, workDir: '/tmp/canvasforge-render', limits: { maxDurationMs: 60_000 } });
+	const server = createServer({
+		token,
+		workDir: '/tmp/canvasforge-render',
+		limits: { maxDurationMs: 60_000 },
+		warmBrowserMs: 30_000, // the library default is 0 (no warm browser)
+		logPerf: process.env.LOG_RENDER_PERF === '1'
+	});
 	const http = serve({ fetch: server.fetch, port: Number(process.env.PORT ?? 8080) });
 	return async () => {
 		await server.close(); // aborts a running job and deletes the outputs it holds

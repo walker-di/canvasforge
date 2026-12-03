@@ -8,7 +8,7 @@ The media pipeline of CanvasForge: it supplies the frames of `video` nodes to a 
 npm install @canvasforge/video@next mediabunny
 ```
 
-ESM only, with TypeScript declarations; Node 22 or later outside the browser. Peer dependencies: `mediabunny` (`^1.61.0`). Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Peer dependencies: `mediabunny` (`^1.61.0`). Not on npm yet: the first release waits on the owner's npm setup (CF-506, see [releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)), so until then use it from a checkout of the repository (`bun install`, `bun run build`). Once releases start, versions before 1.0.0 are published under the `next` dist-tag.
 
 mediabunny is a **peer dependency** (`^1.61.0`): the host installs it (`bun add mediabunny`), so a host that already pins it (for example at 1.61.4) ships one copy.
 

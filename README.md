@@ -61,7 +61,7 @@ bun run check
 bun run test
 ```
 
-`bun run test:browser` runs the renderer, SVG export parity, interaction, editor, Svelte component, React binding and Studio (local persistence, project controls) tests in headless Chromium (install it once with `bunx playwright install chromium`).
+`bun run test:browser` runs the renderer (also on the GPU path), 3D bridge, media and video export, SVG export parity, PDF export, HyperFrames export, interaction, editor, Svelte component, React binding and Studio (local persistence, project controls) tests in headless Chromium (install it once with `bunx playwright install chromium`).
 
 `bun run test:parity` draws the 20 golden scenes of `fixtures/parity` with the client renderer and with the render server and compares them with SSIM ([tests/parity](tests/parity/README.md)); locally it is a development check, and the gate runs in Docker in the `parity` workflow.
 

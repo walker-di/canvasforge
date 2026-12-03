@@ -8,7 +8,7 @@ Direct manipulation for CanvasForge (plan §2.5, CF-201, CF-202, CF-203, CF-204)
 npm install @canvasforge/interaction@next
 ```
 
-ESM only, with TypeScript declarations; Node 22 or later outside the browser. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Not on npm yet: the first release waits on the owner's npm setup (CF-506, see [releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)), so until then use it from a checkout of the repository (`bun install`, `bun run build`). Once releases start, versions before 1.0.0 are published under the `next` dist-tag.
 
 The package has two layers:
 

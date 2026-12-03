@@ -2,9 +2,9 @@
 
 CanvasForge is an open-source engine for Canva-style design and video editors on the web. One JSON document describes pages, layers, text, vectors, images, video, audio and 3D objects on a timeline; the same document renders in the browser at interactive frame rates and on a server, frame for frame.
 
-[![The CanvasForge Studio with the six-cut showcase open: the stage, Elements and Inspector panels, the timeline and the scene strip](../images/studio-showcase.webp)](https://walker-di.github.io/canvasforge/)
+![The CanvasForge Studio with the six-cut showcase open: the stage, Elements and Inspector panels, the timeline and the scene strip](../images/studio-showcase.webp)
 
-**[Open the CanvasForge Studio](https://walker-di.github.io/canvasforge/)**, the example editor built from these packages. Used in production: **[AI Maker Lab Storyboard](https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=docs)**.
+The **CanvasForge Studio** is the example editor built from these packages. It is not hosted yet: the GitHub Pages site (`https://walker-di.github.io/canvasforge/`) goes live once Pages is enabled for the repository (CF-503). Until then, run it from a checkout with `bun install`, `bun run build` and `bun run dev:studio`. Used in production: **[AI Maker Lab Storyboard](https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=docs)**.
 
 > **Status: beta, not yet on npm.** The packages are developed in the [canvasforge repository](https://github.com/walker-di/canvasforge); install them from a checkout (`bun install`, `bun run build`) until the first release. The API reference covers every public package.
 

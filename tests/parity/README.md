@@ -23,7 +23,7 @@ SSIM is a mean over every 8 x 8 window, so on these mostly flat frames a missing
 | Stills and baselines (SSIM 0.99) | <= 0.1 % | <= 1 (of 255) | <= 4 |
 | Through a video codec (SSIM 0.98) | <= 5 % | <= 2 | <= 12 |
 
-Locally the client and server stills measure at most 0 %, 0.29 and 1.3 (`filters`); a missing word gives a window shift of 75 to 150 and about 0.25 % differing pixels, a +6 red shift a mean shift of about 6 (or a window shift of 5 on a white frame). The codec limits are deliberately loose (codec noise and 4:2:0 chroma move single pixels, not 16 x 16 means). The first Docker run measured the codec floor (the server still against the server's own MP4 frame) at most 3.4 % / 1.24 / 5.3, inside them; that run decoded the MP4 with FFmpeg's default conversion, before the explicit BT.709 decode below, so the `mp4-codec-floor` rows of the next run are the reference.
+Locally the client and server stills measure at most 0 %, 0.29 and 1.3 (`filters`); a missing word gives a window shift of 75 to 150 and about 0.25 % differing pixels, a +6 red shift a mean shift of about 6 (or a window shift of 5 on a white frame). The codec limits are deliberately loose (codec noise and 4:2:0 chroma move single pixels, not 16 x 16 means). The first Docker run measured the codec floor (the server still against the server's own MP4 frame) at most 3.4 % / 1.24 / 5.3, inside them; that run decoded the MP4 with FFmpeg's default conversion, before the explicit BT.709 decode below, so the `mp4-codec-floor` rows of the next run, 46934357984 (06e6213), are the reference.
 
 ### Why the MP4 frames are scored in YUV
 
@@ -56,7 +56,7 @@ Run 46931836141 failed every frame with Latin text (`text-latin`, `rich-text`, `
 2. in the Docker job the client runs the producer's own chrome-headless-shell (`CF_PARITY_CHROME`, installed by `client.Dockerfile` with the same `hyperframes browser ensure` as the render-server image); the report header shows both sides' Chrome (client user agent and WebGL renderer, the producer's `--version`), and the compare step fails if a pinned client's build is not the producer's;
 3. the MP4 frames are scored in yuv420p (above).
 
-What only CI can prove: Linux hinting with the new flags (`text-latin` keeps "dog," on line 2), Playwright driving chrome-headless-shell, and the raw-plane extraction. If a text row still trips the guard, diagnose the glyph positions again before anything else; a guard change needs a measured same-binary noise floor (two client runs in the same image), documented next to the guard.
+What only CI could prove, CI run 46934357984 (06e6213) proved (74/74 compares passed): Linux hinting with the new flags (`text-latin` keeps "dog," on line 2), Playwright driving chrome-headless-shell, and the raw-plane extraction. If a text row trips the guard later, diagnose the glyph positions again before anything else; a guard change needs a measured same-binary noise floor (two client runs in the same image), documented next to the guard.
 
 ## Running it
 

@@ -103,7 +103,7 @@ Supporting decisions:
    ```
 
    We do **not** implement a custom `FrameAdapter` (`init` / `seekFrame` / `destroy`): that interface is experimental and a page has no way to register one, while frame sources are the documented hook. Audio clips and unmuted video nodes are emitted as media elements with HyperFrames timing attributes so that FFmpeg mixes them. Elements carry `class="clip"`; `data-track-index` is display-only, and paint order is set with CSS `z-index`.
-2. **Mode 2 — editable (HTML + CSS + GSAP).** The supported subset is compiled to DOM with one paused GSAP timeline registered in `window.__timelines[id]`, so the result can be edited in HyperFrames Studio, handled by agents (amended 2026-12-03, CF-402: the owner chose a licence-free runtime, so mode 2 animates with paused Web Animations, which HyperFrames seeks natively, and loads no GSAP) and embedded with the HyperFrames player. Nodes outside the subset (3D, procedural, chroma key, masks other than rectangle or ellipse) become pre-rendered clips when the caller supplies a rasteriser; otherwise the export fails and lists the offending node ids.
+2. **Mode 2 — editable (HTML + CSS + Web Animations).** The supported subset is compiled to DOM animated by paused Web Animations (one `element.animate()` per element and property, created paused by an inline script, `fill: 'both'`), which HyperFrames seeks through its Web Animations adapter; the root carries `data-no-timeline`, nothing registers in `window.__timelines` and no third-party script is loaded. The result can be edited in HyperFrames Studio, handled by agents and embedded with the HyperFrames player. (Amended 2026-12-03, CF-402: this record first chose one paused GSAP timeline registered in `window.__timelines[id]`; the owner chose a licence-free runtime instead.) Nodes outside the subset (3D, procedural, chroma key, masks other than rectangle or ellipse) become pre-rendered clips when the caller supplies a rasteriser; otherwise the export fails and lists the offending node ids.
 
 **Determinism contract for the runtime:**
 
@@ -115,7 +115,7 @@ Supporting decisions:
 ### 3.8 Pillar 8 — 3D integration (Three.js + PixiJS v8 + HyperFrames)
 
 - **Engine and formats.** Three.js in `@canvasforge/renderer-3d`, as a peer dependency `three` `>=0.185.0 <0.190.0`. Primary support for glTF 2.0 / GLB through `GLTFLoader` with meshopt always available, Draco and KTX2 only when the host passes decoder paths, Wavefront `.obj` through `OBJLoader`, and built-in primitives and mockups. The package is loaded lazily, on first use of a 3D node.
-- **Composition with PixiJS, phase 1 (the decision).** **One** `THREE.WebGLRenderer`, shared by all `model3d` nodes, renders on an `OffscreenCanvas`. For each 3D node and frame it is resized, drawn, and the result is **copied into a PixiJS texture** (`ImageSource`) shown by an ordinary sprite. This gives free z-ordering between 2D and 3D, PixiJS filters and masks on 3D content, and normal transform gizmos. There is no pool of renderers and no renderer per node, because of the 16-context limit.
+- **Composition with PixiJS, phase 1 (the decision).** **One** `THREE.WebGLRenderer`, shared by all `model3d` nodes, renders on an `OffscreenCanvas`. For each 3D node and frame it is drawn and the result is **copied into a PixiJS texture** shown by an ordinary sprite, handed over as an `ImageBitmap` with `transferToImageBitmap`. Canvas sizing (CF-308): by default (`'auto'`) a software rasteriser resizes the canvas to each node (`'fit'`), and a GPU keeps it at the largest held node's size, draws each node into its corner (viewport and scissor) and copies that corner into a 2D `OffscreenCanvas` of the node's size (`'shared'`), since resizing a WebGL canvas waits for the GPU. This gives free z-ordering between 2D and 3D, PixiJS filters and masks on 3D content, and normal transform gizmos. There is no pool of renderers and no renderer per node, because of the 16-context limit.
 - **Phase 2 (conditional).** A shared GL context between PixiJS and Three.js, with Three rendering to a render target wrapped by a PixiJS `ExternalSource` (zero copy), is adopted **only if spike S2 passes**: correct z-order between 2D and 3D, PixiJS filters applied to the 3D sprite, and no GL state leaks over 1,000 frames. If the spike fails, phase 1 stays.
 - **Determinism.** All 3D animation (three-axis rotation, auto-spin, glTF clips) is a pure function of scene time: `mixer.setTime(localMs / 1000)` and closed-form rotation. No clocks. Rendering a time after another time equals rendering it cold.
 - **Server.** 3D nodes render inside the same headless Chrome page as everything else (Pillar 3).
@@ -149,13 +149,13 @@ Row 5 was the primary track of the original draft; it is listed here because the
 - **GPU memory pressure in long slideshows and with several videos.**
   - *Mitigation:* a reference-counted asset cache; textures of scenes more than one away from the current scene are destroyed; a hard cap of two live video decoders; context loss is handled by rebuilding from the document.
 - **Font and text metric differences between client and server.**
-  - *Mitigation:* a mandatory font manifest in the document; the server uses the same font files from the bundle; fonts are loaded before frame 0; falling back to a system font is an error during export; one shared layout module decides line breaks (spike S5 verifies it).
+  - *Mitigation:* a mandatory font manifest in the document; the server uses the same font files from the bundle; fonts are loaded before frame 0; falling back to a system font is an error during export; one shared layout module decides line breaks (spike S5 verified it: a conditional pass, line breaks match on all 20 fixtures).
 - **WebCodecs not available or not able to encode in a given browser.**
   - *Mitigation:* a capability check (`canExport()`); when it is false, hosts offer server rendering.
 - **Headless Chrome may not decode H.264.**
   - *Mitigation:* the transcode-to-WebM step is part of the server pipeline from the start.
 - **HyperFrames is pre-1.0 and changes often.**
-  - *Mitigation:* an exact version pin; the exporter package isolates the contract; `hyperframes lint` and a real render run in CI on every bump. If the frame-source route fails (spike S1), frames are captured with the HyperFrames engine directly, or with Playwright + FFmpeg.
+  - *Mitigation:* an exact version pin; the exporter package isolates the contract; `hyperframes lint` and a real render run in CI on every bump. If the frame-source route had failed (spike S1), frames would be captured with the HyperFrames engine directly, or with Playwright + FFmpeg; S1 passed, so this fallback is not needed.
 - **Weight of 3D models and GPU memory.**
   - *Mitigation:* import limits (file size, textures downscaled to 2048 px, triangle count); explicit disposal of geometries, materials, textures, render targets and animation mixers; a single shared 3D renderer so the WebGL context limit is never approached.
 - **Two renderers sharing a frame (phase 1 of Pillar 8) cost one texture copy per 3D node per frame.**
@@ -163,15 +163,17 @@ Row 5 was the primary track of the original draft; it is listed here because the
 - **Bundle size for hosts.**
   - *Mitigation:* `core` does not pull PixiJS; the 3D package and the editor are designed to be loaded with dynamic `import()`.
 
-### Open spikes that can change details of this record
+### Spikes that can change details of this record
+
+S1 and S5 are resolved: S1 passed (the 150-frame MP4 in GitHub Actions run 46886792788 on ce85edb; [note](../spikes/s1-hyperframes-frame-source.md)), so its fallback is not needed; S5 is a conditional pass (line breaks match on all 20 fixtures, one kerning fix is a renderer follow-up; [note](../spikes/s5-text-parity.md)), so its fallback is not needed. S2, S3, S4 and S6 are open (S6 has its method and CI bench; the reference-machine runs are open).
 
 | Spike | Question | Fallback if it fails |
 |---|---|---|
-| S1 | A PixiJS canvas as a HyperFrames frame source renders with identical frames for out-of-order seeks | Capture frames with the HyperFrames engine directly, or Playwright + FFmpeg |
+| S1 (passed) | A PixiJS canvas as a HyperFrames frame source renders with identical frames for out-of-order seeks | Capture frames with the HyperFrames engine directly, or Playwright + FFmpeg |
 | S2 | Zero-copy Three.js to PixiJS through a shared GL context and `ExternalSource` | Phase 1 of Pillar 8 stays |
 | S3 | Video decode inside headless Chrome for H.264 and VP9 | Transcode step stays mandatory |
 | S4 | Container render end to end, with time and cost recorded | GPU container service behind the same job API |
-| S5 | Text line-break parity between PixiJS and SVG | PixiJS draws text from the SVG rasterisation of the same layout |
+| S5 (conditional pass) | Text line-break parity between PixiJS and SVG | PixiJS draws text from the SVG rasterisation of the same layout |
 | S6 | 500 nodes and two 1080p videos at 60 FPS | Render-group caching per static layer, culling |
 
 ## 6. Changes from the original draft

@@ -718,7 +718,7 @@ export interface EditorExport {
 	 * and which transitions it draws as crossfades, for the current document
 	 * (template values as {@link HyperFramesExportOptions.variables}). Loads
 	 * the exporter on first use.
-	 * @throws (rejects) Error with `code` `'unsupported'` when the export is off or the exporter has no `planEditableExport`.
+	 * @throws (rejects) Error with `code` `'unsupported'` when the export is off or the exporter has neither `planEditableExport` nor the deprecated `planGsapExport`.
 	 */
 	planHyperframes(options?: { variables?: TemplateValues | null }): Promise<EditableExportPlan>;
 }

@@ -8,7 +8,7 @@ PDF export for CanvasForge documents (plan section 2.8, CF-403). Each scene beco
 npm install @canvasforge/exporter-pdf@next
 ```
 
-ESM only, with TypeScript declarations; Node 22 or later outside the browser. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Not on npm yet: the first release waits on the owner's npm setup (CF-506, see [releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)), so until then use it from a checkout of the repository (`bun install`, `bun run build`). Once releases start, versions before 1.0.0 are published under the `next` dist-tag.
 
 ```ts
 import { createCanvasMeasurer, createNodeRasterizer } from '@canvasforge/renderer-pixi';

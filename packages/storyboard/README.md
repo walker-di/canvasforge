@@ -8,7 +8,7 @@ Headless storyboard helpers for a CanvasForge document (plan section 2.10, CF-50
 npm install @canvasforge/storyboard@next
 ```
 
-ESM only, with TypeScript declarations; Node 22 or later outside the browser. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Not on npm yet: the first release waits on the owner's npm setup (CF-506, see [releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)), so until then use it from a checkout of the repository (`bun install`, `bun run build`). Once releases start, versions before 1.0.0 are published under the `next` dist-tag.
 
 The package depends on `@canvasforge/core` only. It has no DOM, no renderer and no UI framework, reads no clock, and runs in a browser, Bun, Node or a Worker. The Board, Ekonte and Animatic **views** that use it are in [`@canvasforge/svelte`](../svelte/README.md).
 

@@ -4,7 +4,7 @@ Thanks for your interest. The project is at an early stage, so please open an is
 
 ## Setup
 
-The repository is a Bun workspace (`packages/*`, `apps/*`), TypeScript strict ESM, tested with Vitest.
+The repository is a Bun workspace (`packages/*`, `apps/*`, `examples/*`, `tests/parity`, `tests/bench`), TypeScript strict ESM, tested with Vitest.
 
 ```sh
 bun install
@@ -13,15 +13,16 @@ bun install
 ## Before opening a pull request
 
 ```sh
-bun run check          # tsc -b, guard-script type-check, schema freshness, dependency graph, determinism guard, lint, svelte-check
-bun run test           # unit tests (Node: core, exporter-svg, interaction maths, editor logic)
+bun run check          # tsc -b, type-checks of the guard scripts, HyperFrames runtime, render Worker, parity suite and benches, schema freshness, dependency graph, determinism guard, lint, svelte-check, guide snippet sync
+bun run test           # Node unit tests (vitest project `core`: core, exporter-svg, interaction, editor, exporter-hyperframes, exporter-pdf, storyboard, react, apps/studio and examples/guides; no *.browser / *.server tests)
 bun run test:scripts   # tests of the guard scripts (bun test)
-bun run test:browser   # renderer, interaction overlay, editor and Svelte component tests in headless Chromium (heavy, see below)
+bun run test:browser   # renderer-pixi (also GPU), renderer-3d, video, exporter-svg, exporter-pdf, exporter-hyperframes, interaction, editor, Svelte, React and Studio tests in headless Chromium (heavy, see below)
+bun run test:all       # every Vitest project: the two above plus the render-server Node tests (what CI runs)
 bun run build:svelte   # package @canvasforge/svelte into dist/ (svelte-package; also part of `bun run build` and `prepack`)
 bun run build:studio   # static build of the example app in apps/studio (heavy)
 ```
 
-CI (`.github/workflows/ci.yml`) runs each gate as its own step (`tsc -b`, `typecheck:scripts`, `schema:check`, `lint`, `check:deps`, `check:determinism`, `test:scripts`, `check:svelte`, `build:svelte`, `build:studio`, then `test:all` for unit and browser tests). A failing gate does not stop the later ones, so one run shows every failure.
+CI (`.github/workflows/ci.yml`) runs each gate as its own step in the `check` job: `tsc -b`, `typecheck:scripts`, `typecheck:runtime`, `typecheck:parity`, `typecheck:bench`, `typecheck:worker`, `dry-run:worker` (`wrangler deploy --dry-run`), `build:runtime`, `lint:hyperframes`, `schema:check`, `lint`, `check:deps`, `check:determinism`, `check:svelte`, `build:svelte`, `build:examples`, `build:studio`, `check:pack`, `test:scripts`, `check:docs`, `docs:api` (typedoc), then the Playwright Chromium and HyperFrames headless-shell installs and `test:all` for unit and browser tests; the actual renders of failing goldens are uploaded as an artifact. A failing gate does not stop the later ones, so one run shows every failure. A separate `render-server-docker` job builds and starts the render-server container and runs the `vitest.docker.config.ts` integration tests against it.
 
 - Every behaviour change needs a test. Assert exact values wherever the result is deterministic.
 - Every exported function, type and constant gets JSDoc that states units and edge cases.
@@ -62,7 +63,7 @@ Adding a package or an edge means changing the table on purpose, in the same pul
 
 ### Determinism guard (`bun run check:determinism`)
 
-Render and evaluation code must give the same pixels for the same document and frame number (RNF-03). Time comes from the frame number only; randomness comes from `mulberry32(seed)` only. `scripts/check-determinism.ts` parses `packages/core/src` (except `store/` and `clock.ts`, which own the only allowed clocks), `packages/renderer-pixi/src`, `packages/exporter-svg/src`, `packages/interaction/src` (it writes keyframes at the stage time) and `packages/editor/src` (the editor takes its time from the `TimelineClock`), and fails with `file:line:col` on `Date.now`, `Date()`, `new Date(...)` (only a single numeric epoch-milliseconds argument is accepted: the multi-argument form and offset-free strings are read in local time), `performance.now` / `timeOrigin`, `Math.random`, `crypto.randomUUID` / `getRandomValues`, `Temporal.Now`, `process.hrtime`, `requestAnimationFrame`, `requestIdleCallback`, `setTimeout`, `setInterval` and `setImmediate`. Globals are seen through `globalThis` / `window` / `self` (dotted or bracketed) and through casts. Aliasing `Date`, `Math`, `performance`, `crypto` or `Temporal` (`const M = Math`, `const { random } = Math`, `Math[key]`) is flagged too, because it would hide the uses above.
+Render and evaluation code must give the same pixels for the same document and frame number (RNF-03). Time comes from the frame number only; randomness comes from `mulberry32(seed)` only. `scripts/check-determinism.ts` parses `packages/core/src` (except `store/` and `clock.ts`, which own the only allowed clocks), `packages/renderer-pixi/src`, `packages/renderer-3d/src`, `packages/exporter-svg/src`, `packages/exporter-pdf/src`, `packages/interaction/src` (it writes keyframes at the stage time), `packages/editor/src` (the editor takes its time from the `TimelineClock`), `packages/video/src`, `packages/exporter-hyperframes/src`, `packages/exporter-hyperframes/runtime` (except `runtime/guard.ts`, which wraps the real globals by design) and `packages/storyboard/src`, and fails with `file:line:col` on `Date.now`, `Date()`, `new Date(...)` (only a single numeric epoch-milliseconds argument is accepted: the multi-argument form and offset-free strings are read in local time), `performance.now` / `timeOrigin`, `Math.random`, `crypto.randomUUID` / `getRandomValues`, `Temporal.Now`, `process.hrtime`, `requestAnimationFrame`, `requestIdleCallback`, `setTimeout`, `setInterval` and `setImmediate`. Globals are seen through `globalThis` / `window` / `self` (dotted or bracketed) and through casts. Aliasing `Date`, `Math`, `performance`, `crypto` or `Temporal` (`const M = Math`, `const { random } = Math`, `Math[key]`) is flagged too, because it would hide the uses above.
 
 If a use truly cannot affect output, add an entry to `DETERMINISM_ALLOWLIST` in the script with the file, the token and the reason. An entry that stops matching fails the check, so remove it when the code goes.
 

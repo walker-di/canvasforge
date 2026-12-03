@@ -8,7 +8,7 @@ The 3D bridge of CanvasForge (CF-308, plan section 2.4 and D18 phase 1): it draw
 npm install @canvasforge/renderer-3d@next three
 ```
 
-ESM only, with TypeScript declarations; Node 22 or later outside the browser. Peer dependencies: `three` (`>=0.185.0 <0.190.0`); optional peer: `@types/three` (same range), which TypeScript projects that type-check libraries (`skipLibCheck: false`) install, since three ships no declarations and this package's declarations use its types. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Peer dependencies: `three` (`>=0.185.0 <0.190.0`); optional peer: `@types/three` (same range), which TypeScript projects that type-check libraries (`skipLibCheck: false`) install, since three ships no declarations and this package's declarations use its types. Not on npm yet: the first release waits on the owner's npm setup (CF-506, see [releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)), so until then use it from a checkout of the repository (`bun install`, `bun run build`). Once releases start, versions before 1.0.0 are published under the `next` dist-tag.
 
 three is a **peer dependency** (`>=0.185.0 <0.190.0`): the host installs it (`bun add three`). The editor loads this package and three with dynamic `import()`s only when a document has a 3D node or asset (or on a 3D insert), so a host whose documents have no 3D never downloads three.
 
@@ -17,7 +17,7 @@ import { createRenderer } from '@canvasforge/renderer-pixi';
 import { createModel3dBridge, loadThree } from '@canvasforge/renderer-3d';
 
 const three = await loadThree(); // import('three'): a chunk of its own
-const model3d = createModel3dBridge({ three }); // { three, dracoPath?, basisPath?, limits?, onWarning? }
+const model3d = createModel3dBridge({ three }); // { three, dracoPath?, basisPath?, limits?, canvas?, canvasSizing?, onWarning?, onContextRestored? }
 const renderer = await createRenderer({ width: 1280, height: 720, assets, model3d });
 await renderer.renderAt(1234); // models are loaded and drawn before the frame is shown
 renderer.destroy(); // releases the bridge's models
@@ -33,6 +33,7 @@ model3d.destroy(); // releases the WebGL context (one bridge per renderer)
 | `basisPath` | none | Folder of the Basis transcoder (`basis_transcoder.js` / `.wasm`) for KTX2 textures. Without it KTX2 textures are refused with `decoder_missing`. |
 | `limits` | `DEFAULT_MODEL3D_LIMITS` | `maxBytes` (30 MiB), `maxTriangles` (500,000), `warnTriangles` (200,000), `maxTextureSide` (2048 px). |
 | `canvas` | `new OffscreenCanvas(1, 1)` | Canvas of the shared renderer. |
+| `canvasSizing` | `'auto'` | How the one canvas serves nodes of different sizes (`Model3dCanvasSizing`). `'shared'`: the canvas keeps the largest size among the held nodes' last draws, each node is drawn into its top-left corner (viewport and scissor) and copied into a 2D `OffscreenCanvas` of the node's own size, so the WebGL canvas is not resized per node (resizing waits for the GPU). `'fit'`: the canvas is resized to each node and handed over directly, cheaper on a software rasteriser. `'auto'` picks `'fit'` on a software rasteriser (SwiftShader, llvmpipe, WARP) and `'shared'` otherwise. |
 | `onWarning` | none | `({ nodeId, code, message })`, once per node and code: `many_triangles`, `texture_downscaled`, `clip_missing`, `compressed_texture`. |
 | `onContextRestored` | none | Called after the WebGL context comes back from a loss, so the host draws again (frames drawn meanwhile were placeholders). |
 
@@ -42,7 +43,7 @@ The result implements renderer-pixi's `Model3dBridge` (`prepare`, `draw`, `dispo
 - `info(nodeId)`: `{ state: 'loading' | 'ready' | 'error', clips, triangles, warnings, error? }` (clip names for a clip picker).
 - `errors()`: the nodes that cannot be drawn and their `Model3dError`.
 - `stats()`: `{ nodes, geometries, textures, environment, contextLost }` (`renderer.info.memory` of the shared renderer).
-- `canvas`, `renderer` (the `THREE.WebGLRenderer`) and `limits`.
+- `canvas`, `renderer` (the `THREE.WebGLRenderer`), `canvasSizing` (the sizing in force, `'auto'` resolved) and `limits`.
 
 ## Sources
 
@@ -69,8 +70,8 @@ Errors are `Model3dError`s with a `code`: `too_large`, `too_complex`, `unsupport
 
 `bun run test:browser` (project `renderer-3d`, headless Chromium with SwiftShader WebGL):
 
-- `bridge.test.ts`: a golden per primitive (and the torus in the room environment), the synthetic animated glTF of `scripts/synthetic-gltf.ts` at 0, 0.5 and 1 s (the orb right, top, left) with goldens, seek-order independence (frames identical in shuffled order), clip looping and selection, a missing clip warning, single-file glTF equal to the GLB, an OBJ with material overrides and their removal, camera and rotation (auto-spin equals the keyframed angle), aspect, every limit and error code, texture downscaling, `probe`, disposal back to zero `renderer.info.memory`, context loss and restore (with `onContextRestored`), an OBJ with a bad face index refused as `parse`, `destroy`.
-- `pixi.test.ts`: the bridge through renderer-pixi: z-order between 2D nodes, opacity, a colour filter and a blend mode on the 3D sprite, an animated glTF identical in any seek order and released when removed, a frame budget for software GL (five 3D nodes of five sizes at 640x360 next to 2D nodes, each frame timed until its GL work is done: median at most 50 ms and p95 100 ms; not run on CI, where SwiftShader on shared runners takes 0.2-8.7 s per 3D frame; the 2D frame alone takes about 13 ms on SwiftShader), and what five 3D nodes add to a 1080p frame against the same layout in 2D (16 ms per node; not run on CI). The 60 fps budget at 1080p needs a GPU and is not tested.
+- `bridge.test.ts`: a golden per primitive (and the torus in the room environment), the synthetic animated glTF of `scripts/synthetic-gltf.ts` at 0, 0.5 and 1 s (the orb right, top, left) with goldens, seek-order independence (frames identical in shuffled order), clip looping and selection, a missing clip warning, single-file glTF equal to the GLB, an OBJ with material overrides and their removal, camera and rotation (auto-spin equals the keyframed angle), aspect, every limit and error code, texture downscaling, `probe`, disposal back to zero `renderer.info.memory`, context loss and restore (with `onContextRestored`), an OBJ with a bad face index refused as `parse`, `destroy`, and canvas sizing (`'auto'` picks `'fit'` on this SwiftShader page and `'shared'` on a GPU; `'shared'` draws nodes of different sizes without resizing the canvas, pixel for pixel as `'fit'` draws them).
+- `pixi.test.ts`: the bridge through renderer-pixi: z-order between 2D nodes, opacity, a colour filter and a blend mode on the 3D sprite, an animated glTF identical in any seek order and released when removed, a frame budget for software GL (five 3D nodes of five sizes at 640x360 next to 2D nodes, each frame timed until its GL work is done: median at most 50 ms and p95 100 ms; not run on CI, where SwiftShader on shared runners takes 0.2-8.7 s per 3D frame; the 2D frame alone takes about 13 ms on SwiftShader), and what five 3D nodes add to a 1080p frame against the same layout in 2D (16 ms per node; not run on CI). The 60 fps budget at 1080p needs a GPU: `bun run bench:3d` (`tests/bench/gpu/frame-3d.bench.test.ts`) renders six animated 3D nodes plus 2D content at 1080p and gates p95 frame cost at 16 ms on hardware WebGL (only recording the numbers on software WebGL); it runs by hand on a GPU machine, not on CI, and measured p95 9.0-9.4 ms on an Apple M1 Max.
 
 Goldens (`test/goldens/*.png`) are compared by SSIM (at least 0.9) against one baseline for every platform, so differences in SwiftShader's anti-aliasing and shading precision between macOS and Linux pass while a wrong pose, colour, light or camera does not. A missing golden is written (outside CI; in CI it fails and the actual render goes to `test/__actual__/`), and `VITE_CF_UPDATE_GOLDENS=1` rewrites them. Look at regenerated PNGs before committing them.
 

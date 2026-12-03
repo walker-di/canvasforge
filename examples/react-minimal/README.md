@@ -9,4 +9,4 @@ bun run build                                  # repository root: packages, then
 bun run --cwd examples/react-minimal dev       # or: preview, after a build
 ```
 
-The example is a private workspace package and is not published. It installs the editor's peers as a host app would: `pixi.js`, `mediabunny` (video export) and `three` (3D nodes, loaded only when a document has one). MP4 export uses H.264 / AAC where the browser can encode them, else VP9 / Opus in MP4 (see `@canvasforge/video`).
+The example is a private workspace package and is not published. It installs the editor's peers as a host app would: `pixi.js`, `mediabunny` (video export) and `three` (3D nodes, loaded only when a document has one). MP4 export uses H.264, else HEVC, VP9 or AV1 (the first the browser can encode), with AAC or else Opus for sound (see `@canvasforge/video`).

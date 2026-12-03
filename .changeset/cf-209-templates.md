@@ -1,5 +1,6 @@
 ---
 '@canvasforge/core': minor
+'@canvasforge/exporter-svg': minor
 '@canvasforge/renderer-pixi': minor
 '@canvasforge/interaction': minor
 '@canvasforge/editor': minor

@@ -8,7 +8,7 @@ React bindings for the CanvasForge editor (plan section 2.11, CF-502): a stage c
 npm install @canvasforge/react@next pixi.js react react-dom
 ```
 
-ESM only, with TypeScript declarations; Node 22 or later outside the browser. Peer dependencies: `pixi.js` (`^8.23.0`), `react` (`^18.2.0 || ^19.0.0`), `react-dom` (`^18.2.0 || ^19.0.0`); optional peer: `@types/react` (same range) for TypeScript projects, since React ships no declarations. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Peer dependencies: `pixi.js` (`^8.23.0`), `react` (`^18.2.0 || ^19.0.0`), `react-dom` (`^18.2.0 || ^19.0.0`); optional peer: `@types/react` (same range) for TypeScript projects, since React ships no declarations. Not on npm yet: the first release waits on the owner's npm setup (CF-506, see [releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)), so until then use it from a checkout of the repository (`bun install`, `bun run build`). Once releases start, versions before 1.0.0 are published under the `next` dist-tag.
 
 `react` and `react-dom` (`^18.2.0 || ^19.0.0`) and `pixi.js` (`^8.23.0`) are peer dependencies. The editor's `mediabunny` and `three` peers are needed too (it loads them only for video and 3D).
 
