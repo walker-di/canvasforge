@@ -1,8 +1,7 @@
 # CF-503: the example Studio (apps/studio) on GitHub Pages, https://walker-di.github.io/canvasforge/,
 # and (CF-504) the guides and API reference under https://walker-di.github.io/canvasforge/docs/.
 # The site lives under /canvasforge, so the build sets BASE_PATH (SvelteKit paths.base, see
-# apps/studio/base-path.ts). Needs Pages enabled once in the repository settings with
-# "GitHub Actions" as the source (an owner step); until then the deploy job fails.
+# apps/studio/base-path.ts). The repository's Pages source is "GitHub Actions" (Settings > Pages).
 name: pages
 on:
   push:

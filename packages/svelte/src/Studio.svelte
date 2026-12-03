@@ -1427,8 +1427,17 @@ to undo/redo (always with `history: 'external'`).
 	}
 
 	/* Narrow: the stage on top, the panels side by side below it. The panels keep a usable height
-	   (they scroll inside); when stage and panels do not fit, the body scrolls. */
+	   (they scroll inside). The whole view (body, timeline, playback bar, scenes) scrolls as one
+	   column, so a wrapped header and an open timeline cannot squeeze the stage below its 240 px row. */
 	@container (max-width: 900px) {
+		.cf-studio__view:has(> .cf-studio__body--panels) {
+			overflow-y: auto;
+		}
+
+		.cf-studio__view > .cf-studio__body--panels {
+			flex: 0 0 auto;
+		}
+
 		.cf-studio__body--panels {
 			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 			grid-template-rows: minmax(240px, 1fr) minmax(280px, 40%);

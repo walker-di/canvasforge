@@ -43,11 +43,11 @@ Never run `changeset version`, `changeset publish` or `npm publish` by hand.
 
 Nothing is published until all of this is done.
 
-1. **npm organisation.** On npmjs.com, create the organisation `canvasforge` (the `@canvasforge` scope; plan D3 found it free) with an account that has two-factor authentication on.
+1. **npm organisation.** Done (2026-12-03): the organisation `canvasforge` (the `@canvasforge` scope, free plan for public packages) exists on npmjs.com.
 2. **npm credentials** for the workflow. Either:
    - **An automation token** (simplest for the first release): create a granular access token on npmjs.com with read and write access to the `@canvasforge` scope (packages and the organisation), a short expiry, and save it as the repository secret `NPM_TOKEN` (Settings → Secrets and variables → Actions → New repository secret).
    - **Trusted publishing** (no long-lived token; recommended once the packages exist, because npm attaches a trusted publisher to an existing package): for each of the 13 packages, on npmjs.com → package → Settings → Trusted publishing, add GitHub Actions with organisation `walker-di`, repository `canvasforge` and workflow `release.yml` (no environment). Then set the repository variable `NPM_TRUSTED_PUBLISHING=true` (Settings → Secrets and variables → Actions → Variables), delete the `NPM_TOKEN` secret, and optionally set each package's publishing access to "Require two-factor authentication and disallow tokens". The workflow's `id-token: write` permission and Node 24 (npm 11.5.1 or later) are already in place.
-3. **Let Actions open pull requests.** Settings → Actions → General → Workflow permissions: tick "Allow GitHub Actions to create and approve pull requests" (the workflow sets its own job permissions, so the default can stay read-only). Without it the version step fails with "GitHub Actions is not permitted to create or approve pull requests".
+3. **Let Actions open pull requests.** Done (2026-12-03). Settings → Actions → General → Workflow permissions: "Allow GitHub Actions to create and approve pull requests" (the workflow sets its own job permissions, so the default can stay read-only). Without it the version step fails with "GitHub Actions is not permitted to create or approve pull requests".
 4. **Turn the workflow on:** set the repository variable `RELEASE_ENABLED=true`. The next push to `main` (or Actions → release → Run workflow with the branch `main`; any other branch is skipped) opens the "chore: version packages" pull request.
 
 Pull requests that the workflow opens with `GITHUB_TOKEN` do not start other workflows, so `ci.yml` does not run on the version pull request by itself. Its changes are versions, CHANGELOGs and `bun.lock`; to see CI on it anyway, close and reopen it, or push an empty commit to its branch.
@@ -104,4 +104,4 @@ Left before the first 0.x release, all **Owner**: steps 1–4 of the one-time se
 
 Left before 1.0.0, the open boxes of plan section 5 (`bun run release:prepare-1.0 --check` lists them from the plan):
 
-- **Owner**: RNF-01 measured on two reference machines (an M1 Air and a mid-range Windows laptop) and recorded; GitHub Pages enabled with "GitHub Actions" as the source, so the Studio goes live (CF-503); optionally a CI runner with a GPU, so CF-308's 1080p frame budget (`bun run bench:3d`, verified on an M1 Max; CF-308 is done and this is no section 5 box) becomes a continuous gate; the first publish with provenance (CF-506), which can be the 1.0 release itself.
+- **Owner**: RNF-01 measured on two reference machines (an M1 Air and a mid-range Windows laptop) and recorded; optionally a CI runner with a GPU, so CF-308's 1080p frame budget (`bun run bench:3d`, verified on an M1 Max; CF-308 is done and this is no section 5 box) becomes a continuous gate; the first publish with provenance (CF-506), which can be the 1.0 release itself.

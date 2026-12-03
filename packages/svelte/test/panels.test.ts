@@ -881,6 +881,24 @@ describe('Studio layout at narrow widths', () => {
 		});
 	}
 
+	for (const [width, height] of [
+		[557, 600],
+		[375, 640]
+	] as const) {
+		it(`keeps the stage 240 px tall with the timeline open at ${width}×${height} (the view scrolls)`, async () => {
+			host.style.width = `${width}px`;
+			host.style.height = `${height}px`;
+			await renderStudio(editingScenes(), { timelineOpen: true });
+			const view = host.querySelector<HTMLElement>('.cf-studio__view')!;
+			const stage = host.querySelector<HTMLElement>('.cf-studio__main')!;
+			expect(stage.getBoundingClientRect().height).toBeGreaterThanOrEqual(240);
+			expect(getComputedStyle(view).overflowY).toBe('auto');
+			expect(view.scrollHeight).toBeGreaterThan(view.clientHeight);
+			const footer = host.querySelector<HTMLElement>('.cf-studio__footer')!;
+			expect(footer.getBoundingClientRect().top).toBeGreaterThanOrEqual(host.querySelector<HTMLElement>('.cf-studio__body')!.getBoundingClientRect().bottom - 1);
+		});
+	}
+
 	it('a stage selection scrolls only the tree, never the Studio body (phone width)', async () => {
 		host.style.width = '375px';
 		host.style.height = '700px';
