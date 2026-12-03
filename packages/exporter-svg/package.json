@@ -1,6 +1,6 @@
 {
   "name": "@canvasforge/exporter-svg",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "CanvasForge SVG export and OpenType text measurement (no browser required).",
   "keywords": [
     "canvasforge",

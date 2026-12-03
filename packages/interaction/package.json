@@ -1,6 +1,6 @@
 {
   "name": "@canvasforge/interaction",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "CanvasForge direct manipulation: hit testing, selection, transform handles, marquee, grouping, smart guides and keyboard commands over a DOM overlay.",
   "keywords": [
     "canvasforge",
