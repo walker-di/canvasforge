@@ -86,8 +86,9 @@ export interface HyperframesEngineOptions {
 	onPerf?: (perf: EnginePerf) => void;
 	/**
 	 * Chrome capture workers per video render (default: the producer's automatic sizing). Producer 0.9.107 sizes
-	 * workers from the CPU count and a capture-cost estimate of the composition, and pins a WebGL frame-source
-	 * project like a CanvasForge export to one worker; a number here is passed as the render's `workers`.
+	 * workers from the CPU count and a capture-cost estimate; on a 4-vCPU host it picks one worker for a CanvasForge
+	 * export (`boundBy: contention`), and 2-4 explicit workers rendered no faster there (each frame is a CPU-bound
+	 * SwiftShader draw). A number here is passed as the render's `workers`, for hosts with more cores.
 	 */
 	workers?: number;
 }

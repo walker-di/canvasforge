@@ -26,6 +26,9 @@ The image is `node:22-bookworm-slim` with Debian's FFmpeg, the libraries Chrome'
 | `PORT` | `8080` | |
 | `HOST` | `0.0.0.0` | |
 | `WORK_DIR` | `<tmpdir>/canvasforge-render` | Where each render gets its own `.cf-render-*` folder, always deleted afterwards. |
+| `WARM_BROWSER_MS` | `30000` | How long the server keeps its headless browser after a still, so stills in quick succession skip the browser start. `0` starts a browser per still. A warm browser is one Chrome process tree owned by the server; it is closed when the time passes or the server stops. |
+| `RENDER_WORKERS` | the producer's sizing | Chrome capture workers per video render. |
+| `LOG_RENDER_PERF` | off | `1` logs one `canvasforge render <id> perf {...}` line per job on stderr: milliseconds per step and the producer's stage times. |
 
 ## The HTTP API
 
