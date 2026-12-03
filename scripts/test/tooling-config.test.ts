@@ -22,8 +22,8 @@ describe('changesets config', () => {
 
 	test('no changeset mixes an ignored package with released ones (changeset version refuses such a file)', async () => {
 		const ignored = new Set((await json('.changeset/config.json')).ignore as string[]);
+		// Right after a Version Packages merge there are none; that is the normal released state.
 		const files = (await readdir(join(REPO_ROOT, '.changeset'))).filter((name) => name.endsWith('.md') && name !== 'README.md');
-		expect(files.length).toBeGreaterThan(0);
 		for (const name of files) {
 			const text = await readFile(join(REPO_ROOT, '.changeset', name), 'utf8');
 			const front = /^---\n([\s\S]*?)\n---/u.exec(text)?.[1] ?? '';
@@ -34,9 +34,14 @@ describe('changesets config', () => {
 		}
 	});
 
-	test('core and renderer-pixi are at 0.1.0', async () => {
-		expect((await json('packages/core/package.json')).version).toBe('0.1.0');
-		expect((await json('packages/renderer-pixi/package.json')).version).toBe('0.1.0');
+	test('core and renderer-pixi carry a release version (0.1.0 or later; Changesets bumps them)', async () => {
+		for (const name of ['core', 'renderer-pixi']) {
+			const version = String((await json(`packages/${name}/package.json`)).version);
+			const match = /^(\d+)\.(\d+)\.(\d+)(?:-[\w.]+)?$/u.exec(version);
+			expect(match, `${name}@${version}`).not.toBeNull();
+			const [major, minor] = [Number(match![1]), Number(match![2])];
+			expect(major > 0 || minor >= 1, `${name}@${version}`).toBe(true);
+		}
 	});
 });
 
