@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SYNTHETIC_CLIPS, buildSyntheticGlb, buildSyntheticGltfText } from '../../../scripts/synthetic-gltf.js';
 import { Model3dError, type Model3dWarning } from '../src/index.js';
+import { isSoftwareRasterizer } from '../src/bridge.js';
 import { centroid, cleanupBridges, context, coverage, drawPixels, expectGolden, makeBridge, maxDifference, model, modelAsset, ssim } from './helpers.js';
 
 afterEach(cleanupBridges);
@@ -242,6 +243,71 @@ describe('limits and errors (CF-308)', () => {
 		const probe = await bridge.probe(glb, { name: 'gem.glb' });
 		expect(probe).toMatchObject({ format: 'glb', clips: [...SYNTHETIC_CLIPS], triangles: 24 });
 		await expect(bridge.probe(utf8('nope'), { name: 'x.txt' })).rejects.toMatchObject({ code: 'unsupported' });
+	});
+});
+
+describe('canvas sizing (CF-308 1080p frame budget)', () => {
+	// Resizing the shared WebGL canvas waits for the GPU (about 2 ms each on an M1 Max), so with one resize
+	// per node of another size, six 3D nodes of six sizes cost about 11 ms of a 16 ms frame. On a GPU the
+	// canvas now keeps the largest node's size and each frame is copied out at the node's own size.
+	const sized = [
+		{ id: 'cube', side: 120, shape: 'cube' },
+		{ id: 'torus', side: 72, shape: 'torus' },
+		{ id: 'crystal', side: 96, shape: 'crystal' },
+		{ id: 'mockup', side: 56, shape: 'mockup' }
+	] as const;
+
+	async function prepared(canvasSizing: 'shared' | 'fit') {
+		const bridge = makeBridge({ canvasSizing });
+		const ctx = context({ gem: glb });
+		for (const { id, side, shape } of sized) await bridge.prepare(model(id, { width: side, height: side, source: { kind: 'primitive', shape }, rotX: 20, autoSpin: { axis: 'y', degPerSec: 90 }, environment: id === 'torus' ? 'room' : 'none' }), undefined, ctx);
+		await bridge.prepare(model('gem', { width: 88, height: 64, source: { kind: 'asset', assetId: 'gem' }, environment: 'room' }), modelAsset('gem'), ctx);
+		return bridge;
+	}
+
+	it('picks fit on a software rasteriser (this SwiftShader page) and shared on a GPU', () => {
+		const bridge = makeBridge();
+		expect(isSoftwareRasterizer(bridge.renderer.getContext())).toBe(true);
+		expect(bridge.canvasSizing).toBe('fit');
+		const fake = (renderer: string, unmasked?: string) =>
+			({
+				RENDERER: 0x1f01,
+				getParameter: (name: number) => (name === 0x1f01 ? renderer : unmasked),
+				getExtension: (name: string) => (name === 'WEBGL_debug_renderer_info' && unmasked !== undefined ? { UNMASKED_RENDERER_WEBGL: 0x9246 } : null)
+			}) as unknown as WebGL2RenderingContext;
+		expect(isSoftwareRasterizer(fake('WebKit WebGL', 'ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Max, Unspecified Version)'))).toBe(false);
+		expect(isSoftwareRasterizer(fake('WebKit WebGL', 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)'))).toBe(true);
+		expect(isSoftwareRasterizer(fake('llvmpipe (LLVM 15.0.7, 256 bits)'))).toBe(true);
+		expect(isSoftwareRasterizer(fake('Mesa Intel(R) UHD Graphics 620'))).toBe(false);
+		// Masked and no debug extension: unknown counts as hardware.
+		expect(isSoftwareRasterizer(fake('WebKit WebGL'))).toBe(false);
+	});
+
+	it('shared: nodes of different sizes draw without resizing the canvas, pixel for pixel as fit draws them', async () => {
+		const fit = await prepared('fit');
+		const shared = await prepared('shared');
+		expect(shared.canvasSizing).toBe('shared');
+		const nodes = [...sized.map(({ id, side }) => ({ id, width: side, height: side })), { id: 'gem', width: 88, height: 64 }];
+		const setSize = vi.spyOn(shared.renderer, 'setSize');
+		for (const [frame, ms] of [0, 250, 900].entries()) {
+			for (const { id, width, height } of nodes) {
+				const expected = drawPixels(fit, id, ms, width, height);
+				const actual = drawPixels(shared, id, ms, width, height);
+				expect([actual.width, actual.height], id).toEqual([width, height]);
+				expect(coverage(actual), id).toBeGreaterThan(100);
+				expect(maxDifference(actual, expected), `${id} at ${ms} ms`).toBeLessThanOrEqual(1);
+			}
+			// The canvas grows while the first frame meets bigger nodes, then never changes size again.
+			if (frame === 0) setSize.mockClear();
+		}
+		expect(setSize).not.toHaveBeenCalled();
+		expect([shared.canvas.width, shared.canvas.height]).toEqual([120, 120]);
+		// The largest node gone, the canvas shrinks to the largest held one on the next draw.
+		shared.dispose('cube');
+		drawPixels(shared, 'torus', 0, 72, 72);
+		expect([shared.canvas.width, shared.canvas.height]).toEqual([96, 96]);
+		for (const { id } of nodes) shared.dispose(id);
+		expect(shared.stats()).toEqual({ nodes: 0, geometries: 0, textures: 0, environment: false, contextLost: false });
 	});
 });
 

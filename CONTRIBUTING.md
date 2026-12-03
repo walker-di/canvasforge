@@ -80,7 +80,7 @@ bunx vitest run --project renderer-pixi packages/renderer-pixi/test/render.test.
 
 The first run needs a browser: `bunx playwright install chromium`.
 
-The stress and KPI benches (`bun run bench:editor`, `bench:svg`, `bench:server`, `bench:report`) are heavier still and are not part of `test:all`; they run weekly in `.github/workflows/stress.yml`. See [tests/bench/README.md](tests/bench/README.md) for what each measures, its gate, and how to run the server benches locally or against the container.
+The stress and KPI benches (`bun run bench:editor`, `bench:svg`, `bench:server`, `bench:report`) are heavier still and are not part of `test:all`; they run weekly in `.github/workflows/stress.yml`. `bun run bench:3d` (CF-308's 1080p frame budget with 3D nodes) needs a GPU and runs by hand only. See [tests/bench/README.md](tests/bench/README.md) for what each measures, its gate, and how to run the server benches locally or against the container.
 
 ## Golden images
 

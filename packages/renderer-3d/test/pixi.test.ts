@@ -236,7 +236,8 @@ declare const __CF_CI__: boolean;
 /**
  * Median frame budget on software GL (SwiftShader, which every browser test uses): one 30 fps frame,
  * with headroom for a machine shared with other work (measured 27-41 ms locally), and the p95 bound.
- * Both 3D perf tests are skipped on CI (see there). The 60 fps budget (16 ms) of several 3D nodes at 1080p needs a GPU (plan CF-308: left open).
+ * Both 3D perf tests are skipped on CI (see there). The 60 fps budget (16 ms) of several 3D nodes at 1080p needs a GPU:
+ * `bun run bench:3d` (tests/bench/gpu/frame-3d.bench.test.ts) gates it on hardware WebGL.
  */
 const SOFTWARE_FRAME_BUDGET_MS = 50;
 const SOFTWARE_FRAME_P95_MS = 100;

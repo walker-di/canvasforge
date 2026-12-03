@@ -35,3 +35,16 @@ describe('bench-editor project', () => {
 		expect(allowed(join(tmpdir(), 'cf-bench-unrelated/secret.txt'))).toBe(false);
 	});
 });
+
+describe('bench-3d project (CF-308 frame budget)', () => {
+	it('asks Chromium for hardware WebGL per platform, and SwiftShader only when told to', async () => {
+		vi.resetModules();
+		const { gpuLaunchArgs } = await import('../vitest.config.js');
+		expect(gpuLaunchArgs('darwin', undefined)).toEqual(expect.arrayContaining(['--use-angle=metal', '--enable-gpu', '--ignore-gpu-blocklist']));
+		expect(gpuLaunchArgs('win32', undefined)).toContain('--use-angle=d3d11');
+		expect(gpuLaunchArgs('linux', undefined).some((arg) => arg.startsWith('--use-angle='))).toBe(false);
+		for (const platform of ['darwin', 'win32', 'linux'] as const) expect(gpuLaunchArgs(platform, undefined)).not.toContain('--use-angle=swiftshader');
+		expect(gpuLaunchArgs('darwin', 'software')).toEqual(expect.arrayContaining(['--use-angle=swiftshader', '--enable-unsafe-swiftshader']));
+		expect(gpuLaunchArgs('darwin', 'software')).not.toContain('--use-angle=metal');
+	});
+});

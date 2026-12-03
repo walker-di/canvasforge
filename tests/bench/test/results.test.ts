@@ -5,6 +5,7 @@ import { parseDocument, type Node } from '@canvasforge/core';
 import { demoDocument } from '../../../apps/studio/src/lib/demo.js';
 import {
 	EXPECTED_BENCHES,
+	FRAME_3D_BUDGET_MS,
 	HEAP_GC_TOLERANCE,
 	HEAP_TOLERANCE,
 	RETAINED_EDITORS_MAX,
@@ -26,11 +27,12 @@ import {
 	percentile,
 	renderMarkdown,
 	staysAtMost,
+	softwareGl,
 	stillAlive,
 	svgPageMetric,
 	type BenchRecord
 } from '../results.js';
-import { BENCH_IMAGE_ASSET, BENCH_VIDEO_ASSETS, S6, S6_NODE_KINDS, firstMs, onlyScenes, s6Document, scaledDocument, stressDocument } from '../scenes.js';
+import { BENCH_GLB_ASSET, BENCH_IMAGE_ASSET, BENCH_OBJ_ASSET, BENCH_VIDEO_ASSETS, FRAME_3D, S6, S6_NODE_KINDS, firstMs, frame3dDocument, onlyScenes, s6Document, scaledDocument, stressDocument } from '../scenes.js';
 
 const walk = (nodes: readonly Node[]): Node[] => nodes.flatMap((node) => (node.type === 'group' ? [node, ...walk(node.children)] : [node]));
 
@@ -219,6 +221,42 @@ describe('bench documents', () => {
 		expect(parseDocument(s6Video).ok).toBe(true);
 		expect(Object.keys(s6Video.assets).sort()).toEqual(['bench-inter-400', BENCH_IMAGE_ASSET].sort());
 		expect(s6Video.assets['bench-inter-400']?.mime).toBe('font/woff');
+	});
+
+	it('3D frame budget (CF-308): six animated 3D nodes (GLB, OBJ, four primitives) with 2D content on a valid 1080p scene', () => {
+		const doc = frame3dDocument();
+		expect(parseDocument(doc).ok).toBe(true);
+		expect([doc.width, doc.height]).toEqual([1920, 1080]);
+		const nodes = doc.scenes[0]!.layers.flatMap((layer) => walk(layer.children));
+		const models = nodes.filter((node) => node.type === 'model3d');
+		expect(models).toHaveLength(FRAME_3D.models);
+		const sources = models.map((node) => (node.source.kind === 'asset' ? node.source.assetId : node.source.shape));
+		expect(sources).toEqual([BENCH_GLB_ASSET, BENCH_OBJ_ASSET, 'cube', 'torus', 'crystal', 'mockup']);
+		expect(models.filter((node) => node.environment === 'room').length).toBeGreaterThanOrEqual(4);
+		// Every 3D node changes every frame: a keyframed turn, and a spin on all but the GLB (which plays its clip).
+		expect(models.every((node) => typeof node.rotY === 'object')).toBe(true);
+		expect(models.every((node) => Math.min(node.width, node.height) >= 300)).toBe(true);
+		expect(nodes.filter((node) => node.type === 'shape')).toHaveLength(FRAME_3D.shapes + 1);
+		expect(nodes.some((node) => node.type === 'text') && nodes.some((node) => node.type === 'image')).toBe(true);
+	});
+
+	it('tells software WebGL from a GPU by the unmasked renderer string', () => {
+		expect(FRAME_3D_BUDGET_MS).toBe(16);
+		for (const software of [
+			'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)',
+			'Google SwiftShader',
+			'llvmpipe (LLVM 15.0.7, 256 bits)',
+			'ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11 vs_5_0 ps_5_0, D3D11)',
+			'',
+			'unknown'
+		])
+			expect(softwareGl(software), software).toBe(true);
+		for (const gpu of [
+			'ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Max, Unspecified Version)',
+			'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)',
+			'Mesa Intel(R) UHD Graphics 620 (KBL GT2)'
+		])
+			expect(softwareGl(gpu), gpu).toBe(false);
 	});
 
 	it('stress: text, picture, video and a 3D node in one valid scene', () => {

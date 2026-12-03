@@ -14,6 +14,21 @@ export const VIDEO_FACTOR_CPU_TARGET = 4;
 export const VIDEO_FACTOR_GPU_TARGET = 1.5;
 /** RNF-01: the editor holds 60 FPS (S6 scene). Reported: CI draws with SwiftShader, not a reference machine. */
 export const FPS_TARGET = 60;
+/**
+ * CF-308: the 60 FPS frame budget (ms) of a 1080p stage with several 3D nodes, on hardware WebGL. Hard on a
+ * GPU (`bun run bench:3d`): the 95th percentile frame cost, GPU work included, at most this. Not gated on
+ * software WebGL (see {@link softwareGl}), where the 2D frame alone is over 33 ms at 1080p.
+ */
+export const FRAME_3D_BUDGET_MS = 16;
+/**
+ * Whether an unmasked WebGL renderer string (`WEBGL_debug_renderer_info`) names a software rasteriser:
+ * SwiftShader (Chromium's default in headless and CI), Mesa llvmpipe / softpipe, or Windows' Basic Render
+ * Driver (WARP). An empty or unknown string counts as software, so the GPU gate never runs on a guess.
+ */
+export function softwareGl(renderer: string): boolean {
+	if (renderer.trim() === '' || renderer === 'unknown') return true;
+	return /swiftshader|llvmpipe|softpipe|software|basic render driver|microsoft basic|warp/i.test(renderer);
+}
 /** Mount / destroy stress: the mean JS heap of the last 10 cycles may exceed the mean of cycles 10 to 20 by at most this share. */
 export const HEAP_TOLERANCE = 0.1;
 /**

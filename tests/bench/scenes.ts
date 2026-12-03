@@ -227,6 +227,119 @@ export function stressDocument(videoDurationMs = 1000): CFDocument {
 	};
 }
 
+/** Asset ids of the 3D frame-budget document's models: the synthetic animated GLB and an OBJ pyramid. */
+export const BENCH_GLB_ASSET = 'bench-gem-glb';
+export const BENCH_OBJ_ASSET = 'bench-pyramid-obj';
+
+/** CF-308's 1080p 3D frame budget: a 1920 x 1080 stage with six 3D nodes and 2D content. */
+export const FRAME_3D = { width: 1920, height: 1080, fps: 30, durationMs: 10_000, models: 6, shapes: 24 } as const;
+
+/**
+ * The 3D frame-budget document (CF-308): one 1920 x 1080 scene with six model3d nodes of 300 to 420 px
+ * (the synthetic animated GLB playing its first clip, an OBJ pyramid with a material override, and the
+ * four primitives cube, torus, crystal and phone mockup spinning), four of them lit by the room
+ * environment as the Studio inserts them and two by plain lights, over a full-stage background, a
+ * picture, an Inter title and {@link FRAME_3D.shapes} moving shapes. Every 3D node and every shape
+ * changes every frame, so the renderer redraws every 3D node on each playback frame.
+ */
+export function frame3dDocument(): CFDocument {
+	const { width, height, durationMs } = FRAME_3D;
+	const spin = (degPerSec: number, axis: 'x' | 'y' | 'z' = 'y'): Model3dNode['autoSpin'] => ({ axis, degPerSec });
+	const model = (id: string, x: number, y: number, side: number, source: Model3dNode['source'], extra: Partial<Model3dNode> = {}): Model3dNode => ({
+		id,
+		type: 'model3d',
+		visible: true,
+		locked: false,
+		opacity: 1,
+		transform: at(x, y),
+		width: side,
+		height: side,
+		source,
+		rotX: 15,
+		rotY: { keyframes: [{ atMs: 0, value: 0 }, { atMs: durationMs, value: 360 }] },
+		rotZ: 0,
+		camera: { fov: 35, distance: 4 },
+		environment: 'room',
+		...extra
+	});
+	const models: Model3dNode[] = [
+		model('gem', 330, 300, 420, { kind: 'asset', assetId: BENCH_GLB_ASSET }),
+		model('pyramid', 960, 300, 360, { kind: 'asset', assetId: BENCH_OBJ_ASSET }, { material: { color: '#ff5a36', roughness: 0.4 }, autoSpin: spin(45) }),
+		model('cube', 1590, 300, 380, { kind: 'primitive', shape: 'cube' }, { autoSpin: spin(90), environment: 'none' }),
+		model('torus', 330, 790, 380, { kind: 'primitive', shape: 'torus' }, { autoSpin: spin(120, 'x') }),
+		model('crystal', 960, 790, 300, { kind: 'primitive', shape: 'crystal' }, { autoSpin: spin(60), environment: 'none' }),
+		model('mockup', 1590, 790, 400, { kind: 'primitive', shape: 'mockup' }, { autoSpin: spin(30) })
+	];
+	const shapes: Node[] = Array.from({ length: FRAME_3D.shapes }, (_, i): Node => {
+		const x0 = 80 + (i % 12) * 160;
+		const y0 = i < 12 ? 560 : 1020;
+		const size = 40 + (i % 4) * 10;
+		return {
+			id: `shape-${i}`,
+			type: 'shape',
+			shape: i % 2 === 0 ? 'rect' : 'ellipse',
+			visible: true,
+			locked: false,
+			opacity: 0.85,
+			transform: at({ keyframes: [{ atMs: 0, value: x0 }, { atMs: durationMs, value: x0 + 80 }] }, y0, { keyframes: [{ atMs: 0, value: 0 }, { atMs: durationMs, value: 180 }] }),
+			width: size,
+			height: size,
+			...(i % 2 === 0 ? { cornerRadius: 6 } : {}),
+			fill: PALETTE[i % PALETTE.length]!
+		};
+	});
+	const children: Node[] = [
+		{
+			id: 'backdrop',
+			type: 'shape',
+			shape: 'rect',
+			visible: true,
+			locked: false,
+			opacity: 1,
+			transform: at(width / 2, height / 2),
+			width,
+			height,
+			fill: { type: 'linear', angle: 90, stops: [{ offset: 0, color: '#14213d' }, { offset: 1, color: '#3a0ca3' }] }
+		},
+		{ id: 'picture', type: 'image', visible: true, locked: false, opacity: 1, transform: at(width / 2, 560), assetId: BENCH_IMAGE_ASSET, width: 240, height: 150, fit: 'cover' },
+		{
+			id: 'title',
+			type: 'text',
+			visible: true,
+			locked: false,
+			opacity: 1,
+			transform: at(width / 2, 60),
+			width: 1200,
+			autoHeight: true,
+			text: 'Six 3D nodes at 1080p',
+			runs: [],
+			paragraph: { align: 'center', lineHeight: 1.2 },
+			base: { fontFamily: BENCH_FONT_FAMILY, fontSize: 56, fontWeight: 400, italic: false, fill: '#ffffff', letterSpacing: 0 }
+		},
+		...shapes,
+		...models
+	];
+	return {
+		schemaVersion: '1.0',
+		id: 'bench-frame-3d',
+		title: '3D frame budget',
+		width,
+		height,
+		fps: FRAME_3D.fps,
+		background: '#000000',
+		fonts: [{ family: BENCH_FONT_FAMILY, weight: 400, style: 'normal', assetId: BENCH_FONT_ASSET }],
+		assets: {
+			[BENCH_FONT_ASSET]: fontAsset('woff2'),
+			[BENCH_IMAGE_ASSET]: { id: BENCH_IMAGE_ASSET, kind: 'image', src: 'asset:picture.png', mime: 'image/png', width: 480, height: 300 },
+			[BENCH_GLB_ASSET]: { id: BENCH_GLB_ASSET, kind: 'model3d', src: 'asset:gem.glb', mime: 'model/gltf-binary' },
+			[BENCH_OBJ_ASSET]: { id: BENCH_OBJ_ASSET, kind: 'model3d', src: 'asset:pyramid.obj', mime: 'model/obj' }
+		},
+		variables: {},
+		scenes: [{ id: 'frame-3d', name: '3D frame budget', durationMs, layers: [{ id: 'content', name: 'Content', visible: true, locked: false, opacity: 1, children }] }],
+		audioTracks: []
+	};
+}
+
 /** Asset ids the scenes' JSON mentions, plus every font asset of the document. */
 function mentionedAssets(doc: CFDocument, scenes: readonly Scene[]): Set<string> {
 	const text = JSON.stringify(scenes);

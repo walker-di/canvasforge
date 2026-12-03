@@ -6,6 +6,9 @@
  * - `bench-editor`: Chromium (SwiftShader WebGL, `--expose-gc`): 100 editor mount / destroy cycles with a
  *   text, picture, video and 3D scene (heap after a forced GC, WebGL objects, renderer textures) and the
  *   S6 editor FPS scene (500 mixed nodes and two 1080p videos).
+ * - `bench-3d`: Chromium with hardware WebGL when the machine has a GPU (ANGLE on Metal on macOS, D3D11 on
+ *   Windows, the default backend elsewhere): CF-308's 1080p frame budget of six 3D nodes with 2D content,
+ *   a hard gate (p95 <= 16 ms) only when the WebGL renderer is not a software rasteriser.
  * - `bench-svg`: the SVG fast path in Node, the hard gate (< 50 ms per page).
  * - `bench-server`: `@canvasforge/render-server` warm 1080p still, the 10 s 1080p30 video render factor and
  *   50 sequential jobs (no leftover Chrome / FFmpeg or zombies, RSS flat), against the container over
@@ -32,6 +35,19 @@ const out = JSON.stringify(relative(ROOT, OUT).split('\\').join('/'));
  * repository (as it may for the Node benches).
  */
 const editorServer = { fs: { allow: [ROOT, OUT] } };
+
+/**
+ * Chromium flags of `bench-3d`: hardware WebGL where there is a GPU. Headless Chromium picks SwiftShader
+ * unless told otherwise; ANGLE on Metal (macOS) or D3D11 (Windows) reaches the GPU in headless mode too.
+ * `CF_BENCH_3D_GL=software` forces SwiftShader (to check the bench's software path); a machine without a
+ * usable GPU falls back to SwiftShader by itself, and the bench then records the numbers without the gate.
+ */
+export function gpuLaunchArgs(platform: NodeJS.Platform = process.platform, gl = process.env.CF_BENCH_3D_GL): string[] {
+	const keepPace = ['--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'];
+	if (gl === 'software') return ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', ...keepPace];
+	const angle = platform === 'darwin' ? ['--use-angle=metal'] : platform === 'win32' ? ['--use-angle=d3d11'] : [];
+	return [...angle, '--enable-gpu', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader', ...keepPace];
+}
 
 export default defineConfig({
 	root: ROOT,
@@ -76,6 +92,26 @@ export default defineConfig({
 								]
 							}
 						}),
+						instances: [{ browser: 'chromium' }],
+						viewport: { width: 1280, height: 800 }
+					}
+				}
+			},
+			{
+				resolve: { alias },
+				server: editorServer,
+				define: { __CF_BENCH_OUT__: out },
+				test: {
+					name: 'bench-3d',
+					root: ROOT,
+					include: ['tests/bench/gpu/**/*.bench.test.ts'],
+					fileParallelism: false,
+					testTimeout: 10 * 60_000,
+					hookTimeout: 5 * 60_000,
+					browser: {
+						enabled: true,
+						headless: true,
+						provider: playwright({ launchOptions: { args: gpuLaunchArgs() } }),
 						instances: [{ browser: 'chromium' }],
 						viewport: { width: 1280, height: 800 }
 					}

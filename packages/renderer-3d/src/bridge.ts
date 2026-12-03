@@ -1,7 +1,8 @@
 // The 3D bridge (CF-308, plan section 2.4 and D18 phase 1): one THREE.WebGLRenderer on an
 // OffscreenCanvas draws every model3d node of a renderer-pixi renderer, each frame handed over as an
-// ImageBitmap (`OffscreenCanvas.transferToImageBitmap`, no read-back to the CPU) that the Pixi
-// renderer uploads into the node's texture source.
+// ImageBitmap (`OffscreenCanvas.transferToImageBitmap`, no read-back to the CPU; on a GPU copied first
+// into a 2D OffscreenCanvas of the node's size, see `Model3dCanvasSizing`) that the Pixi renderer
+// uploads into the node's texture source.
 import { model3dClipSeconds, model3dRotation, type AssetRef, type Model3dNode, type Model3dRotation } from '@canvasforge/core';
 import type { Model3dBridge, Model3dDrawSize, Model3dPrepareContext } from '@canvasforge/renderer-pixi';
 import type * as Three from 'three';
@@ -31,6 +32,11 @@ export interface Model3dBridgeOptions {
 	limits?: Partial<Model3dLimits>;
 	/** Canvas the shared renderer draws into. Default a new `OffscreenCanvas(1, 1)`. */
 	canvas?: OffscreenCanvas;
+	/**
+	 * How the shared canvas follows nodes of different sizes ({@link Model3dCanvasSizing}). Default
+	 * `'auto'`: `'fit'` on a software rasteriser (SwiftShader, llvmpipe, WARP), else `'shared'`.
+	 */
+	canvasSizing?: 'auto' | Model3dCanvasSizing;
 	/** Called once per node and code for each warning (too many triangles, a downscaled texture, a missing clip). */
 	onWarning?: (warning: Model3dWarning & { nodeId: string }) => void;
 	/**
@@ -40,6 +46,33 @@ export interface Model3dBridgeOptions {
 	 * its `requestRender`).
 	 */
 	onContextRestored?: () => void;
+}
+
+/**
+ * How the bridge's one canvas serves nodes of different sizes (CF-308 1080p frame budget):
+ *
+ * - `'shared'`: the canvas keeps the largest size among the held nodes' last draws; each node is drawn
+ *   into its top-left corner (viewport and scissor) and copied into a 2D `OffscreenCanvas` of the node's
+ *   own size, whose bitmap is handed over. Resizing a WebGL canvas waits for the GPU (about 2 ms on an
+ *   M1 Max), so resizing it per node made six 3D nodes of six sizes cost about 11 ms a frame; shared,
+ *   they cost about 5 ms with the GPU work.
+ * - `'fit'`: the canvas is resized to each node's size and handed over directly. Cheaper on a software
+ *   rasteriser, where copying a corner of a large multisampled canvas costs its whole area.
+ */
+export type Model3dCanvasSizing = 'shared' | 'fit';
+
+/**
+ * Whether WebGL context `gl` draws on a software rasteriser (SwiftShader, Mesa llvmpipe / softpipe,
+ * Windows' Basic Render Driver): `RENDERER` first, then the unmasked name of `WEBGL_debug_renderer_info`
+ * where the browser masks `RENDERER` (Chromium, Safari). An unknown name counts as hardware.
+ */
+export function isSoftwareRasterizer(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
+	const software = (name: unknown): boolean => typeof name === 'string' && /swiftshader|llvmpipe|softpipe|basic render driver/iu.test(name);
+	const plain = gl.getParameter(gl.RENDERER) as unknown;
+	if (software(plain)) return true;
+	if (typeof plain === 'string' && plain !== 'WebKit WebGL') return false;
+	const debug = gl.getExtension('WEBGL_debug_renderer_info');
+	return debug ? software(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : false;
 }
 
 /** What {@link Model3dBridgeApi.info} knows about a prepared node. */
@@ -79,6 +112,8 @@ export interface Model3dBridgeApi extends Model3dBridge {
 	readonly canvas: OffscreenCanvas;
 	/** The shared Three renderer (tests and diagnostics). */
 	readonly renderer: Three.WebGLRenderer;
+	/** How the canvas serves nodes of different sizes, `'auto'` resolved ({@link Model3dCanvasSizing}). */
+	readonly canvasSizing: Model3dCanvasSizing;
 	/** The limits in force. */
 	readonly limits: Readonly<Model3dLimits>;
 	/**
@@ -140,6 +175,11 @@ interface NodeModel {
 	/** Material override applied last (JSON), so unchanged overrides cost nothing per frame. */
 	appliedMaterial: string;
 	warned: Set<string>;
+	/** Pixel size of the node's last draw (`'shared'` sizing: the canvas holds the largest). */
+	drawnWidth: number;
+	drawnHeight: number;
+	/** `'shared'` sizing: the 2D canvas of the node's own size its frames are copied into. */
+	crop?: { canvas: OffscreenCanvas; context: OffscreenCanvasRenderingContext2D };
 }
 
 interface MaterialOriginal {
@@ -233,7 +273,8 @@ function finitePositions(root: Three.Object3D): boolean {
  * Create the 3D bridge of renderer-pixi (`RendererOptions.model3d`,
  * `Renderer.setModel3dBridge`): one shared `THREE.WebGLRenderer` on an
  * `OffscreenCanvas` (alpha, antialias, pixel ratio 1) for every model3d node
- * of one Pixi renderer, resized per frame to the size the renderer asks for.
+ * of one Pixi renderer, sized per {@link Model3dCanvasSizing} (on a GPU it keeps the largest node's
+ * size and each frame is copied out at the size the renderer asks for).
  *
  * - Sources: the primitives `cube`, `torus`, `crystal` and `mockup`; GLB,
  *   single-file glTF (`GLTFLoader` with the meshopt decoder always, Draco and
@@ -270,6 +311,8 @@ export function createModel3dBridge(options: Model3dBridgeOptions): Model3dBridg
 	const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: true, preserveDrawingBuffer: false });
 	renderer.setPixelRatio(1);
 	renderer.setClearColor(0x000000, 0);
+	const requested = options.canvasSizing ?? 'auto';
+	const canvasSizing: Model3dCanvasSizing = requested === 'auto' ? (isSoftwareRasterizer(renderer.getContext()) ? 'fit' : 'shared') : requested;
 	const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000);
 	const models = new Map<string, NodeModel>();
 	const originals = new WeakMap<Three.Material, MaterialOriginal>();
@@ -464,7 +507,7 @@ export function createModel3dBridge(options: Model3dBridgeOptions): Model3dBridg
 		sun.position.set(3, 4, 5);
 		lights.add(new THREE.AmbientLight(0xffffff, 0.7), sun);
 		scene.add(pivot, lights);
-		return { id: node.id, key, node, state: 'loading', loading: Promise.resolve(), disposed: false, scene, pivot, lights, activeClip: null, rest: [], appliedMaterial: '', warned: new Set() };
+		return { id: node.id, key, node, state: 'loading', loading: Promise.resolve(), disposed: false, scene, pivot, lights, activeClip: null, rest: [], appliedMaterial: '', warned: new Set(), drawnWidth: 0, drawnHeight: 0 };
 	}
 
 	function install(model: NodeModel, parsed: ParsedModel): void {
@@ -490,6 +533,28 @@ export function createModel3dBridge(options: Model3dBridgeOptions): Model3dBridg
 		model.state = 'ready';
 	}
 
+	/**
+	 * The node's 2D copy canvas at `width` x `height` (`'shared'` sizing), made on first use and resized only
+	 * when the node's size changes; `undefined` when the browser gives no 2D context (the bridge then
+	 * resizes the shared canvas for this draw, as `'fit'` does).
+	 */
+	function cropCanvas(model: NodeModel, width: number, height: number): NodeModel['crop'] {
+		if (!model.crop) {
+			const copy = new OffscreenCanvas(width, height);
+			const context = copy.getContext('2d');
+			if (!context) return undefined;
+			model.crop = { canvas: copy, context };
+		}
+		const { canvas: copy, context } = model.crop;
+		if (copy.width !== width || copy.height !== height) {
+			copy.width = width;
+			copy.height = height;
+		}
+		// Replace every pixel (the 3D frame's transparent background included), never blend over the last frame.
+		context.globalCompositeOperation = 'copy';
+		return model.crop;
+	}
+
 	function releaseModel(model: NodeModel): void {
 		model.disposed = true;
 		if (model.mixer && model.model) {
@@ -505,6 +570,14 @@ export function createModel3dBridge(options: Model3dBridgeOptions): Model3dBridg
 			model.model = undefined;
 		}
 		model.rest = [];
+		model.drawnWidth = 0;
+		model.drawnHeight = 0;
+		if (model.crop) {
+			// Give the 2D canvas's memory back now, not when the model is collected.
+			model.crop.canvas.width = 0;
+			model.crop.canvas.height = 0;
+			model.crop = undefined;
+		}
 		models.delete(model.id);
 		if (models.size === 0) {
 			environment?.dispose();
@@ -607,6 +680,7 @@ export function createModel3dBridge(options: Model3dBridgeOptions): Model3dBridg
 	const bridge: Model3dBridgeApi = {
 		canvas,
 		renderer,
+		canvasSizing,
 		limits,
 		async prepare(node: Model3dNode, asset: AssetRef | undefined, context: Model3dPrepareContext): Promise<void> {
 			if (destroyed) return;
@@ -651,11 +725,38 @@ export function createModel3dBridge(options: Model3dBridgeOptions): Model3dBridg
 			camera.updateProjectionMatrix();
 			const width = Math.max(1, Math.round(size.width));
 			const height = Math.max(1, Math.round(size.height));
-			if (canvas.width !== width || canvas.height !== height) renderer.setSize(width, height, false);
-			renderer.setViewport(0, 0, width, height);
-			renderer.clear();
-			renderer.render(model.scene, camera);
-			return canvas.transferToImageBitmap();
+			const crop = canvasSizing === 'shared' ? cropCanvas(model, width, height) : undefined;
+			if (!crop) {
+				if (canvas.width !== width || canvas.height !== height) renderer.setSize(width, height, false);
+				renderer.setViewport(0, 0, width, height);
+				renderer.clear();
+				renderer.render(model.scene, camera);
+				return canvas.transferToImageBitmap();
+			}
+			// Shared: the canvas holds the largest last draw of the held nodes, so nodes of different sizes
+			// draw without resizing it (a resize waits for the GPU); the frame is drawn in the top-left
+			// corner (WebGL's origin is bottom-left) and copied out at the node's own size.
+			model.drawnWidth = width;
+			model.drawnHeight = height;
+			let canvasWidth = 1;
+			let canvasHeight = 1;
+			for (const held of models.values()) {
+				canvasWidth = Math.max(canvasWidth, held.drawnWidth);
+				canvasHeight = Math.max(canvasHeight, held.drawnHeight);
+			}
+			if (canvas.width !== canvasWidth || canvas.height !== canvasHeight) renderer.setSize(canvasWidth, canvasHeight, false);
+			const y = canvasHeight - height;
+			renderer.setViewport(0, y, width, height);
+			renderer.setScissor(0, y, width, height);
+			renderer.setScissorTest(true);
+			try {
+				renderer.clear();
+				renderer.render(model.scene, camera);
+			} finally {
+				renderer.setScissorTest(false);
+			}
+			crop.context.drawImage(canvas, 0, 0, width, height, 0, 0, width, height);
+			return crop.canvas.transferToImageBitmap();
 		},
 		dispose(nodeId: string): void {
 			const model = models.get(nodeId);

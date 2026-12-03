@@ -389,15 +389,16 @@ describe('stress.yml (CF-505)', () => {
 
 	test('the bench scripts exist and the benches are not part of test:all or the main CI', async () => {
 		const pkg = JSON.parse(await readFile(join(REPO_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string>; workspaces: string[] };
-		for (const name of ['editor', 'svg', 'server']) expect(pkg.scripts[`bench:${name}`]).toBe(`vitest run --config tests/bench/vitest.config.ts --project bench-${name}`);
+		for (const name of ['editor', '3d', 'svg', 'server']) expect(pkg.scripts[`bench:${name}`]).toBe(`vitest run --config tests/bench/vitest.config.ts --project bench-${name}`);
 		expect(pkg.scripts['bench:report']).toBe('bun tests/bench/report.ts');
 		expect(pkg.scripts.check).toContain('bun run typecheck:bench');
 		expect(pkg.workspaces).toContain('tests/bench');
 		const root = await readFile(join(REPO_ROOT, 'vitest.config.ts'), 'utf8');
 		expect(root).toContain("include: ['tests/bench/test/**/*.test.ts']");
-		expect(root).not.toMatch(/tests\/bench\/(editor|server)/u);
+		expect(root).not.toMatch(/tests\/bench\/(editor|gpu|server)/u);
 		const ci = await readFile(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
 		expect(ci).toContain('bun run typecheck:bench');
 		expect(ci).not.toContain('bench:editor');
+		expect(ci).not.toContain('bench:3d');
 	});
 });

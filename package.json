@@ -22,6 +22,7 @@
     "test:all": "vitest run",
     "test:parity": "bun tests/parity/run.ts",
     "bench:editor": "vitest run --config tests/bench/vitest.config.ts --project bench-editor",
+    "bench:3d": "vitest run --config tests/bench/vitest.config.ts --project bench-3d",
     "bench:svg": "vitest run --config tests/bench/vitest.config.ts --project bench-svg",
     "bench:server": "vitest run --config tests/bench/vitest.config.ts --project bench-server",
     "bench:report": "bun tests/bench/report.ts",

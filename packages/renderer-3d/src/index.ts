@@ -1,6 +1,6 @@
 // @canvasforge/renderer-3d: the 3D bridge of renderer-pixi (CF-308, plan section 2.4 and D18).
 export { createModel3dBridge, loadThree } from './bridge.js';
-export type { Model3dBridgeApi, Model3dBridgeOptions, Model3dBridgeStats, Model3dInfo, Model3dProbe, ThreeModule } from './bridge.js';
+export type { Model3dBridgeApi, Model3dBridgeOptions, Model3dBridgeStats, Model3dCanvasSizing, Model3dInfo, Model3dProbe, ThreeModule } from './bridge.js';
 export {
 	DEFAULT_MODEL3D_LIMITS,
 	MAX_MODEL3D_BYTES,
