@@ -172,7 +172,18 @@ export function CanvasForgeStage(props: CanvasForgeStageProps): ReactElement {
 			);
 			next.mount(target);
 			setEditor(next);
-			latest.current.onReady?.(next);
+			try {
+				latest.current.onReady?.(next);
+			} catch (error) {
+				if (latest.current.onError) latest.current.onError(error);
+				else {
+					for (const off of offs.splice(0)) off();
+					created = undefined;
+					next.destroy();
+					setEditor(null);
+					setFailure(error);
+				}
+			}
 		})().catch(fail);
 		return () => {
 			disposed = true;
@@ -232,7 +243,7 @@ export function CanvasForgeStage(props: CanvasForgeStageProps): ReactElement {
 		let handled: boolean;
 		if (mod && key === 'z') handled = native.shiftKey ? editor.redo() : editor.undo();
 		else if (mod && key === 'y' && !native.shiftKey) handled = editor.redo();
-		else if (!mod && native.key === ' ' && onStage) {
+		else if (!mod && !native.repeat && native.key === ' ' && onStage) {
 			editor.togglePlay();
 			handled = true;
 		} else handled = false;

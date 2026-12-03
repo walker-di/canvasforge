@@ -164,4 +164,29 @@ describe('selection commands', () => {
 		expect(store.history().map((entry) => entry.label)).toEqual(['bring-to-front', 'send-to-back', 'send-backward']);
 		expect(reorderSelection(store, [], 'front')).toBe(false);
 	});
+
+	it('reorderSelection ignores locked nodes and nodes in locked groups or layers', () => {
+		const lockedDoc = single([rect('a', {}, { locked: true }), rect('b'), group('g', [rect('c'), rect('d')], {}, { locked: true })]);
+		const store = createStore(lockedDoc);
+		expect(reorderSelection(store, ['a', 'c'], 'front')).toBe(false);
+		expect(ids(store.get())).toEqual(['a', 'b', 'g']);
+		expect(reorderSelection(store, ['a', 'b'], 'front')).toBe(true);
+		expect(ids(store.get())).toEqual(['a', 'g', 'b']);
+
+		const lockedLayerDoc: CFDocument = {
+			...single([]),
+			scenes: [
+				{
+					id: 's1',
+					name: 'Scene 1',
+					background: '#ffffff',
+					durationMs: 3000,
+					layers: [{ id: 'l1', name: 'Locked layer', visible: true, locked: true, opacity: 1, children: [rect('x'), rect('y')] }]
+				}
+			]
+		};
+		const layerStore = createStore(lockedLayerDoc);
+		expect(reorderSelection(layerStore, ['x'], 'front')).toBe(false);
+		expect(ids(layerStore.get())).toEqual(['x', 'y']);
+	});
 });

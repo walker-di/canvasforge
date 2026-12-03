@@ -382,4 +382,51 @@ describe('<Studio> text formatting (CF-204)', () => {
 		expect(textBox().getAttribute('aria-label')).toBe('Headline');
 		expect(host.querySelector('[data-cf-status="selection"]')!.textContent).toContain('Headline のテキストを編集中');
 	});
+
+	it('scopes Alt+F10 and keep-session matching per <Studio> when two instances are mounted', async () => {
+		const secondHost = document.createElement('div');
+		secondHost.style.height = '600px';
+		document.body.appendChild(secondHost);
+		const firstEditor = await renderStudio();
+		let secondEditor: Editor | undefined;
+		const second = mount(Harness, {
+			target: secondHost,
+			props: {
+				document: textScenes(),
+				assets: noAssets,
+				fonts: noFonts,
+				options: { resolution: 1, scheduler: manualScheduler() },
+				onready: (ed: Editor) => (secondEditor = ed)
+			}
+		});
+		try {
+			await vi.waitFor(() => expect(secondEditor?.overlay?.isConnected).toBe(true), { timeout: 10_000 });
+			flushSync();
+			// Start text editing in the second Studio, whose DOM precedes or follows the first.
+			secondEditor!.interaction!.setSelection(['t']);
+			flushSync();
+			secondEditor!.beginTextEdit();
+			flushSync();
+			// Ensure first studio also renders its text toolbar by selecting text in it (without starting text edit).
+			firstEditor.interaction!.setSelection(['t']);
+			flushSync();
+			const firstToolbarBtn = host.querySelector<HTMLButtonElement>('[data-cf-text-toolbar] button')!;
+			expect(firstToolbarBtn).toBeTruthy();
+
+			const box2 = secondHost.querySelector<HTMLElement>('[data-cf-text-editor]')!;
+			box2.focus();
+			await userEvent.keyboard('{Alt>}{F10}{/Alt}');
+			flushSync();
+			expect(secondHost.contains(document.activeElement)).toBe(true);
+			expect(secondEditor!.getState().textEditing).toBe('t');
+
+			// Focusing first Studio's text toolbar must NOT keep second Studio's text session open.
+			host.querySelector<HTMLButtonElement>('[data-cf-text-toolbar] button:not(:disabled)')!.focus();
+			flushSync();
+			expect(secondEditor!.getState().textEditing).toBeNull();
+		} finally {
+			unmount(second);
+			secondHost.remove();
+		}
+	});
 });

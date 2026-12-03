@@ -141,6 +141,11 @@ export interface InteractionOptions {
 	 * which always do. Default none.
 	 */
 	keepsTextSession?: ((element: Element) => boolean) | undefined;
+	/**
+	 * Root element scoping `[data-cf-text-toolbar]` lookup and keep-session
+	 * matching so multiple hosts on one page do not interfere with each other.
+	 */
+	textToolbarRoot?: (() => Element | null) | undefined;
 }
 
 /** Arguments of {@link createInteraction}. */
@@ -723,6 +728,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			node,
 			label: node.name || messages.textEditor,
 			keepsSession: tuning.keepsTextSession,
+			toolbarRoot: tuning.textToolbarRoot,
 			outline: { stroke: OVERLAY_STROKE, halo: OVERLAY_HALO },
 			onFinish: (reason) => finishText(reason),
 			onChange: () => {
@@ -1263,8 +1269,8 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		}
 		const gesture = current.gesture;
 		if (!gesture?.active) {
-			// The document was replaced under the drag: drop it.
-			drag = null;
+			// The document was replaced under the drag: drop it and restore cursor/capture.
+			endDrag(true);
 			return;
 		}
 		if (current.crop !== null) {
@@ -1429,7 +1435,8 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		if (!current.started) {
 			if (Math.hypot(e.clientX - current.startClient.x, e.clientY - current.startClient.y) < threshold) return;
 			if (!startGesture(current, e)) {
-				drag = null;
+				endDrag(true);
+				render();
 				publish();
 				return;
 			}
@@ -1515,7 +1522,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 
 	const unsubscribe = store.subscribe((doc, _patches, source) => {
 		if (destroyed) return;
-		if (drag?.gesture && !drag.gesture.active && source === 'replace') drag = null;
+		if (drag?.gesture && !drag.gesture.active && source === 'replace') endDrag(true);
 		prune(doc);
 		render();
 		publish();

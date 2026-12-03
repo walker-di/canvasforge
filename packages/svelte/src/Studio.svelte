@@ -240,6 +240,9 @@ to undo/redo (always with `history: 'external'`).
 	let describedText: string | null = null;
 	/** The document the editor and the host last agreed on (not reactive on purpose). */
 	let syncedDocument: CFDocument | undefined;
+	/** Recently reported documents not yet echoed back by the host `document` prop, oldest first. */
+	let pendingDocuments: CFDocument[] = [];
+	const MAX_PENDING_DOCUMENTS = 64;
 
 	const title = $derived(snapshot?.document.title || m.untitled);
 	const headingTag = $derived(`h${Math.min(6, Math.max(1, Math.round(headingLevel) || 2))}`);
@@ -357,7 +360,7 @@ to undo/redo (always with `history: 'external'`).
 		createEditor({
 			...editorOptions,
 			// The status line announces selection changes, so the overlay's own live region stays quiet.
-			interaction: { announce: false, ...editorOptions?.interaction },
+			interaction: { announce: false, textToolbarRoot: () => root ?? null, ...editorOptions?.interaction },
 			messages: interactionStrings(strings),
 			document: $state.snapshot(initial) as CFDocument,
 			assets: untrack(() => assets),
@@ -370,16 +373,19 @@ to undo/redo (always with `history: 'external'`).
 				}
 				created = next;
 				syncedDocument = initial;
+				pendingDocuments = [];
+				const reportDocument = (doc: CFDocument): void => {
+					syncedDocument = doc;
+					pendingDocuments.push(doc);
+					if (pendingDocuments.length > MAX_PENDING_DOCUMENTS) pendingDocuments.shift();
+					onchange?.(doc);
+				};
 				offChange = next.on('change', (doc, _patches, source) => {
 					// Live drag updates (and a cancelled drag's restore) are not committed changes.
 					if (source === 'gesture') return;
-					syncedDocument = doc;
-					onchange?.(doc);
+					reportDocument(doc);
 				});
-				offCommit = next.on('commit', (doc) => {
-					syncedDocument = doc;
-					onchange?.(doc);
-				});
+				offCommit = next.on('commit', (doc) => reportDocument(doc));
 				editor = next;
 			},
 			(error: unknown) => {
@@ -411,8 +417,15 @@ to undo/redo (always with `history: 'external'`).
 	$effect(() => {
 		const next = documentProp;
 		const current = editor;
-		if (!current || sameDocument(next, syncedDocument)) return;
+		if (!current) return;
+		const seen = pendingDocuments.findIndex((item) => sameDocument(next, item));
+		if (seen >= 0) {
+			pendingDocuments.splice(0, seen + 1);
+			return;
+		}
+		if (sameDocument(next, syncedDocument)) return;
 		syncedDocument = next;
+		pendingDocuments = [];
 		if (sameDocument(next, current.getState().document)) return;
 		try {
 			current.replaceDocument($state.snapshot(next) as CFDocument);
@@ -667,9 +680,12 @@ to undo/redo (always with `history: 'external'`).
 		link.rel = 'noopener';
 		link.style.display = 'none';
 		window.document.body.appendChild(link);
-		link.click();
-		link.remove();
-		setTimeout(() => URL.revokeObjectURL(url), 0);
+		try {
+			link.click();
+		} finally {
+			link.remove();
+			setTimeout(() => URL.revokeObjectURL(url), 0);
+		}
 	}
 
 	async function exportPng(): Promise<void> {
@@ -678,9 +694,11 @@ to undo/redo (always with `history: 'external'`).
 		exporting = true;
 		status = m.exporting;
 		try {
-			const blob = await current.export.png();
-			const index = current.getState().activeSceneIndex + 1;
-			download(blob, `${fileStem()}-scene-${index}.png`);
+			const before = current.getState();
+			const sceneId = before.document.scenes[before.activeSceneIndex]?.id;
+			const name = `${fileStem()}-scene-${before.activeSceneIndex + 1}.png`;
+			const blob = await current.export.png(sceneId === undefined ? {} : { sceneId });
+			download(blob, name);
 			status = '';
 		} catch (error) {
 			status = formatMessage(m.exportFailed, { error: errorText(error) });
@@ -843,7 +861,7 @@ to undo/redo (always with `history: 'external'`).
 		if (!inside || isTextEntry(target)) return;
 		// Alt is never a Studio shortcut; with Ctrl/Cmd it may be a stage one (Ctrl/Cmd+Alt+M toggles a mask).
 		if (event.altKey) {
-			if (event.ctrlKey || event.metaKey) current.handleKeydown(event);
+			if (view === 'design' && (event.ctrlKey || event.metaKey)) current.handleKeydown(event);
 			return;
 		}
 		// The stage interaction first (selection shortcuts); it calls preventDefault when it handles a key.
@@ -860,7 +878,7 @@ to undo/redo (always with `history: 'external'`).
 			handled = event.shiftKey ? current.redo() : current.undo();
 		} else if (mod && key === 'y' && !event.shiftKey) {
 			handled = current.redo();
-		} else if (!mod && event.key === ' ' && !activatesOnSpace(target)) {
+		} else if (!mod && !event.repeat && event.key === ' ' && !activatesOnSpace(target)) {
 			// Only views that show the picture and a transport play: Board and Ekonte have neither.
 			if (view === 'design' || view === 'animatic') current.togglePlay();
 			else handled = false;

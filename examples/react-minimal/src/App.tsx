@@ -21,7 +21,7 @@ function Toolbar() {
 			<label>
 				Add image{' '}
 				<input type="file" accept="image/png,image/jpeg,image/webp,image/gif" disabled={!editor}
-					onChange={(event) => { const file = event.currentTarget.files?.[0]; if (file && editor) run(() => editor.insertImage(file)); }} />
+					onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file && editor) run(() => editor.insertImage(file)); }} />
 			</label>
 			<button disabled={selection.ids.length === 0} onClick={() => editor?.commands.removeNodes(selection.ids)}>Delete selected</button>
 			<button disabled={busy} onClick={() => run(() => exporter.png().then(save('react-minimal.png')))}>Export PNG</button>

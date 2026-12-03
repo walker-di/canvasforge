@@ -48,4 +48,15 @@ describe('@canvasforge/react on the server (CF-502)', () => {
 		expect(formatMessage(ja.stage, { scene: 'A' })).toBe('キャンバスのプレビュー: A');
 		expect(formatMessage('{missing}', {})).toBe('{missing}');
 	});
+
+	it('shallowEqual distinguishes distinct Set, Map, Date and RegExp instances', async () => {
+		const { shallowEqual } = await import('../src/index.js');
+		expect(shallowEqual(new Set(['a']), new Set(['b']))).toBe(false);
+		expect(shallowEqual(new Map([['a', 1]]), new Map([['a', 2]]))).toBe(false);
+		expect(shallowEqual(new Date(1000), new Date(2000))).toBe(false);
+		expect(shallowEqual(/a/, /b/)).toBe(false);
+		expect(shallowEqual({ a: 1, b: 2 }, { a: 1, b: 2 })).toBe(true);
+		expect(shallowEqual([1, 2], [1, 2])).toBe(true);
+		expect(shallowEqual(Object.assign(Object.create(null), { a: 1 }), { a: 1 })).toBe(true);
+	});
 });

@@ -81,6 +81,15 @@ describe('template preview (CF-209)', () => {
 		]);
 		await expect(editor.export.png({ variables: { accent: 'nope' } })).rejects.toMatchObject({ name: 'TemplateError', code: 'bad_value' });
 		expect(fake.templateValues()).toEqual({ name: 'Ann' });
+
+		// strictVariables: false allows lenient rendering even with empty image defaults.
+		const emptyImg = doc([scene('s1', 1000, [image('pic', { var: 'photo' })])], {
+			variables: { photo: { type: 'image', default: '' } }
+		});
+		const lenient = await makeEditor(emptyImg);
+		await expect(lenient.editor.export.png({ variables: {} })).rejects.toMatchObject({ name: 'TemplateError', code: 'unknown_asset' });
+		await expect(lenient.editor.export.png({ variables: {}, strictVariables: false })).resolves.toBeInstanceOf(Blob);
+		lenient.editor.destroy();
 	});
 
 	it('svg export hands the exporter the document with the values applied', async () => {

@@ -22,11 +22,19 @@ function useTarget(editor: Editor | null | undefined): Editor | null {
 	return editor === undefined ? fromContext : editor;
 }
 
+function isPlainObject(value: object): boolean {
+	const proto = Object.getPrototypeOf(value);
+	return proto === Object.prototype || proto === null;
+}
+
 /** Shallow equality of two values: same value, or arrays / plain objects whose entries are `Object.is`. */
 export function shallowEqual(a: unknown, b: unknown): boolean {
 	if (Object.is(a, b)) return true;
 	if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
-	if (Array.isArray(a) !== Array.isArray(b)) return false;
+	const arrayA = Array.isArray(a);
+	if (arrayA !== Array.isArray(b)) return false;
+	if (!arrayA && (!isPlainObject(a) || !isPlainObject(b))) return false;
+	if (arrayA && a.length !== (b as unknown[]).length) return false;
 	const ka = Object.keys(a);
 	const kb = Object.keys(b);
 	if (ka.length !== kb.length) return false;
@@ -230,6 +238,18 @@ export function useExport(editor?: Editor | null): ExportApi {
 		};
 	}, []);
 
+	useEffect(() => {
+		return () => {
+			if (!current.current) return;
+			current.current.abort();
+			current.current = null;
+			if (mounted.current) {
+				setRunning(null);
+				setProgress(null);
+			}
+		};
+	}, [target]);
+
 	const run = useCallback(
 		async <T>(kind: ExportKind, start: (editor: Editor, signal: AbortSignal, report: (fraction: number | null) => void) => Promise<T>): Promise<T> => {
 			if (!target) throw new DOMException('No editor yet', 'InvalidStateError');
@@ -248,13 +268,15 @@ export function useExport(editor?: Editor | null): ExportApi {
 				return result;
 			} catch (caught) {
 				const failure = controller.signal.aborted && !(caught instanceof DOMException && caught.name === 'AbortError') ? abortError() : caught;
-				if (mounted.current) setError(failure);
+				if (current.current === controller && mounted.current) setError(failure);
 				throw failure;
 			} finally {
-				if (current.current === controller) current.current = null;
-				if (mounted.current) {
-					setRunning(null);
-					setProgress(null);
+				if (current.current === controller) {
+					current.current = null;
+					if (mounted.current) {
+						setRunning(null);
+						setProgress(null);
+					}
 				}
 			}
 		},

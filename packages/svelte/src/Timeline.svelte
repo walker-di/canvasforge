@@ -39,7 +39,7 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 		type TimelineNodeRow,
 		type TimelineRow
 	} from '@canvasforge/editor';
-	import { onMount, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import EasingEditor from './EasingEditor.svelte';
 	import { useEditor } from './context.js';
 	import { formatMessage, resolveMessages, type MessageOverrides } from './messages.js';
@@ -127,6 +127,7 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 			clipSelected = null;
 			audioSelected = null;
 			easingRefs = null;
+			cameraEasingAt = null;
 		});
 	});
 
@@ -426,6 +427,7 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 			status = m.timelineNoKeyframes;
 			return;
 		}
+		cameraEasingAt = null;
 		easingRefs = liveRefs;
 		easingKey++;
 	}
@@ -441,7 +443,10 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 		} else if (event.key === 'Enter') {
 			event.preventDefault();
 			event.stopPropagation();
-			if (canEdit) cameraEasingAt = atMs;
+			if (canEdit) {
+				easingRefs = null;
+				cameraEasingAt = atMs;
+			}
 		}
 	}
 
@@ -791,16 +796,21 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 	/** End the press: a drag restores the document and the keyframe selection, a marquee selects nothing. */
 	function cancelPointer(): void {
 		const done = press;
-		if (!done) return;
+		if (!done && !drag && !marquee) return;
 		press = null;
 		marquee = null;
 		if (drag) {
 			drag.cancel();
 			drag = null;
-			selectedRefs = done.before;
+			if (done) selectedRefs = done.before;
 		}
-		if (done.moved) status = m.timelineDragCancelled;
+		if (done?.moved) status = m.timelineDragCancelled;
 	}
+
+	onDestroy(() => {
+		cancelPointer();
+		scrubbing = null;
+	});
 
 	/** `pointercancel` and `lostpointercapture` (after a release the press is already over). */
 	function onTrackCancel(event: PointerEvent): void {
@@ -968,6 +978,7 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 						onpointermove={onRulerMove}
 						onpointerup={() => (scrubbing = null)}
 						onpointercancel={() => (scrubbing = null)}
+						onlostpointercapture={() => (scrubbing = null)}
 						onkeydown={onRulerKeydown}
 					>
 						{#each ticks as item (item.ms)}
@@ -993,7 +1004,10 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 									data-cf-camera-keyframe={frame.atMs}
 									onclick={() => editor.timeline.seekLocal(frame.atMs)}
 									ondblclick={() => {
-										if (canEdit) cameraEasingAt = frame.atMs;
+										if (canEdit) {
+											easingRefs = null;
+											cameraEasingAt = frame.atMs;
+										}
 									}}
 									onkeydown={(event) => onCameraKeyKeydown(event, frame.atMs)}
 									><span class="cf-timeline__diamond{frame.easing !== undefined ? ' cf-timeline__diamond--eased' : ''}" aria-hidden="true"></span></button

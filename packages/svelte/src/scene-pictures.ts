@@ -35,10 +35,9 @@ function pictureKey(document: CFDocument, sceneId: string, atMs: number, preview
 	return [scene.layers, scene.background, scene.width, scene.height, scene.camera, atMs, document.assets, document.variables, document.fonts, document.width, document.height, document.background, preview];
 }
 
-/** The values a picture shows: the stage's template preview when one is on, else every variable's default (not the `{{name}}` placeholders). */
-function pictureValues(document: CFDocument, preview: Readonly<Record<string, string>> | null): Readonly<Record<string, string>> {
-	if (preview) return preview;
-	return Object.fromEntries(Object.entries(document.variables).map(([name, variable]) => [name, variable.default]));
+/** The values a picture shows: `undefined` uses the stage's template preview leniently; when none is on, `{}` resolves defaults leniently. */
+function pictureValues(preview: Readonly<Record<string, string>> | null): Readonly<Record<string, string>> | undefined {
+	return preview === null ? {} : undefined;
 }
 
 function sameKey(a: readonly unknown[], b: readonly unknown[]): boolean {
@@ -84,7 +83,7 @@ export function createScenePictures(editor: Editor, options: { width: number; on
 					let url: string | null = null;
 					let failed = false;
 					try {
-						const blob = await editor.export.png({ sceneId: request.sceneId, atMs: request.atMs, scale, format: 'jpeg', variables: pictureValues(document, preview) });
+						const blob = await editor.export.png({ sceneId: request.sceneId, atMs: request.atMs, scale, format: 'jpeg', variables: pictureValues(preview), strictVariables: false });
 						if (!destroyed) url = URL.createObjectURL(blob);
 					} catch {
 						// The scene may have been removed, or the editor destroyed, while it was drawn.

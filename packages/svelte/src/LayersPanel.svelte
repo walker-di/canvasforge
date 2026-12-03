@@ -501,8 +501,8 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 				onfocus={() => (current = row.id)}
 				ondragstart={(event) => onDragStart(event, row)}
 				ondragover={(event) => onDragOver(event, row)}
-				ondragleave={() => {
-					if (dropAt?.id === row.id) dropAt = null;
+				ondragleave={(event) => {
+					if (dropAt?.id === row.id && !(event.relatedTarget instanceof globalThis.Node && event.currentTarget.contains(event.relatedTarget))) dropAt = null;
 				}}
 				ondrop={(event) => onDrop(event, row)}
 				ondragend={onDragEnd}

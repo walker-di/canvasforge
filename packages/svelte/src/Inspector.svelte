@@ -103,6 +103,8 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		DEFAULT_ELEMENT_FILL,
 		colorAlpha,
 		withAlpha,
+		animatableAt,
+		cropBlocker,
 		findNode,
 		gradientFrom,
 		inspectedNodes,
@@ -580,6 +582,8 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 
 	const filters = $derived(single?.filters ?? []);
 	const filtersLocked = $derived(single ? isLocked(single.id) : true);
+	let filtersEpoch = $state(0);
+	let effectsEpoch = $state(0);
 	let newFilter: Filter['type'] = $state('blur');
 	let matrixInvalid: number | null = $state(null);
 	/** Per procedural list field (CF-307) whose last entry was rejected: its localised message (the rejected text stays in the field). */
@@ -633,6 +637,8 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		const target = index + delta;
 		if (target < 0 || target >= list.length) return;
 		[list[index], list[target]] = [list[target]!, list[index]!];
+		matrixInvalid = null;
+		filtersEpoch++;
 		withFilter((id) => editor.commands.setFilters(id, list));
 	}
 
@@ -753,6 +759,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		const target = index + delta;
 		if (target < 0 || target >= list.length) return;
 		[list[index], list[target]] = [list[target]!, list[index]!];
+		effectsEpoch++;
 		withEffects((id) => editor.commands.setEffects(id, list));
 	}
 
@@ -854,14 +861,15 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			/>
 		{/snippet}
 		{#if property}
+			{@const targetIds = nodes.filter((node) => !isLocked(node.id) && animatableAt(node, property) !== undefined).map((node) => node.id)}
 			<div class="cf-inspector__animatable">
 				{@render input()}
 				{@render keyNav(
-					nodes.filter((node) => !isLocked(node.id)).map((node) => node.id),
+					targetIds,
 					property,
 					label,
 					field.keyframed,
-					playing || field.locked || off
+					playing || field.locked || off || targetIds.length === 0
 				)}
 			</div>
 		{:else}
@@ -892,20 +900,22 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 {/snippet}
 
 {#snippet select<T extends string | number>(label: string, value: T | Mixed | undefined, options: readonly { value: T; label: string }[], disabled: boolean, onchange: (value: T) => void)}
+	{@const MIXED_SENTINEL = '__cf_mixed__'}
 	<label class="cf-inspector__field">
 		<span class="cf-inspector__label">{label}</span>
 		<select
 			class="cf-inspector__select"
 			{disabled}
 			aria-label={value === MIXED ? mixedLabel(label) : undefined}
-			value={value === MIXED || value === undefined ? '' : String(value)}
+			value={value === MIXED || value === undefined ? MIXED_SENTINEL : String(value)}
 			onchange={(event) => {
 				const raw = (event.currentTarget as HTMLSelectElement).value;
+				if (raw === MIXED_SENTINEL) return;
 				const option = options.find((item) => String(item.value) === raw);
 				if (option) onchange(option.value);
 			}}
 		>
-			{#if value === MIXED || value === undefined}<option value="" disabled>{m.mixed}</option>{/if}
+			{#if value === MIXED || value === undefined}<option value={MIXED_SENTINEL} disabled>{m.mixed}</option>{/if}
 			{#each options as option (option.value)}<option value={String(option.value)}>{option.label}</option>{/each}
 		</select>
 	</label>
@@ -1253,7 +1263,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 									oncommit={(angle) => setGradient({ ...gradient, angle }, 'gradient-angle')}
 								/>
 							{/if}
-							{#each gradient.stops as stop, index (index)}
+							{#each gradient.stops as stop, index (`${gradient.stops.length}:${index}`)}
 								{@const colorLabel = formatMessage(m.fieldStopColor, { number: index + 1 })}
 								{@const offsetLabel = formatMessage(m.fieldStopOffset, { number: index + 1 })}
 								<ColorField label={colorLabel} value={stop.color} mixedLabel={colorLabel} disabled={playing || paintLocked} oninput={(color) => setStop(index, { color })} />
@@ -1467,6 +1477,29 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 					{@render num('volume', m.fieldVolume)}
 					{@render num('fadeInMs', m.fieldFadeIn)}
 					{@render num('fadeOutMs', m.fieldFadeOut)}
+					{#if single?.type === 'video'}
+						{@const video = single}
+						{@const blocker = cropBlocker(document, video.id)}
+						<div class="cf-inspector__actions cf-inspector__field--wide">
+							<button
+								type="button"
+								class="cf-inspector__button"
+								disabled={playing || allLocked || blocker !== null}
+								title={blocker === 'no-source-size' ? m.cropNeedsSize : undefined}
+								data-cf-edit-crop=""
+								onclick={() => editor.beginCrop(video.id)}>{m.editCrop}</button
+							>
+							<button
+								type="button"
+								class="cf-inspector__button"
+								disabled={playing || allLocked || video.crop === undefined}
+								onclick={(event) => {
+									editor.resetCrop(video.id);
+									void keepFocus(event, () => root?.querySelector<HTMLElement>('[data-cf-edit-crop]'));
+								}}>{m.removeCrop}</button
+							>
+						</div>
+					{/if}
 					<p id="{uid}-trim-out-hint" class="cf-inspector__note cf-inspector__field--wide">{m.trimOutHint}</p>
 				</div>
 			</section>
@@ -1691,7 +1724,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 				{@const locked = playing || filtersLocked}
 				{#if filters.length === 0}<p class="cf-inspector__note">{m.noFilters}</p>{/if}
 				<ol class="cf-inspector__filters">
-					{#each filters as filter, index (index)}
+					{#each filters as filter, index (`${filtersEpoch}:${filters.length}:${filter.type}:${index}`)}
 						{@const label = filterLabel(filter, index)}
 						<li class="cf-inspector__filter" aria-label={label} data-cf-filter={filter.type}>
 							<div class="cf-inspector__filter-head">
@@ -1706,6 +1739,8 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 								>
 								<button type="button" class="cf-inspector__icon-button" aria-label={formatMessage(m.removeFilter, { filter: label })} disabled={locked}
 									onclick={(event) => {
+										matrixInvalid = null;
+										filtersEpoch++;
 										withFilter((id) => editor.commands.removeFilter(id, index));
 										void keepFocus(event, () => root?.querySelector<HTMLElement>('[data-cf-new-filter]'));
 									}}>✕</button
@@ -1798,7 +1833,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 				{@const isText = single.type === 'text'}
 				{#if effects.length === 0}<p class="cf-inspector__note">{m.noEffects}</p>{/if}
 				<ol class="cf-inspector__filters">
-					{#each effects as effect, index (index)}
+					{#each effects as effect, index (`${effectsEpoch}:${effects.length}:${index}`)}
 						{@const label = effectLabel(effect, index)}
 						{@const range = EFFECT_AMOUNT_RANGES[effect.preset]}
 						{@const amount = amountSpec(effect.preset)}
@@ -1820,6 +1855,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 									aria-label={formatMessage(m.removeEffect, { effect: label })}
 									disabled={locked}
 									onclick={(event) => {
+										effectsEpoch++;
 										withEffects((id) => editor.commands.removeEffect(id, index));
 										void keepFocus(event, () => root?.querySelector<HTMLElement>('[data-cf-new-effect-phase]'));
 									}}>✕</button

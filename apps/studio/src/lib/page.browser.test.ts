@@ -64,3 +64,25 @@ it('links the documentation next to the Studio (CF-504) and the production user'
 	expect(docs.textContent).toBe('Docs');
 	expect(host.querySelector<HTMLAnchorElement>('a.production')?.href).toBe('https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=studio');
 });
+
+it('falls back to Design view cleanly when the URL hash has malformed percent-encoding', async () => {
+	await deleteDatabase();
+	location.hash = '#%E0%A4%A';
+	try {
+		host = document.createElement('div');
+		document.body.appendChild(host);
+		component = mount(Page, { target: host });
+		flushSync();
+		const designTab = await vi.waitFor(
+			() => {
+				const found = host!.querySelector<HTMLButtonElement>('[data-cf-view="design"]');
+				expect(found).not.toBeNull();
+				return found!;
+			},
+			{ timeout: 10_000 }
+		);
+		expect(designTab.getAttribute('aria-selected')).toBe('true');
+	} finally {
+		history.replaceState(history.state, '', location.pathname + location.search);
+	}
+});

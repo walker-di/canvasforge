@@ -428,4 +428,35 @@ describe('locales and small screens', () => {
 		expect(section.scrollWidth).toBeLessThanOrEqual(section.clientWidth + 1);
 		expect(window.document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth + 1);
 	});
+
+	it('cancels an active CameraFrame drag when hidden or unmounted and recovers after external gesture end', async () => {
+		const editor = await renderStudio();
+		editor.camera.setRect({ x: 0.2, y: 0.2, w: 0.5, h: 0.5 });
+		flushSync();
+		const scale = editor.overlay!.getBoundingClientRect().width / 400;
+		const tag = host.querySelector('[data-cf-camera-tag]')!;
+		dragHandle(tag, 40 * scale, 0, {}, false);
+		expect(editor.store.activeGesture()).not.toBeNull();
+		// Hiding CameraFrame via Camera view cancels the in-flight gesture and restores the rect.
+		await userEvent.click(page.getByRole('button', { name: en.cameraView }));
+		expect(editor.store.activeGesture()).toBeNull();
+		expect(camera(editor)?.rect).toEqual({ x: 0.2, y: 0.2, w: 0.5, h: 0.5 });
+
+		// Back in canvas view: a new drag starts cleanly even if an earlier drag was ended externally.
+		await userEvent.click(page.getByRole('button', { name: en.cameraView }));
+		flushSync();
+		dragHandle(host.querySelector('[data-cf-camera-tag]')!, 40 * scale, 0, {}, false);
+		expect(editor.store.activeGesture()).not.toBeNull();
+		editor.store.activeGesture()!.cancel();
+		// External cancel left drag.drag.active === false; starting a new drag still succeeds.
+		dragHandle(host.querySelector('[data-cf-camera-tag]')!, 40 * scale, 0, {}, true);
+		expect(camera(editor)?.rect).toEqual({ x: 0.3, y: 0.2, w: 0.5, h: 0.5 });
+
+		// Unmounting mid-drag cancels the active store gesture cleanly.
+		dragHandle(host.querySelector('[data-cf-camera-tag]')!, 40 * scale, 0, {}, false);
+		expect(editor.store.activeGesture()).not.toBeNull();
+		unmount(component!);
+		component = undefined;
+		expect(editor.store.activeGesture()).toBeNull();
+	});
 });

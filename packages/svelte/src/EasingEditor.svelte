@@ -48,6 +48,17 @@ Every apply is one undo step.
 	let points: [number, number, number, number] = $state(untrack(() => pointsOf(value)));
 	/** Text of the four number fields (a draft may be invalid). */
 	let texts: string[] = $state(untrack(() => pointsOf(value).map(String)));
+	let dragBounds = $state<{ yMin: number; yMax: number } | null>(null);
+	let lastSyncedValue = untrack(() => JSON.stringify(value));
+	$effect(() => {
+		const nextKey = JSON.stringify(value);
+		if (nextKey === lastSyncedValue) return;
+		lastSyncedValue = nextKey;
+		if (dragging !== null) return;
+		const next = pointsOf(value);
+		points = next;
+		texts = next.map(String);
+	});
 	const labels = $derived([m.easingX1, m.easingY1, m.easingX2, m.easingY2]);
 	const errors = $derived(
 		texts.map((text, index) => {
@@ -64,8 +75,8 @@ Every apply is one undo step.
 	// Curve geometry.
 	const SIZE = 160;
 	const PAD_X = 20;
-	const yMin = $derived(Math.min(-0.25, points[1] - 0.1, points[3] - 0.1));
-	const yMax = $derived(Math.max(1.25, points[1] + 0.1, points[3] + 0.1));
+	const yMin: number = $derived(dragBounds ? dragBounds.yMin : Math.min(-0.25, points[1] - 0.1, points[3] - 0.1));
+	const yMax: number = $derived(dragBounds ? dragBounds.yMax : Math.max(1.25, points[1] + 0.1, points[3] + 0.1));
 	const px = (x: number): number => PAD_X + x * SIZE;
 	// The unit square stays fixed (1 unit = SIZE px); the box grows with overshoot above and below.
 	const top = $derived(Math.max(0, yMax - 1) * SIZE);
@@ -122,6 +133,7 @@ Every apply is one undo step.
 	function pointerToPoint(event: PointerEvent): { x: number; y: number } | null {
 		if (!svg) return null;
 		const box = svg.getBoundingClientRect();
+		if (!(box.width > 0)) return null;
 		const scale = box.width / (SIZE + 2 * PAD_X);
 		const x = (event.clientX - box.left) / scale;
 		const y = (event.clientY - box.top) / scale;
@@ -132,6 +144,7 @@ Every apply is one undo step.
 		if (event.button !== 0) return;
 		event.preventDefault();
 		dragging = handle;
+		dragBounds = { yMin, yMax };
 		try {
 			(event.currentTarget as Element).setPointerCapture(event.pointerId);
 		} catch {
@@ -151,7 +164,13 @@ Every apply is one undo step.
 	function onHandleUp(handle: 0 | 1): void {
 		if (dragging !== handle) return;
 		dragging = null;
+		dragBounds = null;
 		apply();
+	}
+
+	function cancelHandle(): void {
+		dragging = null;
+		dragBounds = null;
 	}
 
 	function onHandleKey(event: KeyboardEvent, handle: 0 | 1): void {
@@ -231,7 +250,8 @@ Every apply is one undo step.
 					onpointerdown={(event) => onHandleDown(event, handle)}
 					onpointermove={(event) => onHandleMove(event, handle)}
 					onpointerup={() => onHandleUp(handle)}
-					onpointercancel={() => (dragging = null)}
+					onpointercancel={cancelHandle}
+					onlostpointercapture={cancelHandle}
 					onkeydown={(event) => onHandleKey(event, handle)}
 				/>
 			{/each}

@@ -811,4 +811,37 @@ describe('createInteraction: smart guides (CF-202)', () => {
 		expect(seen.length).toBe(calls);
 		expect(node(h, 'a').transform).toMatchObject({ x: 323, y: 115 });
 	});
+
+	it('resets cursor and drag state when startGesture fails or the document is replaced mid-drag', () => {
+		const h = setup(twoRects());
+		// Active external gesture causes startGesture to fail once drag threshold passes.
+		const active = h.store.beginGesture('external');
+		h.host.style.cursor = 'grabbing';
+		h.interaction.setSelection(['a']);
+		h.fire('pointerdown', 150, 125);
+		h.fire('pointermove', 190, 125);
+		expect(h.interaction.getState().gesture).toBeNull();
+		// A subsequent pointermove does not resume a stale drag.
+		h.fire('pointermove', 240, 125);
+		expect(node(h, 'a').transform.x).toBe(100);
+		active.cancel();
+		h.host.style.cursor = '';
+
+		// Replace mid-drag via pan/transform clears drag and cursor cleanly.
+		h.interaction.setTool('pan');
+		h.fire('pointerdown', 100, 100);
+		h.fire('pointermove', 130, 100);
+		expect(h.interaction.getState().gesture).toBe('pan');
+		expect(h.host.style.cursor).toBe('grabbing');
+		h.fire('pointercancel', 130, 100);
+		expect(h.host.style.cursor).toBe('grab');
+
+		h.interaction.setTool('select');
+		h.interaction.setSelection(['a']);
+		h.fire('pointerdown', 150, 125);
+		h.fire('pointermove', 190, 125);
+		expect(h.interaction.getState().gesture).toBe('move');
+		h.store.replace(h.store.get());
+		expect(h.interaction.getState().gesture).toBeNull();
+	});
 });

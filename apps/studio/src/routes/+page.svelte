@@ -104,21 +104,34 @@
 	}
 
 	onMount(() => {
+		let mounted = true;
 		void (async () => {
 			let restored: Session | null = null;
-			const opening = await keeper.open();
-			if (opening.state === 'saved') {
-				restored = session(opening.project.document, { ...builtins, ...Object.fromEntries(opening.project.assets) });
-				status = 'Restored the project saved in this browser';
-			} else if (opening.state === 'refused') {
-				const reason = opening.error instanceof Error ? opening.error.message : String(opening.error);
+			try {
+				const opening = await keeper.open();
+				if (!mounted) return;
+				if (opening.state === 'saved') {
+					restored = session(opening.project.document, { ...builtins, ...Object.fromEntries(opening.project.assets) });
+					status = 'Restored the project saved in this browser';
+				} else if (opening.state === 'refused') {
+					const reason = opening.error instanceof Error ? opening.error.message : String(opening.error);
+					statusProblem = true;
+					status = `The project saved in this browser could not be opened, so the showcase is shown (${reason}). The saved copy is kept, and edits are not saved, until you import a .cfz or reset to the showcase.`;
+				} else if (opening.state === 'unavailable') {
+					status = 'This browser does not allow local saving: export a .cfz to keep your work.';
+				}
+			} catch (error) {
+				if (!mounted) return;
+				const reason = error instanceof Error ? error.message : String(error);
 				statusProblem = true;
-				status = `The project saved in this browser could not be opened, so the showcase is shown (${reason}). The saved copy is kept, and edits are not saved, until you import a .cfz or reset to the showcase.`;
-			} else if (opening.state === 'unavailable') {
-				status = 'This browser does not allow local saving: export a .cfz to keep your work.';
+				status = `This browser could not open local storage, so the showcase is shown (${reason}).`;
 			}
+			if (!mounted) return;
 			await start(restored ?? session(showcaseDocument(fonts), builtins));
 		})();
+		return () => {
+			mounted = false;
+		};
 	});
 
 	function onchange(next: CFDocument): void {
@@ -142,11 +155,10 @@
 
 	async function importFile(file: File): Promise<void> {
 		const opened = await importBundle(file);
-		await start(session(opened.document, opened.sources), true);
-		status = `Opened “${file.name}”`;
 		statusProblem = false;
-		// Saved at once (also over a saved copy that could not be opened), so a reload opens the imported project.
-		await keeper.replace(opened.document);
+		// Dispose any in-flight autosave of the old session before swapping `current`, then save the imported project.
+		await keeper.replace(opened.document, () => start(session(opened.document, opened.sources), true));
+		if (!statusProblem) status = `Opened “${file.name}”`;
 	}
 
 	async function exportFile(): Promise<void> {
@@ -157,9 +169,12 @@
 		link.href = url;
 		link.download = `${fileStem(latest.title)}${BUNDLE_EXTENSION}`;
 		document.body.appendChild(link);
-		link.click();
-		link.remove();
-		setTimeout(() => URL.revokeObjectURL(url), 1000);
+		try {
+			link.click();
+		} finally {
+			link.remove();
+			setTimeout(() => URL.revokeObjectURL(url), 1000);
+		}
 	}
 
 	async function reset(): Promise<void> {
@@ -192,7 +207,13 @@
 	 * `#board`, `#ekonte` and `#animatic` open a storyboard view directly and can be shared.
 	 */
 	function viewFromHash(): StudioView {
-		const hash = typeof location === 'undefined' ? '' : decodeURIComponent(location.hash.slice(1));
+		if (typeof location === 'undefined') return 'design';
+		let hash = '';
+		try {
+			hash = decodeURIComponent(location.hash.slice(1));
+		} catch {
+			return 'design';
+		}
 		return (STUDIO_VIEWS as readonly string[]).includes(hash) ? (hash as StudioView) : 'design';
 	}
 	// Read after hydration: the page is prerendered without a hash.

@@ -502,4 +502,92 @@ describe('useExport (CF-502)', () => {
 		await stage.unmount();
 		expect(await late).toBe('AbortError');
 	}, 30_000);
+
+	it('useExport does not let a prior aborted export clobber a new export after <Activity> hide/show or editor swap', async () => {
+		let releaseOld: (() => void) | undefined;
+		let releaseNew: (() => void) | undefined;
+		let call = 0;
+		const makeFakeEditor = (): Editor =>
+			({
+				export: {
+					png: vi.fn(
+						() =>
+							new Promise<Blob>((resolve) => {
+								call++;
+								if (call === 1) releaseOld = () => resolve(new Blob(['old'], { type: 'image/png' }));
+								else releaseNew = () => resolve(new Blob(['new'], { type: 'image/png' }));
+							})
+					)
+				}
+			}) as unknown as Editor;
+
+		const sink: { api?: ExportApi } = {};
+		function Harness({ editor }: { editor: Editor }) {
+			sink.api = useExport(editor);
+			return createElement('output', null, `${sink.api.running ?? 'idle'} ${sink.api.error ? 'err' : 'ok'}`);
+		}
+		const ed1 = makeFakeEditor();
+		const ed2 = makeFakeEditor();
+		const make = (mode: 'visible' | 'hidden', ed: Editor) => createElement(Activity, { mode }, createElement(Harness, { editor: ed }));
+		const rendered = await render(make('visible', ed1));
+		let oldExport: Promise<unknown> | undefined;
+		await act(async () => {
+			oldExport = sink.api!.png().catch((e: unknown) => e);
+		});
+		expect(sink.api?.running).toBe('png');
+		// Hide Activity, show it again, and start a fresh export before the old one resolves.
+		await rendered.rerender(make('hidden', ed1));
+		await rendered.rerender(make('visible', ed1));
+		let newExport: Promise<unknown> | undefined;
+		await act(async () => {
+			newExport = sink.api!.png();
+		});
+		expect(sink.api?.running).toBe('png');
+		await act(async () => {
+			releaseOld?.();
+			await oldExport;
+		});
+		// Old aborted export settling must not clear running or set AbortError on the active export.
+		expect(sink.api?.running).toBe('png');
+		expect(sink.api?.error).toBeNull();
+		await act(async () => {
+			releaseNew?.();
+			await newExport;
+		});
+		expect(sink.api?.running).toBeNull();
+		// Swapping editor aborts the active export on cleanup.
+		await act(async () => {
+			oldExport = sink.api!.png().catch((e: unknown) => e);
+		});
+		await rendered.rerender(make('visible', ed2));
+		expect(sink.api?.running).toBeNull();
+	});
+
+	it('onReady throwing cleans up the editor when onError is absent and ignores repeated Space keydown', async () => {
+		const renderers = countingRenderers();
+		let readyThrew = false;
+		const rendered = await render(
+			createElement(CanvasForgeStage, {
+				document: twoScenes(),
+				fonts: noFonts,
+				onReady: () => {
+					readyThrew = true;
+					throw new Error('ready failed');
+				},
+				options: { resolution: 1, scheduler: manualScheduler(), renderer: renderers.factory }
+			})
+		);
+		await act(async () => {
+			await vi.waitFor(() => expect(readyThrew).toBe(true), { timeout: 10_000 });
+		});
+		expect(rendered.container.querySelector('[role="alert"]')?.textContent ?? '').toContain('ready failed');
+		expect(renderers.live()).toEqual([]);
+		await rendered.unmount();
+
+		const stage = await renderStage();
+		const overlay = stage.editor.overlay as unknown as HTMLElement;
+		overlay.focus();
+		overlay.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true, repeat: true }));
+		expect(stage.editor.getState().playing).toBe(false);
+	});
 });

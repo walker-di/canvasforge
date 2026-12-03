@@ -134,4 +134,36 @@ describe('video bytes are never copied into memory by the editor loaders', () =>
 			session.destroy();
 		}
 	});
+
+	it('insertVideo revokes its object URL when insertion fails before committing', async () => {
+		const created: string[] = [];
+		const revoked: string[] = [];
+		const origCreate = URL.createObjectURL;
+		const origRevoke = URL.revokeObjectURL;
+		vi.stubGlobal('URL', {
+			...URL,
+			createObjectURL: vi.fn((blob: Blob) => {
+				const url = origCreate ? origCreate(blob) : `blob:mock-${created.length}`;
+				created.push(url);
+				return url;
+			}),
+			revokeObjectURL: vi.fn((url: string) => {
+				revoked.push(url);
+				origRevoke?.(url);
+			})
+		});
+		try {
+			const media = vi.fn(async () => ({
+				createMediaPipeline: vi.fn(() => ({ mode: 'exact', setMode: vi.fn(), destroy: vi.fn() })),
+				probeVideo: vi.fn(async () => ({ canDecode: true, width: 320, height: 180, durationMs: 1000, hasAudio: false }))
+			}) as never);
+			const harness = await makeEditor(doc([scene('s', 1000)]), { media });
+			harnesses.push(harness);
+			await expect(harness.editor.insertVideo(new Blob([new Uint8Array(8)], { type: 'video/mp4' }), { layerId: 'missing' })).rejects.toMatchObject({ code: 'not_found' });
+			expect(created.length).toBe(1);
+			expect(revoked).toEqual(created);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
 });

@@ -366,7 +366,8 @@ export function computeTransform(input: TransformInput): TransformResult {
 		if (placed) members.push(placed);
 	}
 	const editable = members.filter((placed) => !placed.locked);
-	const kind = transformKind(input.handle, modifiers, editable.length);
+	const rawKind = transformKind(input.handle, modifiers, editable.length);
+	const kind = rawKind === 'skew' && editable[0]?.localRect === null ? 'resize' : rawKind;
 	const none: TransformResult = Object.freeze({ kind, edits: Object.freeze([]), delta: Object.freeze({ x: 0, y: 0 }), angle: 0 });
 	const boxes = members.map(nodeBox).filter((box): box is OrientedBox => box !== null);
 	const box = members.length === 1 ? boxes[0] ?? null : boxOfBoxes(boxes);
@@ -446,7 +447,8 @@ export function computeTransform(input: TransformInput): TransformResult {
 
 	if (kind === 'skew') {
 		const placed = editable[0]!;
-		const r = placed.localRect!;
+		const r = placed.localRect;
+		if (r === null) return none;
 		const { state, size, node } = placed;
 		const dir = handleDirection(handle);
 		const fixed = fixedPoint(handle, r, {});

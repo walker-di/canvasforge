@@ -414,4 +414,22 @@ describe('Templates panel standalone and localised (CF-209)', () => {
 			expect(host.querySelector(`#${CSS.escape(name.getAttribute('aria-errormessage')!)}`)!.textContent).toBe(messages.invalidVariableName);
 		});
 	}
+
+	it('removing a variable does not leak invalid text drafts onto the next variable row', async () => {
+		const editor = await renderStudio();
+		const firstInput = page.getByLabelText('Default of headline', { exact: true }).element() as HTMLInputElement;
+		await userEvent.fill(firstInput, 'x'.repeat(20_001));
+		firstInput.dispatchEvent(new Event('change', { bubbles: true }));
+		flushSync();
+		expect(firstInput.getAttribute('aria-invalid')).toBe('true');
+
+		const removeBtn = host.querySelector<HTMLButtonElement>('[data-cf-variable="headline"] [data-cf-variable-remove]')!;
+		await userEvent.click(removeBtn);
+		const confirmBtn = host.querySelector<HTMLButtonElement>('[data-cf-variable="headline"] [data-cf-variable-remove-inline]')!;
+		await userEvent.click(confirmBtn);
+		flushSync();
+		expect(editor.getState().document.variables['headline']).toBeUndefined();
+		const nextInput = page.getByLabelText('Default of spare', { exact: true }).element() as HTMLInputElement;
+		expect(nextInput.getAttribute('aria-invalid')).toBeNull();
+	});
 });

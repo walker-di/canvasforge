@@ -25,6 +25,8 @@ export default defineConfig({
 			// Loaded by the editor with a dynamic import for documents with 3D (CF-308): it and Three become chunks of their own.
 			{ find: /^@canvasforge\/renderer-3d$/, replacement: source('renderer-3d') },
 			{ find: /^@canvasforge\/exporter-svg$/, replacement: source('exporter-svg') },
+			{ find: /^@canvasforge\/exporter-pdf$/, replacement: source('exporter-pdf') },
+			{ find: /^@canvasforge\/exporter-hyperframes$/, replacement: source('exporter-hyperframes') },
 			{ find: /^@canvasforge\/svelte$/, replacement: source('svelte') },
 			// The headless storyboard helpers behind the Board, Ekonte and Animatic views (CF-501).
 			{ find: /^@canvasforge\/storyboard$/, replacement: source('storyboard') },

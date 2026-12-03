@@ -202,14 +202,14 @@ export function keyframeValueRange(property: KeyframeProperty): { readonly min: 
 	switch (property) {
 		case 'transform.x':
 		case 'transform.y':
-		case 'rotX':
-		case 'rotY':
-		case 'rotZ':
 			return { min: -1_000_000, max: 1_000_000 };
 		case 'transform.scaleX':
 		case 'transform.scaleY':
 			return { min: -100, max: 100 };
 		case 'transform.rotation':
+		case 'rotX':
+		case 'rotY':
+		case 'rotZ':
 			return { min: -3600, max: 3600 };
 		case 'transform.skewX':
 		case 'transform.skewY':

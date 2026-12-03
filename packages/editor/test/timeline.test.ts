@@ -10,6 +10,7 @@ import {
 	easingIssue,
 	existingKeyframes,
 	frameStepMs,
+	keyframeValueRange,
 	keyframesEasing,
 	lastPlayheadMs,
 	nearestSnap,
@@ -594,5 +595,8 @@ describe('editor.timeline', () => {
 		// The end of the first scene belongs to the next one: the playhead stops 1 ms before.
 		expect(editor.getState()).toMatchObject({ activeSceneId: 's1', sceneLocalMs: 999 });
 		expect(() => t.pasteKeyframes('a')).toThrow(/clipboard is empty/);
+		expect(keyframeValueRange('rotX')).toEqual({ min: -3600, max: 3600 });
+		expect(keyframeValueRange('rotY')).toEqual({ min: -3600, max: 3600 });
+		expect(keyframeValueRange('rotZ')).toEqual({ min: -3600, max: 3600 });
 	});
 });

@@ -905,3 +905,89 @@ describe('messages', () => {
 		for (const dictionary of [en, ptBR]) expect(formatMessage(dictionary.timelineSelectedKeyframes, { count: 1 })).not.toMatch(/keyframes|quadros/u);
 	});
 });
+
+describe('Studio regressions (queue, shortcuts, export naming)', () => {
+	it('does not reset undo history when an older reported document arrives after a newer edit', async () => {
+		const initial = twoScenes();
+		const box: { editor?: Editor } = {};
+		let delayedSet: ((next: CFDocument) => void) | undefined;
+		const emitted: CFDocument[] = [];
+		component = mount(StateHarness, {
+			target: host,
+			props: {
+				initial,
+				assets: noAssets,
+				fonts: noFonts,
+				options: { resolution: 1, scheduler: manualScheduler() },
+				onready: (ready: Editor, set: (next: CFDocument) => void) => {
+					box.editor = ready;
+					delayedSet = set;
+				},
+				onhostchange: (doc: CFDocument) => emitted.push(doc)
+			}
+		});
+		await vi.waitFor(() => expect(delayedSet).toBeDefined(), { timeout: 10_000 });
+		const studioEditor = box.editor!;
+		studioEditor.commands.addScene();
+		const firstDoc = emitted.at(-1)!;
+		studioEditor.commands.addScene();
+		const secondDoc = emitted.at(-1)!;
+		expect(studioEditor.getState().document.scenes).toHaveLength(4);
+		expect(studioEditor.getState().canUndo).toBe(true);
+		// Host echoes firstDoc after secondDoc was already emitted: must NOT reset to 3 scenes or wipe undo.
+		delayedSet!(firstDoc);
+		flushSync();
+		expect(studioEditor.getState().document.scenes).toHaveLength(4);
+		expect(studioEditor.getState().canUndo).toBe(true);
+		delayedSet!(secondDoc);
+		flushSync();
+		expect(studioEditor.getState().document.scenes).toHaveLength(4);
+		expect(studioEditor.getState().canUndo).toBe(true);
+	});
+
+	it('ignores Ctrl+Alt+M outside Design view, ignores repeated Space, and captures PNG scene name before await', async () => {
+		const doc = twoScenes();
+		doc.scenes[0]!.layers[0]!.children = [
+			{ id: 'r1', type: 'shape', shape: 'rect', visible: true, locked: false, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 }, opacity: 1, width: 10, height: 10, fill: '#ff0000' },
+			{ id: 'r2', type: 'shape', shape: 'ellipse', visible: true, locked: false, transform: { x: 2, y: 2, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 }, opacity: 1, width: 6, height: 6, fill: '#00ff00' }
+		];
+		const box: { editor?: Editor } = {};
+		component = mount(Harness, {
+			target: host,
+			props: {
+				document: doc,
+				assets: noAssets,
+				fonts: noFonts,
+				view: 'board',
+				options: { resolution: 1, scheduler: manualScheduler() },
+				onready: (ed: Editor) => (box.editor = ed)
+			}
+		});
+		await vi.waitFor(() => expect(box.editor).toBeDefined(), { timeout: 10_000 });
+		const ed = box.editor!;
+		ed.select(['r1', 'r2']);
+		flushSync();
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', ctrlKey: true, altKey: true, bubbles: true, cancelable: true }));
+		expect(ed.getState().document.scenes[0]!.layers[0]!.children[0]!.mask).toBeUndefined();
+
+		// Repeated Space must not toggle playback.
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true, repeat: true }));
+		expect(ed.getState().playing).toBe(false);
+
+		// PNG export names file from the scene active at the moment of the click.
+		let releasePng: ((blob: Blob) => void) | undefined;
+		vi.spyOn(ed.export, 'png').mockImplementationOnce(() => new Promise<Blob>((resolve) => (releasePng = resolve)));
+		const downloads: string[] = [];
+		vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:png');
+		vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+		vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+			downloads.push(this.download);
+		});
+		await userEvent.click(page.getByRole('button', { name: 'Export PNG' }));
+		await vi.waitFor(() => expect(releasePng).toBeDefined());
+		ed.selectScene('blue');
+		releasePng!(new Blob(['png'], { type: 'image/png' }));
+		await vi.waitFor(() => expect(downloads).toHaveLength(1));
+		expect(downloads[0]).toBe('two-scenes-scene-1.png');
+	});
+});

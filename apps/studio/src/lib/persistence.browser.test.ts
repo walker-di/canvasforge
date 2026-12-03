@@ -315,4 +315,48 @@ describe('Studio project keeper (the page’s persistence rules)', () => {
 		expect(await savedTitle(name)).toBe('after a failed reset');
 		keeper.dispose();
 	});
+
+	it('replace() waits for and disposes the prior autosave before beforeStart runs, avoiding stale asset source reads', async () => {
+		const { name } = await freshStore();
+		const oldBytes = deferred<Blob>();
+		let sessionSources: Record<string, string> = { 'vid-user': 'old-source' };
+		const reads: string[] = [];
+		const keeper = createProjectKeeper({
+			open: async () => {
+				const store = await openProjectStore(name);
+				stores.push(store);
+				return store;
+			},
+			supplied,
+			autosave: (store) =>
+				createAutosave({
+					store,
+					isBuiltin: supplied,
+					blob: (asset) => {
+						const src = sessionSources[asset.id];
+						if (!src) return Promise.reject(new Error(`missing source for ${asset.id}`));
+						reads.push(`${asset.id}:${src}`);
+						return src === 'old-source' ? oldBytes.promise : Promise.resolve(new Blob([new Uint8Array([2])]));
+					},
+					delayMs: 10_000
+				})
+		});
+		await keeper.open();
+		keeper.schedule({ ...withUserVideo(showcase()), title: 'old' });
+		void keeper.flush();
+		await vi.waitFor(() => expect(reads).toEqual(['vid-user:old-source']));
+
+		let swappedBeforeOldFinished = false;
+		const replacing = keeper.replace({ ...withUserVideo(showcase()), title: 'new' }, () => {
+			if (reads.length !== 1) swappedBeforeOldFinished = true;
+			sessionSources = { 'vid-user': 'new-source' };
+		});
+		// Release the in-flight old read; beforeStart must run only after dispose() finishes.
+		oldBytes.resolve(new Blob([new Uint8Array([1])]));
+		await replacing;
+		expect(swappedBeforeOldFinished).toBe(false);
+		expect(reads).toEqual(['vid-user:old-source', 'vid-user:new-source']);
+		expect(await savedTitle(name)).toBe('new');
+		keeper.dispose();
+	});
 });

@@ -223,7 +223,16 @@ Strings come from `messages`; colours from the `--cf-*` custom properties.
 		</div>
 	</div>
 	<p id="{uid}-keys" class="cf-board__hint">{m.boardKeys}</p>
-	<ol class="cf-board__grid" style:--cf-board-card={`${pictureWidth}px`} aria-label={m.boardCuts} aria-describedby="{uid}-keys" bind:this={list}>
+	<ol
+		class="cf-board__grid"
+		style:--cf-board-card={`${pictureWidth}px`}
+		aria-label={m.boardCuts}
+		aria-describedby="{uid}-keys"
+		bind:this={list}
+		ondragleave={(event) => {
+			if (!event.currentTarget.contains(event.relatedTarget as Node | null)) dropIndex = null;
+		}}
+	>
 		{#each rows as row, index (row.sceneId)}
 			{@const pic = picture(row.sceneId)}
 			{@const camera = cameraSummary(row.camera, m)}
@@ -234,6 +243,9 @@ Strings come from `messages`; colours from the `--cf-*` custom properties.
 				draggable="true"
 				ondragstart={(event) => onDragStart(event, index)}
 				ondragover={(event) => onDragOver(event, index)}
+				ondragleave={(event) => {
+					if (dropIndex === index && !event.currentTarget.contains(event.relatedTarget as Node | null)) dropIndex = null;
+				}}
 				ondrop={(event) => onDrop(event, index)}
 				ondragend={onDragEnd}
 				data-cf-scene={row.sceneId}

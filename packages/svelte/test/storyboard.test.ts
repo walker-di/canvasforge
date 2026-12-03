@@ -1,8 +1,8 @@
-import { createEditor, type Editor } from '@canvasforge/editor';
+import { createEditor, type CFDocument, type Editor } from '@canvasforge/editor';
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { en, ja, ptBR } from '../src/index.js';
+import { createScenePictures, en, ja, ptBR } from '../src/index.js';
 import Harness from './Harness.svelte';
 import StoryboardHarness from './StoryboardHarness.svelte';
 import ViewHarness from './ViewHarness.svelte';
@@ -468,5 +468,60 @@ describe('storyboard view messages', () => {
 		expect(page.getByLabelText('Letreiro, corte 3').element()).toBeTruthy();
 		expect(ja.cameraMoves.pan_right).toBe('右パン');
 		expect(Object.keys(ptBR.shotSizes)).toEqual(Object.keys(en.shotSizes));
+	});
+
+	it('createScenePictures succeeds when an image variable has an empty default or lenient preview', async () => {
+		const doc = storyboardScenes() as CFDocument;
+		const withEmptyVar: CFDocument = {
+			...doc,
+			variables: { headline: { type: 'text', default: 'Demo' }, photo: { type: 'image', default: '' } },
+			scenes: [
+				{
+					...doc.scenes[0]!,
+					layers: [
+						{
+							...doc.scenes[0]!.layers[0]!,
+							children: [{ id: 'p', type: 'image', visible: true, locked: false, transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 }, opacity: 1, assetId: { var: 'photo' }, width: 40, height: 40, fit: 'cover' }]
+						}
+					]
+				},
+				...doc.scenes.slice(1)
+			]
+		};
+		editor = await createEditor({ document: withEmptyVar, assets: noAssets, fonts: noFonts, resolution: 1, scheduler: manualScheduler() });
+		const updates: string[] = [];
+		const pics = createScenePictures(editor, { width: 120, onchange: () => updates.push('updated') });
+		try {
+			pics.update(withEmptyVar, [{ sceneId: withEmptyVar.scenes[0]!.id, atMs: 0 }]);
+			await vi.waitFor(() => expect(pics.get(withEmptyVar.scenes[0]!.id)?.url).toMatch(/^blob:/u), { timeout: 10_000 });
+			expect(pics.get(withEmptyVar.scenes[0]!.id)?.failed).toBe(false);
+			editor.setTemplatePreview({ headline: 'Partial' });
+			pics.update(withEmptyVar, [{ sceneId: withEmptyVar.scenes[0]!.id, atMs: 0 }]);
+			await vi.waitFor(() => expect(updates.length).toBeGreaterThanOrEqual(2), { timeout: 10_000 });
+			expect(pics.get(withEmptyVar.scenes[0]!.id)?.failed).toBe(false);
+		} finally {
+			pics.destroy();
+		}
+	});
+
+	it('AnimaticPlayer ignores repeated Space/K keys and BoardView clears drop highlight on dragleave', async () => {
+		const target = await renderView('animatic');
+		const section = host.querySelector<HTMLElement>('.cf-animatic')!;
+		section.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true, repeat: true }));
+		section.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true, repeat: true }));
+		expect(target.getState().playing).toBe(false);
+		unmount(component!);
+		component = undefined;
+
+		component = mount(StoryboardHarness, { target: host, props: { editor: target, view: 'board', pictures: false } });
+		flushSync();
+		const items = host.querySelectorAll<HTMLElement>('.cf-board__item');
+		items[0]!.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: new DataTransfer() }));
+		items[1]!.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: new DataTransfer() }));
+		flushSync();
+		expect(items[1]!.classList.contains('cf-board__item--drop')).toBe(true);
+		items[1]!.dispatchEvent(new DragEvent('dragleave', { bubbles: true, relatedTarget: host }));
+		flushSync();
+		expect(items[1]!.classList.contains('cf-board__item--drop')).toBe(false);
 	});
 });

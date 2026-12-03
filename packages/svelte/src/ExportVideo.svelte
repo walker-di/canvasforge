@@ -50,6 +50,8 @@ the dialog closes.
 	/** The media module could not be loaded (both formats unavailable for that reason, not a codec). */
 	let loadFailed = $state(false);
 	let unmounted = false;
+	/** Bumped on every open so a stale canVideo probe never clobbers a newer dialog opening. */
+	let openGeneration = 0;
 
 	onDestroy(() => {
 		unmounted = true;
@@ -76,6 +78,7 @@ the dialog closes.
 
 	async function openDialog(): Promise<void> {
 		if (!dialog || open) return;
+		const generation = ++openGeneration;
 		status = '';
 		progress = undefined;
 		const current = editor.getState().document;
@@ -94,6 +97,7 @@ the dialog closes.
 					})
 				)
 			);
+			if (unmounted || !open || generation !== openGeneration) return;
 			loadFailed = failed;
 			const next: Partial<Record<VideoExportFormat, VideoExportCapability>> = {};
 			FORMATS.forEach((value, index) => {
@@ -102,7 +106,7 @@ the dialog closes.
 			capabilities = next;
 			if (!supported(format)) format = FORMATS.find((value) => supported(value)) ?? format;
 		} finally {
-			checking = false;
+			if (!unmounted && generation === openGeneration) checking = false;
 		}
 	}
 
@@ -114,9 +118,12 @@ the dialog closes.
 		link.rel = 'noopener';
 		link.style.display = 'none';
 		window.document.body.appendChild(link);
-		link.click();
-		link.remove();
-		setTimeout(() => URL.revokeObjectURL(url), 0);
+		try {
+			link.click();
+		} finally {
+			link.remove();
+			setTimeout(() => URL.revokeObjectURL(url), 0);
+		}
 	}
 
 	async function start(): Promise<void> {
@@ -132,6 +139,7 @@ the dialog closes.
 		try {
 			// Too large for memory: stream into a file the user picks (the picker runs within the click's activation).
 			const plan = await editor.export.planVideo({ format: chosen }).catch(() => undefined);
+			if (signal.aborted) signal.throwIfAborted();
 			if (plan?.needsTarget) {
 				const picker = (window as { showSaveFilePicker?: (options: unknown) => Promise<{ createWritable(): Promise<WritableStream> }> }).showSaveFilePicker;
 				if (typeof picker !== 'function') {

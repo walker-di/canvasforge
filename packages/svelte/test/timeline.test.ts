@@ -2,7 +2,8 @@ import { createEditor, findNode, type CFDocument, type Editor, type Keyframe, ty
 import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
-import { ja, ptBR, type MessageOverrides } from '../src/index.js';
+import { ja, ptBR, en, type MessageOverrides } from '../src/index.js';
+import EasingHarness from './EasingHarness.svelte';
 import Harness from './Harness.svelte';
 import TimelineHarness from './TimelineHarness.svelte';
 import { manualScheduler, noAssets, noFonts } from './fixtures.js';
@@ -716,5 +717,66 @@ describe('Timeline details (CF-306)', () => {
 		await userEvent.click(toggle);
 		expect(xKeyframes(ed).map((frame) => frame.atMs)).toEqual([0]);
 		expect(labels(ed)).toEqual(['timeline-remove-keyframe']);
+	});
+
+	it('cancels an active timeline drag on unmount and handles ruler lostpointercapture', async () => {
+		const ed = await renderTimeline();
+		await userEvent.click(page.getByRole('button', { name: 'Expand Box A' }));
+		const area = track('a|transform.x');
+		const y = area.getBoundingClientRect().top + 14;
+		pointer(diamonds('a|transform.x')[1]!, 'pointerdown', xAt(500), y);
+		pointer(area, 'pointermove', xAt(560), y, { shiftKey: true });
+		expect(ed.store.activeGesture()).not.toBeNull();
+		unmount(component!);
+		component = undefined;
+		expect(ed.store.activeGesture()).toBeNull();
+
+		component = mount(TimelineHarness, { target: host, props: { editor: ed } });
+		flushSync();
+		const ruler = host.querySelector<HTMLElement>('[data-cf-timeline-ruler]')!;
+		const rulerBox = ruler.getBoundingClientRect();
+		pointer(ruler, 'pointerdown', rulerBox.left + 20, rulerBox.top + 8);
+		ruler.dispatchEvent(new PointerEvent('lostpointercapture', { bubbles: true }));
+		const msBefore = ed.getState().sceneLocalMs;
+		pointer(ruler, 'pointermove', rulerBox.right - 20, rulerBox.top + 8);
+		expect(ed.getState().sceneLocalMs).toBe(msBefore);
+	});
+
+	it('EasingEditor syncs external value changes, ignores zero-width SVGs and cancels on lostpointercapture', () => {
+		let setVal: ((next: 'linear' | 'ease_in') => void) | undefined;
+		const applied: unknown[] = [];
+		const easingHost = document.createElement('div');
+		host.appendChild(easingHost);
+		const easingComp = mount(EasingHarness, {
+			target: easingHost,
+			props: {
+				initial: 'linear',
+				m: en,
+				onapply: (v) => applied.push(v),
+				onclose: () => {},
+				onready: (s) => (setVal = s as (next: 'linear' | 'ease_in') => void)
+			}
+		});
+		try {
+			flushSync();
+			expect((easingHost.querySelector('[data-cf-easing-number="0"]') as HTMLInputElement).value).toBe('0');
+			setVal!('ease_in');
+			flushSync();
+			expect((easingHost.querySelector('[data-cf-easing-number="0"]') as HTMLInputElement).value).toBe('0.33');
+			const handle = easingHost.querySelector<SVGElement>('[data-cf-easing-handle="0"]')!;
+			// Zero-width SVG guard: move does not produce NaN.
+			const svg = easingHost.querySelector<SVGSVGElement>('[data-cf-easing-curve]')!;
+			const origRect = svg.getBoundingClientRect.bind(svg);
+			svg.getBoundingClientRect = () => ({ ...origRect(), width: 0, height: 0, left: 0, top: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON: () => ({}) });
+			pointer(handle, 'pointerdown', 10, 10);
+			pointer(handle, 'pointermove', 20, 20);
+			expect((easingHost.querySelector('[data-cf-easing-number="0"]') as HTMLInputElement).value).toBe('0.33');
+			handle.dispatchEvent(new PointerEvent('lostpointercapture', { bubbles: true }));
+			pointer(handle, 'pointerup', 20, 20);
+			expect(applied).toEqual([]);
+		} finally {
+			unmount(easingComp);
+			easingHost.remove();
+		}
 	});
 });

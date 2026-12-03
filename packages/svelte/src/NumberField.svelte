@@ -96,7 +96,9 @@ drop a draft when the field starts showing another element.
 			draft = null;
 			invalid = false;
 		} else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-			const typed = draft !== null && draft.trim() !== '' && Number.isFinite(Number(draft)) ? Number(draft) / display : undefined;
+			const rawDraft = draft !== null ? draft.trim().replace(',', '.') : '';
+			const parsedDraft = rawDraft === '' ? Number.NaN : Number(rawDraft);
+			const typed = Number.isFinite(parsedDraft) ? parsedDraft / display : undefined;
 			// A mixed field has no common value to step from: leave every element as it is.
 			const base = typed ?? (typeof value === 'number' ? value : value === MIXED ? undefined : min > 0 ? min : 0);
 			if (base === undefined) return;

@@ -60,7 +60,10 @@ afterEach(() => {
 	for (const fn of cleanups.splice(0)) fn();
 });
 
-function setup(document: CFDocument = makeDoc(defaultChildren()), options: { keepsTextSession?: (element: Element) => boolean } = {}): Harness {
+function setup(
+	document: CFDocument = makeDoc(defaultChildren()),
+	options: { keepsTextSession?: (element: Element) => boolean; textToolbarRoot?: () => Element | null } = {}
+): Harness {
 	const host = window.document.createElement('div');
 	host.style.cssText = `position:absolute;left:20px;top:30px;width:${1280 * SCALE}px;height:${720 * SCALE}px;background:#eee;`;
 	const outside = window.document.createElement('button');
@@ -928,5 +931,74 @@ describe('inline text editing: toolbars and focus', () => {
 		// With an unlocked one: its state only (the locked bold one does not make it mixed).
 		h.interaction.setSelection(['t', 'locked']);
 		expect(h.interaction.getState().textStyle!.bold).toBe(false);
+	});
+
+	it('prevents native HTML paste during IME composition and widens word-delete to grapheme boundaries', () => {
+		const h = setup(makeDoc([text('t', { x: 100, y: 100 }, { text: 'a 👋🏽 b', runs: [] })]));
+		const box = edit(h);
+		box.dispatchEvent(new CompositionEvent('compositionstart', { data: '' }));
+		const pasteData = new DataTransfer();
+		pasteData.setData('text/html', '<b>injected</b>');
+		pasteData.setData('text/plain', 'injected');
+		const paste = new ClipboardEvent('paste', { clipboardData: pasteData, cancelable: true });
+		box.dispatchEvent(paste);
+		expect(paste.defaultPrevented).toBe(true);
+		expect(box.querySelector('b')).toBeNull();
+		box.dispatchEvent(new CompositionEvent('compositionend', { data: '' }));
+
+		// Position caret mid-emoji (index 4 inside the skin-tone emoji cluster [2..6]) and deleteWordBackward [1..4].
+		placeCaret(box, 4, 4);
+		const textNode = box.querySelector('span')?.firstChild;
+		expect(textNode).toBeTruthy();
+		const target = new StaticRange({ startContainer: textNode!, startOffset: 1, endContainer: textNode!, endOffset: 4 });
+		box.dispatchEvent(
+			new InputEvent('beforeinput', {
+				inputType: 'deleteWordBackward',
+				cancelable: true,
+				targetRanges: [target]
+			})
+		);
+		h.interaction.endTextEdit();
+		// Grapheme widening deletes the space and entire 👋🏽 cluster, leaving valid UTF-16 without orphan surrogates.
+		expect(h.node().text).toBe('a b');
+	});
+
+	it('textToolbarRoot scopes Alt+F10 and keep-session matching to one studio instance', async () => {
+		const rootA = window.document.createElement('div');
+		const barA = window.document.createElement('div');
+		barA.setAttribute(TEXT_TOOLBAR_ATTR, '');
+		const btnA = window.document.createElement('button');
+		btnA.type = 'button';
+		btnA.textContent = 'Bold A';
+		barA.append(btnA);
+		rootA.append(barA);
+
+		const rootB = window.document.createElement('div');
+		const barB = window.document.createElement('div');
+		barB.setAttribute(TEXT_TOOLBAR_ATTR, '');
+		const btnB = window.document.createElement('button');
+		btnB.type = 'button';
+		btnB.textContent = 'Bold B';
+		barB.append(btnB);
+		rootB.append(barB);
+
+		window.document.body.prepend(rootA);
+		window.document.body.append(rootB);
+		cleanups.push(() => {
+			rootA.remove();
+			rootB.remove();
+		});
+
+		const h = setup(undefined, { textToolbarRoot: () => rootB });
+		// Move h's toolbar out of scope too so Alt+F10 only sees barB (barA precedes it in DOM).
+		h.toolbar.removeAttribute(TEXT_TOOLBAR_ATTR);
+		const box = edit(h);
+		placeCaret(box, 0, 5);
+		await userEvent.keyboard('{Alt>}{F10}{/Alt}');
+		expect(window.document.activeElement).toBe(btnB);
+		expect(h.interaction.textEditing).toBe('t');
+		// Moving focus to Studio A's toolbar must NOT keep Studio B's session open.
+		btnA.focus();
+		expect(h.interaction.textEditing).toBeNull();
 	});
 });

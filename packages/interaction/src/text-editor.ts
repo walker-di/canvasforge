@@ -50,9 +50,14 @@ export interface TextEditorOptions {
 	keepsSession?: ((element: Element) => boolean) | undefined;
 	/**
 	 * The toolbar Alt+F10 moves focus into (its first enabled control).
-	 * Default: the first element with `data-cf-text-toolbar` in the document.
+	 * Default: the first element with `data-cf-text-toolbar` inside {@link toolbarRoot} (or the document).
 	 */
 	toolbar?: (() => Element | null) | undefined;
+	/**
+	 * Root element scoping `[data-cf-text-toolbar]` lookup and keep-session
+	 * matching so multiple editor instances on the same page do not collide.
+	 */
+	toolbarRoot?: (() => Element | null) | undefined;
 	/**
 	 * The user asked to finish: Escape or Ctrl/Cmd+Enter (outside an IME
 	 * composition), or focus left the box for something that does not keep
@@ -122,7 +127,10 @@ interface Snapshot {
 
 type EditKind = 'typing' | 'delete' | 'other';
 
-const defaultKeepsSession = (element: Element): boolean => element.closest(`[${TEXT_TOOLBAR_ATTR}]`) !== null;
+const defaultKeepsSession = (element: Element, root: Element | null): boolean => {
+	const bar = element.closest(`[${TEXT_TOOLBAR_ATTR}]`);
+	return bar !== null && (root === null || root.contains(bar));
+};
 
 /**
  * Create the inline rich-text editor of plan decision D8 (CF-204): a
@@ -161,7 +169,7 @@ export function createTextEditor(options: TextEditorOptions): TextEditor {
 	const { host } = options;
 	const doc = host.ownerDocument;
 	const hostKeepsSession = options.keepsSession;
-	const keepsSession = (target: Element): boolean => defaultKeepsSession(target) || (hostKeepsSession?.(target) ?? false);
+	const keepsSession = (target: Element): boolean => defaultKeepsSession(target, options.toolbarRoot?.() ?? null) || (hostKeepsSession?.(target) ?? false);
 	let base: TextStyle = options.node.base;
 	let paragraph: ParagraphStyle = options.node.paragraph;
 	let text = options.node.text;
@@ -469,7 +477,7 @@ export function createTextEditor(options: TextEditorOptions): TextEditor {
 				if (event.inputType.startsWith('delete')) {
 					// Word / line deletions: the browser's target range, widened to whole graphemes.
 					const range = collapsed ? targetRange(event) : selection;
-					if (range && range.end > range.start) edit(range.start, range.end, '', 'delete');
+					if (range && range.end > range.start) edit(graphemeFloor(text, range.start), graphemeCeil(text, range.end), '', 'delete');
 				}
 			// Other formatting commands (font name, justify, lists…) are not part of the model.
 		}
@@ -482,8 +490,8 @@ export function createTextEditor(options: TextEditorOptions): TextEditor {
 	}
 
 	function onPaste(event: ClipboardEvent): void {
-		if (destroyed || composing) return;
 		event.preventDefault();
+		if (destroyed || composing) return;
 		const current = readDomSelection() ?? selection;
 		setSelectionModel(current);
 		edit(selection.start, selection.end, normalizeNewlines(event.clipboardData?.getData('text/plain') ?? ''), 'other');
@@ -557,7 +565,8 @@ export function createTextEditor(options: TextEditorOptions): TextEditor {
 
 	/** Focus the toolbar's first enabled control (Alt+F10). Returns whether one took focus. */
 	function focusToolbar(): boolean {
-		const toolbar = options.toolbar ? options.toolbar() : doc.querySelector(`[${TEXT_TOOLBAR_ATTR}]`);
+		const scope = options.toolbarRoot?.() ?? doc;
+		const toolbar = options.toolbar ? options.toolbar() : scope.querySelector(`[${TEXT_TOOLBAR_ATTR}]`);
 		if (!toolbar) return false;
 		for (const control of toolbar.querySelectorAll<HTMLElement>('button, input, select, textarea, [tabindex]')) {
 			if (control.matches(':disabled') || control.tabIndex < 0 || !keepsSession(control)) continue;

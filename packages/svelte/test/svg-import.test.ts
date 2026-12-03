@@ -291,4 +291,18 @@ describe('<Studio> SVG colours', () => {
 		flushSync();
 		expect(host.querySelector('[data-cf-svg-colors]')).toBeNull();
 	});
+
+	it('importSvg inserts into the selected node layer rather than always picking the top layer', async () => {
+		const base = twoScenes();
+		const r1 = { ...base.scenes[0]!.layers[0]!.children[0]!, id: 'r1' };
+		base.scenes[0]!.layers = [
+			{ id: 'l1', name: 'Bottom', visible: true, locked: false, opacity: 1, children: [r1] },
+			{ id: 'l2', name: 'Top', visible: true, locked: false, opacity: 1, children: [] }
+		];
+		const editor = await renderStudio(undefined, base);
+		editor.interaction!.setSelection(['r1']);
+		const { nodeId } = await editor.importSvg(ICON);
+		expect(editor.store.get().scenes[0]!.layers[0]!.children.some((n) => n.id === nodeId)).toBe(true);
+		expect(editor.store.get().scenes[0]!.layers[1]!.children).toHaveLength(0);
+	});
 });

@@ -68,7 +68,12 @@ undo step; back to the original colour removes the entry).
 
 	async function reset(event: MouseEvent): Promise<void> {
 		const button = event.currentTarget as HTMLButtonElement;
-		editor.commands.setSvgRecolor(node.id, undefined);
+		try {
+			editor.commands.setSvgRecolor(node.id, undefined);
+		} catch (error) {
+			onerror?.(error instanceof Error ? error.message : String(error));
+			return;
+		}
 		await tick();
 		// The button disabled itself: keep keyboard users on the stage rather than the page body.
 		const active = document.activeElement;

@@ -128,11 +128,11 @@ announced when the cut changes.
 	}
 
 	function onKeydown(event: KeyboardEvent): void {
-		if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return;
+		if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || isTypingTarget(event.target)) return;
 		const onSlider = event.target instanceof HTMLInputElement && event.target.type === 'range';
 		const onButton = event.target instanceof HTMLButtonElement;
 		let handled = true;
-		if ((event.key === ' ' && !onButton) || event.key === 'k' || event.key === 'K') editor.togglePlay();
+		if (!event.repeat && ((event.key === ' ' && !onButton) || event.key === 'k' || event.key === 'K')) editor.togglePlay();
 		else if (event.key === 'ArrowLeft' && !onSlider) goToCut(current - 1);
 		else if (event.key === 'ArrowRight' && !onSlider) goToCut(current + 1);
 		else if (event.key === ',') stepFrame(-1);

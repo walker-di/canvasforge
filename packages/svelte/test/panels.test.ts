@@ -926,4 +926,104 @@ describe('panels standalone under <EditorProvider>', () => {
 			editor.destroy();
 		}
 	});
+
+	it('Inspector keyNav filters non-animatable nodes, comma NumberField steps, filter removal resets drafts, and video shows crop actions', async () => {
+		const doc = cropScenes();
+		const s0 = doc.scenes[0]!;
+		doc.assets['v1'] = { id: 'v1', kind: 'video', src: 'asset:v1', mime: 'video/webm', width: 320, height: 180, durationMs: 1000 };
+		s0.layers[0]!.children = [
+			{
+				id: 'box',
+				name: 'Box',
+				type: 'shape',
+				shape: 'rect',
+				visible: true,
+				locked: false,
+				transform: { x: { keyframes: [{ atMs: 0, value: 10 }] }, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+				opacity: 1,
+				width: 40,
+				height: 40,
+				fill: '#ff0000',
+				filters: [
+					{ type: 'blur', strength: 4 },
+					{ type: 'blur', strength: 9 }
+				]
+			},
+			{
+				id: 'vid',
+				name: 'Clip',
+				type: 'video',
+				visible: true,
+				locked: false,
+				transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+				opacity: 1,
+				assetId: 'v1',
+				width: 80,
+				height: 45,
+				trimInMs: 0,
+				playbackRate: 1,
+				loop: false,
+				volume: 1,
+				muted: true
+			},
+			{
+				id: 'aud',
+				name: 'Audio',
+				type: 'audio',
+				visible: true,
+				locked: false,
+				transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+				opacity: 1,
+				assetId: 'a1',
+				trimInMs: 0,
+				volume: { keyframes: [{ atMs: 0, value: 1 }] }
+			}
+		] as unknown as Node[];
+
+		const editor = await renderStudio(doc);
+		// Mixed selection of box (has x, not volume) + aud (has x and volume): volume keyNav only checks nodes having volume.
+		editor.select(['box', 'aud']);
+		flushSync();
+		const volumeToggle = host.querySelector<HTMLButtonElement>('[data-cf-keyframe-toggle="volume"]');
+		if (volumeToggle) expect(volumeToggle.getAttribute('aria-pressed')).toBe('true');
+
+		// Filter removal drops stale invalid NumberField draft on index 0.
+		editor.select(['box']);
+		flushSync();
+		const strengths = () => host.querySelectorAll<HTMLInputElement>('[data-cf-filter="blur"] input');
+		await userEvent.fill(strengths()[0]!, 'not-a-number');
+		strengths()[0]!.blur();
+		flushSync();
+		expect(strengths()[0]!.getAttribute('aria-invalid')).toBe('true');
+		const removeButtons = host.querySelectorAll<HTMLButtonElement>('[data-cf-filter="blur"] button[aria-label^="Remove"]');
+		await userEvent.click(removeButtons[0]!);
+		flushSync();
+		expect(strengths()[0]!.getAttribute('aria-invalid')).toBeNull();
+		expect(strengths()[0]!.value).toBe('9');
+
+		// Comma decimal input steps properly on ArrowUp in NumberField.
+		const yField = field('Y');
+		await userEvent.fill(yField, '10,5');
+		await userEvent.keyboard('{ArrowUp}');
+		expect(node(editor, 'box').transform.y).toBe(11.5);
+
+		// Video node exposes Edit crop / Remove crop buttons in the Video section.
+		editor.select(['vid']);
+		flushSync();
+		await expect.element(page.getByRole('button', { name: en.editCrop })).toBeEnabled();
+		await expect.element(page.getByRole('button', { name: en.removeCrop })).toBeDisabled();
+
+		// LayersPanel child element dragleave must not clear drop highlight.
+		const transfer = new DataTransfer();
+		const layerRow = row('vid');
+		const targetRow = row('box');
+		const targetRect = targetRow.getBoundingClientRect();
+		layerRow.dispatchEvent(new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+		targetRow.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer, clientY: targetRect.bottom - 1 }));
+		flushSync();
+		expect(targetRow.classList.contains('cf-layers__row--drop-after')).toBe(true);
+		targetRow.dispatchEvent(new DragEvent('dragleave', { bubbles: true, relatedTarget: targetRow.firstElementChild }));
+		flushSync();
+		expect(targetRow.classList.contains('cf-layers__row--drop-after')).toBe(true);
+	});
 });

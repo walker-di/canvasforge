@@ -255,4 +255,28 @@ describe('editor audio (CF-304)', () => {
 		harnesses.push(limited);
 		expect(limited.editor.audioLimits.maxBytes).toBe(10);
 	});
+
+	it('all six audio-track commands cancel an active timeline drag', async () => {
+		const clip = { assetId: 'a', startMs: 0, trimInMs: 0, durationMs: 1000, volume: 1 };
+		const harness = await makeEditor(
+			{ ...withAudio(), audioTracks: [{ id: 't1', name: 'Music', clips: [clip] }] },
+			{ media: false }
+		);
+		harnesses.push(harness);
+		const { editor } = harness;
+		const actions: (() => void)[] = [
+			() => editor.commands.addAudioTrack({ name: 'Extra' }),
+			() => editor.commands.renameAudioTrack('t1', 'Bed'),
+			() => editor.commands.addAudioClip('t1', { ...clip, startMs: 1000 }),
+			() => editor.commands.updateAudioClip('t1', 0, { volume: 0.5 }),
+			() => editor.commands.removeAudioClip('t1', 0),
+			() => editor.commands.removeAudioTrack('t1')
+		];
+		for (const action of actions) {
+			const drag = editor.timeline.beginDrag({ kind: 'audio-clip', trackId: 't1', index: 0 });
+			expect(drag.active).toBe(true);
+			action();
+			expect(drag.active).toBe(false);
+		}
+	});
 });

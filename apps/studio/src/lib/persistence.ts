@@ -292,10 +292,13 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 			disposed = true;
 			pending = null;
 			clearTimeout(timer);
-			return running ? running.then(
-				() => undefined,
-				() => undefined
-			) : Promise.resolve();
+			const done = running
+				? running.then(
+						() => undefined,
+						() => undefined
+					)
+				: Promise.resolve();
+			return done.finally(() => blobs.clear());
 		}
 	};
 }
@@ -333,7 +336,7 @@ export interface ProjectKeeper {
 	/** Save a scheduled edit now. */
 	flush(): Promise<void>;
 	/** Make `document` the saved project now (an imported bundle); this also replaces a refused record and starts autosave. */
-	replace(document: CFDocument): Promise<void>;
+	replace(document: CFDocument, beforeStart?: () => void | Promise<void>): Promise<void>;
 	/**
 	 * Forget the saved project: stop autosave (waiting for a save it is
 	 * writing), delete the record and its assets, then autosave again. Autosave
@@ -382,9 +385,14 @@ export function createProjectKeeper(options: ProjectKeeperOptions): ProjectKeepe
 		flush() {
 			return autosave?.flush() ?? Promise.resolve();
 		},
-		async replace(document) {
+		async replace(document, beforeStart) {
+			const previous = autosave;
+			autosave = null;
+			await previous?.dispose();
+			if (disposed) return;
+			await beforeStart?.();
 			if (!store || disposed) return;
-			const target = autosave ?? start(store);
+			const target = start(store);
 			target.schedule(document);
 			await target.flush();
 		},

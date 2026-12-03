@@ -81,9 +81,14 @@ Rendered by `<Stage>`; pass `editor` and the overlay element.
 		];
 		for (const [type, fn] of listeners) element.addEventListener(type, fn as EventListener);
 		return () => {
+			cancel();
 			for (const [type, fn] of listeners) element.removeEventListener(type, fn as EventListener);
 			element.remove();
 		};
+	});
+
+	$effect(() => {
+		if (!shown) cancel();
 	});
 
 	let drag: { handle: CameraDragHandle; drag: CameraDrag; x: number; y: number; width: number; height: number; pointerId: number } | null = null;
@@ -91,6 +96,7 @@ Rendered by `<Stage>`; pass `editor` and the overlay element.
 	function onDown(event: PointerEvent, handle: CameraDragHandle): void {
 		// The stage interaction never sees presses on the frame.
 		event.stopPropagation();
+		if (drag !== null && !drag.drag.active) drag = null;
 		if (event.button !== 0 || drag !== null) return;
 		event.preventDefault();
 		const box = overlay.getBoundingClientRect();

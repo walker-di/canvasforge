@@ -408,6 +408,12 @@ describe('computeTransform: review regressions', () => {
 		expect(sampleNumber(flipped.scaleX, 0)).toBeCloseTo(-2, 9);
 		expect(sampleNumber(flipped.scaleY, 0)).toBeCloseTo(-2, 9);
 	});
+
+	it('does not crash on Ctrl+edge skew when the sole editable node is unbounded', () => {
+		const doc = single([rect('locked', { x: 100, y: 100 }, { locked: true }), group('empty', [])]);
+		const result = run(doc, ['locked', 'empty'], 's', [150, 150], [200, 150], { ctrl: true });
+		expect(result.edits).toEqual([]);
+	});
 });
 
 describe('helpers', () => {

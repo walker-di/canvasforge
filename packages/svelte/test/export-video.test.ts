@@ -223,4 +223,78 @@ describe('Studio Export video (CF-305)', () => {
 		await renderStudio({ media: false }, { exportVideo: ja.exportVideo });
 		await expect.element(page.getByRole('button', { name: ja.exportVideo })).toBeDisabled();
 	});
+
+	it('cancelling during planVideo skips the OS file picker and stale canVideo probes do not clobber reopen', async () => {
+		let releaseCan: (() => void) | undefined;
+		let call = 0;
+		let releasePlan: (() => void) | undefined;
+		const picker = vi.fn();
+		Object.assign(window, { showSaveFilePicker: picker });
+		const module = {
+			canExport: vi.fn(
+				(format: 'mp4' | 'webm') =>
+					new Promise((resolve) => {
+						call++;
+						if (call <= 2) {
+							releaseCan = () => resolve({ format, supported: false, videoCodec: null, audioCodec: null, reasons: ['stale'] });
+						} else {
+							resolve({ format, supported: true, videoCodec: 'vp9', audioCodec: null, reasons: [] });
+						}
+					})
+			),
+			planExport: vi.fn(
+				() =>
+					new Promise((resolve) => {
+						releasePlan = () => resolve({ needsTarget: true, estimatedBytes: 2_000_000_000 });
+					})
+			),
+			exportVideo: vi.fn(async () => new Blob([]))
+		} as unknown as MediaModule;
+
+		try {
+			await renderStudio({ media: async () => module });
+			await userEvent.click(page.getByRole('button', { name: en.exportVideo }));
+			await userEvent.click(page.getByRole('button', { name: en.exportVideoClose }));
+			// Reopen immediately before stale canExport resolves:
+			await userEvent.click(page.getByRole('button', { name: en.exportVideo }));
+			await vi.waitFor(() => expect(host.querySelector('[data-cf-export-start]')?.hasAttribute('disabled')).toBe(false));
+			releaseCan?.();
+			await Promise.resolve();
+			expect(host.querySelector('[data-cf-export-start]')?.hasAttribute('disabled')).toBe(false);
+
+			// Start export, cancel while planExport is still pending -> showSaveFilePicker must not be invoked.
+			await userEvent.click(page.getByRole('button', { name: en.exportVideoStart, exact: true }));
+			await vi.waitFor(() => expect(releasePlan).toBeDefined());
+			await userEvent.click(page.getByRole('button', { name: en.exportVideoCancel }));
+			releasePlan!();
+			await Promise.resolve();
+			expect(picker).not.toHaveBeenCalled();
+		} finally {
+			delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+		}
+	});
+
+	it('ExportHyperframes dialog opens, inspects editable plan, and cancels cleanly', async () => {
+		const planHyperframes = vi.fn(async () => ({
+			unsupported: [],
+			transitionFallbacks: [],
+			blendIsolated: []
+		}));
+		const ed = await renderStudio({
+			hyperframes: async () => ({
+				exportFrameSourceProject: vi.fn(async () => new Map([['index.html', '<html></html>']])),
+				exportEditableProject: vi.fn(async () => new Map([['index.html', '<html></html>']])),
+				planEditableExport: planHyperframes,
+				toZip: vi.fn(() => new Uint8Array([1, 2]))
+			})
+		});
+		void ed;
+		await userEvent.click(host.querySelector<HTMLButtonElement>('[data-cf-export-hyperframes]')!);
+		const dialog = host.querySelector<HTMLDialogElement>('dialog.cf-export-hf')!;
+		expect(dialog.open).toBe(true);
+		await userEvent.click(dialog.querySelector<HTMLInputElement>('[data-cf-hf-mode="editable"]')!);
+		await expect.element(page.getByText(en.exportHyperframesAllEditable)).toBeVisible();
+		await userEvent.click(page.getByRole('button', { name: en.exportHyperframesCancel }));
+		expect(dialog.open).toBe(false);
+	});
 });

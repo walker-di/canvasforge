@@ -96,6 +96,12 @@ export class SessionVideos {
 		return url;
 	}
 
+	/** Revoke `url` when an insertion fails before committing to the document. */
+	release(url: string): void {
+		if (!this.files.delete(url)) return;
+		URL.revokeObjectURL(url);
+	}
+
 	/**
 	 * `loader` with session videos served from their files: `loadBlob` hands
 	 * the `File` itself to the media pipeline (read from disk on demand, never

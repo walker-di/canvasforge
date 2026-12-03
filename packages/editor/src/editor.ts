@@ -465,6 +465,12 @@ export interface PngExportOptions {
 	 * `TemplateError`).
 	 */
 	variables?: TemplateValues | null;
+	/**
+	 * When `false`, explicit `variables` resolve leniently like the stage preview
+	 * instead of rejecting with `TemplateError` on missing or empty defaults
+	 * (used for thumbnails). Default `true`.
+	 */
+	strictVariables?: boolean;
 }
 
 /** What the editor hands an {@link SvgExporter}: the arguments of exporter-svg `toSVGDetailed(document, sceneId, input)`. */
@@ -1978,10 +1984,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		changed();
 	}
 
-	/** The values an export draws: `undefined` = the stage preview. Explicit values are checked with core (throws `TemplateError`). */
-	function exportValues(values: TemplateValues | null | undefined): TemplateValues | null {
+	/** The values an export draws: `undefined` = the stage preview. Explicit values are checked with core when `strict` (throws `TemplateError`). */
+	function exportValues(values: TemplateValues | null | undefined, strict = true): TemplateValues | null {
 		if (values === undefined) return templatePreview;
-		if (values !== null) applyTemplateVariables(doc, { ...values });
+		if (values !== null && strict) applyTemplateVariables(doc, { ...values });
 		return values;
 	}
 
@@ -2334,12 +2340,8 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		const latest = store.get();
 		const sceneId = opts.sceneId ?? pendingSelectId ?? activeSceneId;
 		const scene = latest.scenes[requireSceneIndex(latest, sceneId)] as Scene;
-		const layer =
-			opts.layerId !== undefined
-				? scene.layers.find((item) => item.id === opts.layerId)
-				: [...scene.layers].reverse().find((item) => item.visible && !item.locked && item.role !== 'guide');
-		if (!layer) {
-			throw new CommandError(opts.layerId !== undefined ? 'not_found' : 'invalid', opts.layerId !== undefined ? `layer "${opts.layerId}" not found in scene "${sceneId}"` : `scene "${sceneId}" has no visible, unlocked content layer`);
+		if (opts.layerId !== undefined && !scene.layers.some((item) => item.id === opts.layerId)) {
+			throw new CommandError('not_found', `layer "${opts.layerId}" not found in scene "${sceneId}"`);
 		}
 		const size = sceneSize(latest, scene);
 		const name = opts.name ?? fileStem(source);
@@ -2353,9 +2355,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		});
 		assertAlive();
 		cancelDrag();
-		const nodeId = addImportedSvg(store, { sceneId, layerId: layer.id }, imported);
+		const target = insertTarget(opts);
+		const nodeId = addImportedSvg(store, { sceneId: target.sceneId, layerId: target.layer.id }, imported);
 		svgMarkup.set(`${imported.asset.id}|${imported.asset.src.length}|${imported.asset.sha256 ?? ''}`, Promise.resolve(imported.xml));
-		if (opts.select !== false && sceneId === activeSceneId) interaction?.setSelection([nodeId]);
+		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
 		return { nodeId, assetId: imported.asset.id, mode: imported.node.mode, warnings: imported.warnings };
 	}
 
@@ -2495,10 +2498,11 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		const sha256 = await sha256Hex(new Uint8Array(await file.arrayBuffer()));
 		assertAlive();
 		const assetId = `vid-${sha256.slice(0, 16)}`;
+		const src = sessionVideos.add(file);
 		const asset: AssetRef = {
 			id: assetId,
 			kind: 'video',
-			src: sessionVideos.add(file),
+			src,
 			mime: file.type,
 			bytes: file.size,
 			sha256,
@@ -2507,14 +2511,19 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			durationMs: info.durationMs,
 			hasAudio: info.hasAudio
 		};
-		cancelDrag();
-		const target = insertTarget(opts);
-		const name = opts.name ?? fileStem(file);
-		// A video with an audio track is heard (CF-304); without one it stays muted.
-		const node = createVideoElement(freshNodeId(), assetId, info, { maxWidth: target.size.width * 0.8, maxHeight: target.size.height * 0.8 }, target.center, name, { muted: !info.hasAudio });
-		const nodeId = coreAddVideo(store, { sceneId: target.sceneId, layerId: target.layer.id }, { asset, node });
-		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
-		return { nodeId, assetId };
+		try {
+			cancelDrag();
+			const target = insertTarget(opts);
+			const name = opts.name ?? fileStem(file);
+			// A video with an audio track is heard (CF-304); without one it stays muted.
+			const node = createVideoElement(freshNodeId(), assetId, info, { maxWidth: target.size.width * 0.8, maxHeight: target.size.height * 0.8 }, target.center, name, { muted: !info.hasAudio });
+			const nodeId = coreAddVideo(store, { sceneId: target.sceneId, layerId: target.layer.id }, { asset, node });
+			if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
+			return { nodeId, assetId };
+		} catch (error) {
+			if (!Object.values(store.get().assets).some((item) => item.src === src)) sessionVideos.release(src);
+			throw error;
+		}
 	}
 
 	const audioLimits = Object.freeze({
@@ -2551,42 +2560,48 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		const sha256 = await sha256Hex(new Uint8Array(await file.arrayBuffer()));
 		assertAlive();
 		const assetId = `aud-${sha256.slice(0, 16)}`;
+		const src = sessionVideos.add(file);
 		const asset: AssetRef = {
 			id: assetId,
 			kind: 'audio',
-			src: sessionVideos.add(file),
+			src,
 			mime: file.type || 'application/octet-stream',
 			bytes: file.size,
 			sha256,
 			durationMs: info.durationMs
 		};
-		cancelDrag();
-		const name = (opts.name ?? fileStem(file) ?? '').slice(0, 200) || 'Audio';
-		if (opts.as === 'track') {
-			const startMs = opts.startMs ?? 0;
-			if (!Number.isInteger(startMs) || startMs < 0) throw new CommandError('invalid', `insertAudio: startMs must be a whole number of ms >= 0, got ${startMs}`);
-			const latest = store.get();
-			const total = totalDurationMs(latest);
-			const durationMs = Math.max(1, Math.min(info.durationMs, total - startMs));
-			if (startMs >= total) throw new CommandError('invalid', `insertAudio: startMs ${startMs} is at or after the document end (${total} ms)`);
-			const existing = latest.assets[assetId];
-			if (existing && (existing.kind !== 'audio' || existing.sha256 !== sha256)) throw new CommandError('invalid', `asset id "${assetId}" is already used by other content`);
-			const used = new Set<string>(latest.audioTracks.map((track) => track.id));
-			let trackId = createId('track');
-			while (used.has(trackId)) trackId = createId('track');
-			const clip: AudioClip = { assetId, startMs, trimInMs: 0, durationMs, volume: 1 };
-			store.transact('add-audio-track', (draft) => {
-				const root = draft as unknown as CFDocument;
-				if (!existing) root.assets[assetId] = asset;
-				root.audioTracks.push({ id: trackId, name, clips: [clip] });
-			});
-			return { nodeId: null, trackId, assetId };
+		try {
+			cancelDrag();
+			const name = (opts.name ?? fileStem(file) ?? '').slice(0, 200) || 'Audio';
+			if (opts.as === 'track') {
+				const startMs = opts.startMs ?? 0;
+				if (!Number.isInteger(startMs) || startMs < 0) throw new CommandError('invalid', `insertAudio: startMs must be a whole number of ms >= 0, got ${startMs}`);
+				const latest = store.get();
+				const total = totalDurationMs(latest);
+				const durationMs = Math.max(1, Math.min(info.durationMs, total - startMs));
+				if (startMs >= total) throw new CommandError('invalid', `insertAudio: startMs ${startMs} is at or after the document end (${total} ms)`);
+				const existing = latest.assets[assetId];
+				if (existing && (existing.kind !== 'audio' || existing.sha256 !== sha256)) throw new CommandError('invalid', `asset id "${assetId}" is already used by other content`);
+				const used = new Set<string>(latest.audioTracks.map((track) => track.id));
+				let trackId = createId('track');
+				while (used.has(trackId)) trackId = createId('track');
+				const clip: AudioClip = { assetId, startMs, trimInMs: 0, durationMs, volume: 1 };
+				store.transact('add-audio-track', (draft) => {
+					const root = draft as unknown as CFDocument;
+					if (!existing) root.assets[assetId] = asset;
+					root.audioTracks.push({ id: trackId, name, clips: [clip] });
+				});
+				return { nodeId: null, trackId, assetId };
+			}
+			const target = insertTarget(opts);
+			const node = createAudioElement(freshNodeId(), assetId, target.center, name);
+			const nodeId = coreAddAudio(store, { sceneId: target.sceneId, layerId: target.layer.id }, { asset, node });
+			if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
+			return { nodeId, trackId: null, assetId };
+		} catch (error) {
+			if (!Object.values(store.get().assets).some((item) => item.src === src)) sessionVideos.release(src);
+			throw error;
 		}
-		const target = insertTarget(opts);
-		const node = createAudioElement(freshNodeId(), assetId, target.center, name);
-		const nodeId = coreAddAudio(store, { sceneId: target.sceneId, layerId: target.layer.id }, { asset, node });
-		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
-		return { nodeId, trackId: null, assetId };
 	}
 
 	function insertModel3d(shape: Model3dPrimitive, opts: EditorInsertOptions & { name?: string } = {}): string {
@@ -2801,26 +2816,32 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		},
 		addAudioTrack(track, index) {
 			assertAlive();
+			cancelDrag();
 			return coreAddAudioTrack(store, track, index);
 		},
 		removeAudioTrack(trackId) {
 			assertAlive();
+			cancelDrag();
 			coreRemoveAudioTrack(store, trackId);
 		},
 		renameAudioTrack(trackId, name) {
 			assertAlive();
+			cancelDrag();
 			coreRenameAudioTrack(store, trackId, name);
 		},
 		addAudioClip(trackId, clip, index) {
 			assertAlive();
+			cancelDrag();
 			return coreAddAudioClip(store, trackId, clip, index);
 		},
 		updateAudioClip(trackId, index, patch) {
 			assertAlive();
+			cancelDrag();
 			coreUpdateAudioClip(store, trackId, index, patch);
 		},
 		removeAudioClip(trackId, index) {
 			assertAlive();
+			cancelDrag();
 			coreRemoveAudioClip(store, trackId, index);
 		},
 		defineVariable(name, def) {
@@ -2926,7 +2947,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			let values: TemplateValues | null;
 			try {
 				requireSceneIndex(doc, sceneId);
-				values = exportValues(opts.variables);
+				values = exportValues(opts.variables, opts.strictVariables !== false);
 			} catch (error) {
 				return Promise.reject(error);
 			}
@@ -3046,21 +3067,30 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		},
 		svgAvailable: options.svgExporter !== undefined,
 		async svg(opts = {}) {
-			if (destroyed) throw new Error('editor destroyed');
+			assertAlive();
 			const svgExporter = options.svgExporter;
 			if (!svgExporter) throw new Error('export.svg: no svgExporter was passed to createEditor');
+			cancelDrag();
 			const sceneId = opts.sceneId ?? activeSceneId;
-			requireSceneIndex(doc, sceneId);
+			const latest = store.get();
+			requireSceneIndex(latest, sceneId);
 			const values = exportValues(opts.variables);
 			// Explicit values were checked strictly by exportValues; preview values draw leniently, as on the stage.
-			const document = values === null ? doc : resolveTemplate(doc, values);
+			const document = values === null ? latest : resolveTemplate(latest, values);
 			const localMs = sceneId === activeSceneId ? sceneLocalMs : 0;
-			const media = documentHasVideo(document) ? await ensureMedia() : undefined;
-			// 3D nodes rasterise through a bridge of the rasterizer's own (CF-308).
-			const model3d = documentHasModel3d(document) ? await loadModel3d() : undefined;
+			const controller = new AbortController();
+			const abort = (reason: unknown): void => controller.abort(reason);
+			videoExportAborts.add(abort);
 			let rasterizer: NodeRasterizer | undefined;
 			try {
-				return await svgExporter({
+				const media = documentHasVideo(document) ? await ensureMedia() : undefined;
+				assertAlive();
+				controller.signal.throwIfAborted();
+				// 3D nodes rasterise through a bridge of the rasterizer's own (CF-308).
+				const model3d = documentHasModel3d(document) ? await loadModel3d() : undefined;
+				assertAlive();
+				controller.signal.throwIfAborted();
+				const output = await svgExporter({
 					document,
 					sceneId,
 					localMs,
@@ -3068,6 +3098,8 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 					measurer,
 					loadAsset: (asset) => assets.loadBytes(asset),
 					rasterize: (nodeId, request) => {
+						assertAlive();
+						controller.signal.throwIfAborted();
 						rasterizer ??= createNodeRasterizer({
 							assets,
 							measurer,
@@ -3080,8 +3112,12 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 						return rasterizer.rasterize(document, request.sceneId, nodeId, request.localMs, request.box);
 					}
 				});
+				assertAlive();
+				controller.signal.throwIfAborted();
+				return output;
 			} finally {
 				rasterizer?.destroy();
+				videoExportAborts.delete(abort);
 			}
 		},
 		json: (variables) => JSON.stringify(variables === undefined ? store.get() : applyTemplateVariables(store.get(), { ...variables }), null, 2),
@@ -3804,13 +3840,13 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		deleteKeyframes(times) {
 			assertAlive();
 			cancelDrag();
-			const { sceneId, scene } = cameraScene();
+			const { sceneId, scene, localMs } = cameraScene();
 			const frames = cameraKeyframes(scene);
 			const wanted = new Set(times);
 			const remaining = frames.filter((frame) => !wanted.has(frame.atMs));
 			const removed = frames.length - remaining.length;
 			if (removed === 0) return 0;
-			const value: Animatable<NormRect> = remaining.length <= 1 ? { ...(remaining[0] ?? frames.find((frame) => wanted.has(frame.atMs))!).value } : { keyframes: remaining };
+			const value: Animatable<NormRect> = remaining.length <= 1 ? { ...(remaining[0]?.value ?? sceneCameraRect(scene, localMs)) } : { keyframes: remaining };
 			writeCamera(sceneId, scene, value, 'camera-delete-keyframes');
 			return removed;
 		},

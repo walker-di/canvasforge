@@ -304,4 +304,18 @@ describe('editor.camera', () => {
 		editor.destroy();
 		expect(() => editor.camera.enable()).toThrow();
 	});
+
+	it('deleteKeyframes keeps the camera rect at the playhead when every keyframe is deleted', async () => {
+		const harness = await setup();
+		const { editor } = harness;
+		editor.camera.enable({ x: 0, y: 0, w: 0.5, h: 0.5 });
+		expect(editor.camera.toggleKeyframe()).toBe('added');
+		editor.seek(1000);
+		editor.camera.setRect({ x: 0.5, y: 0.5, w: 0.5, h: 0.5 });
+		editor.seek(500);
+		const atHalf = editor.camera.rect();
+		expect(editor.camera.deleteKeyframes([0, 1000])).toBe(2);
+		expect(cameraOf(harness)?.rect.x).toBeCloseTo(atHalf.x, 6);
+		expect(cameraOf(harness)?.rect.y).toBeCloseTo(atHalf.y, 6);
+	});
 });

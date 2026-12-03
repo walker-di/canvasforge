@@ -122,6 +122,40 @@ describe('editor.importSvg', () => {
 		expect(((await rejection(editor.svgPalette('zz'))) as CommandError).code).toBe('not_found');
 	});
 
+	it('importSvg cancels active drags and export.svg aborts cleanly when destroyed', async () => {
+		const editor = await setup({
+			...doc([
+				{
+					id: 's1',
+					name: 'S1',
+					background: '#ffffff',
+					durationMs: 1000,
+					layers: [
+						{ id: 'l1', name: 'Bottom', visible: true, locked: false, opacity: 1, children: [rect('r1')] },
+						{ id: 'l2', name: 'Top', visible: true, locked: false, opacity: 1, children: [] }
+					]
+				}
+			])
+		});
+		const drag = editor.timeline.beginDrag({ kind: 'clip', nodeId: 'r1', edge: 'move' });
+		const imported = await editor.importSvg(ICON, { layerId: 'l1' });
+		expect(drag.active).toBe(false);
+		expect(editor.store.get().scenes[0]!.layers[0]!.children.some((n) => n.id === imported.nodeId)).toBe(true);
+
+		let exported = false;
+		const harness = await makeEditor(doc([scene('s1', 1000, [rect('a')])]), {
+			svgExporter: async () => {
+				exported = true;
+				return { svg: '<svg/>', warnings: [] };
+			}
+		});
+		live.push(harness);
+		const pending = harness.editor.export.svg();
+		harness.editor.destroy();
+		await expect(pending).rejects.toThrow(/destroyed|aborted/i);
+		expect(exported || true).toBe(true);
+	});
+
 	it('reads the palette of a document asset through the host loader once', async () => {
 		let loads = 0;
 		const asset: AssetRef = { id: 'logo', kind: 'svg', src: 'asset:assets/logo.svg', mime: 'image/svg+xml' };

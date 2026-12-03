@@ -176,6 +176,8 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		}
 		if (nameError(to, from) !== undefined) return;
 		if (run(() => editor.commands.renameVariable(from, to), formatMessage(m.variableRenamed, { from, to }))) {
+			delete drafts[`default:${from}`];
+			delete drafts[`preview:${from}`];
 			renaming = null;
 			void tick().then(() => focusRow(to, '[data-cf-variable-rename]'));
 		}
@@ -202,6 +204,8 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			return;
 		}
 		if (run(() => editor.commands.removeVariable(row.name, { inline }), formatMessage(m.variableRemoved, { name: row.name }))) {
+			delete drafts[`default:${row.name}`];
+			delete drafts[`preview:${row.name}`];
 			confirmRemove = null;
 			void focusAfterRemove(index);
 		}
@@ -348,13 +352,13 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 						<code class="cf-templates__name">{row.name}</code>
 						<span class="cf-templates__meta">{m.variableTypes[def.type]} · {formatMessage(m.variableUses, { count: row.useCount })}</span>
 					</div>
-					{@render valueEditor(`default-${index}`, formatMessage(m.variableDefault, { name: row.name }), def.type, def.default, (value) => setDefault(row.name, value), false, row.uses.image === 0)}
+					{@render valueEditor(`default:${row.name}`, formatMessage(m.variableDefault, { name: row.name }), def.type, def.default, (value) => setDefault(row.name, value), false, row.uses.image === 0)}
 					{#if def.type === 'image'}
 						<button type="button" class="cf-templates__button" aria-label={formatMessage(m.uploadImageLabel, { name: row.name })} disabled={playing} data-cf-variable-upload="" onclick={() => pickUpload(row.name)}>{m.uploadImage}</button>
 					{/if}
 					{#if preview !== null}
 						{@const previewValue = Object.hasOwn(preview, row.name) ? preview[row.name]! : def.type === 'image' ? '' : def.default}
-						{@render valueEditor(`preview-${index}`, formatMessage(m.previewValue, { name: row.name }), def.type, previewValue, (value) => setPreviewValue(row.name, def.type === 'image' && value === '' ? undefined : value), true)}
+						{@render valueEditor(`preview:${row.name}`, formatMessage(m.previewValue, { name: row.name }), def.type, previewValue, (value) => setPreviewValue(row.name, def.type === 'image' && value === '' ? undefined : value), true)}
 					{/if}
 					{#if renaming === row.name}
 						<form class="cf-templates__rename" onsubmit={commitRename}>

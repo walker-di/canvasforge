@@ -278,15 +278,16 @@ export function reorderChildren<T extends { id: string }>(children: readonly T[]
 }
 
 /**
- * Move the selection one step up or down (or to the top / bottom) within
+ * Move the editable selection one step up or down (or to the top / bottom) within
  * each parent, keeping the selected nodes' relative order (a selected block
- * moves past the next unselected sibling). One transaction labelled from
+ * moves past the next unselected sibling). Locked nodes and nodes inside locked
+ * groups or layers are left in place. One transaction labelled from
  * {@link REORDER_LABELS}.
  * @returns Whether the order changed.
  */
 export function reorderSelection(store: DocumentStore, ids: readonly string[], direction: ReorderDirection): boolean {
 	const doc = store.get();
-	const top = topLevelSelection(doc, ids);
+	const top = editableSelection(doc, ids);
 	if (top.length === 0) return false;
 	const selected = new Set(top);
 	const parents = new Map<string, { path: (string | number)[]; children: readonly Node[] }>();
