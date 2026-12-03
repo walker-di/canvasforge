@@ -30,6 +30,8 @@ export default defineConfig({
 			{ find: /^@canvasforge\/svelte$/, replacement: source('svelte') },
 			// The headless storyboard helpers behind the Board, Ekonte and Animatic views (CF-501).
 			{ find: /^@canvasforge\/storyboard$/, replacement: source('storyboard') },
+			// Loaded dynamically only when document.modelContext / navigator.modelContext exists (D17).
+			{ find: /^@canvasforge\/webmcp$/, replacement: source('webmcp') },
 			// jsPDF's optional dependencies (its html() and addSvgAsImage(), unused by exporter-pdf):
 			// a stub, so they are not bundled or shipped (see src/lib/jspdf-optional.ts).
 			{ find: /^(?:html2canvas|canvg|dompurify)$/, replacement: fileURLToPath(new URL('./src/lib/jspdf-optional.ts', import.meta.url)) }

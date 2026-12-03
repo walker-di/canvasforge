@@ -18,6 +18,7 @@
 	import { BUNDLE_EXTENSION, BUNDLE_MIME, assetBlob, exportBundle, fileStem, importBundle, type AssetSources } from '../lib/project.js';
 	import { showcaseDocument } from '../lib/showcase.js';
 	import { previewTemplateDefaults } from '../lib/template-preview.js';
+	import { connectStudioWebMcp } from '../lib/webmcp.js';
 
 	const PRODUCTION_URL = 'https://ai-maker-lab.com/storyboard?utm_source=canvasforge&utm_medium=studio';
 	/**
@@ -219,14 +220,30 @@
 	// Read after hydration: the page is prerendered without a hash.
 	let view: StudioView = $state('design');
 	let hashRead = $state(false);
+	function syncHashForView(next: StudioView): void {
+		if (typeof location === 'undefined') return;
+		const hash = next === 'design' ? '' : `#${next}`;
+		if (location.hash !== hash) history.replaceState(history.state, '', hash === '' ? location.pathname + location.search : hash);
+	}
+	function setView(next: StudioView): void {
+		view = next;
+		if (hashRead) syncHashForView(next);
+	}
 	onMount(() => {
 		view = viewFromHash();
 		hashRead = true;
 	});
 	$effect(() => {
 		if (!hashRead) return;
-		const hash = view === 'design' ? '' : `#${view}`;
-		if (location.hash !== hash) history.replaceState(history.state, '', hash === '' ? location.pathname + location.search : hash);
+		syncHashForView(view);
+	});
+	$effect(() => {
+		const target = editor;
+		if (!target) return;
+		return connectStudioWebMcp(target, {
+			getView: () => view,
+			setView: (next) => setView(next)
+		});
 	});
 </script>
 
