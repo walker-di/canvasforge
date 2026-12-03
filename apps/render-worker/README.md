@@ -170,7 +170,7 @@ bunx vitest run --project render-server apps/render-worker/test/node   # options
 Nothing below has been run: it needs the Cloudflare account, Docker, money and production secrets. A Workers Paid plan with Containers is required.
 
 1. `cd apps/render-worker && bunx wrangler login` (or set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the shell; never commit them).
-2. Create the bucket: `bunx wrangler r2 bucket create canvasforge-renders` (or another name, then change `bucket_name`). Optionally add a lifecycle rule on `uploads/` for bundles hosts upload themselves.
+2. Create the bucket: `bunx wrangler r2 bucket create canvasforge-renders` (or another name, then change `bucket_name`). Optionally add a lifecycle rule on `uploads/` (for bundles hosts upload themselves) and `inputs/` (for multipart inline bundles).
 3. Set the secret: `openssl rand -hex 32 | bunx wrangler secret put RENDER_SHARED_SECRET`, and put the same value into the host application's secrets.
 4. With Docker running (linux/amd64 builds; the image is about the size of the CI one), deploy: `bunx wrangler deploy`. Wrangler builds `packages/render-server/Dockerfile` from the repository root, pushes it to the account's registry and creates the Container application and the Durable Object class. Use `wrangler deploy`, not `versions upload`, for the first deploy (plan 2.12).
 5. Spike S4: create a 10 s 1080p30 job from the Studio demo bundle, wait for `done`, download the MP4 and check it (duration, frames, audio); record the wall time, the container's start time and the cost in `docs/spikes/s4-cloudflare-container.md`.

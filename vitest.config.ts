@@ -49,12 +49,16 @@ const browserProvider = (webgpu = false) =>
 const rendererGpuTests = ['packages/renderer-pixi/test/webgpu*.test.ts', 'packages/renderer-pixi/test/filters.test.ts'];
 
 /**
- * Browser test timeout (ms). CI runs every browser project at once with software GL on a shared
- * 4-CPU runner, where a full-Studio test can pass 30 s under load (Vitest also gives each locator
- * action only the test's remaining time); developer machines keep 15 s so a test that is slow by
- * itself still shows up.
+ * Browser test timeout (ms). CI runs with software GL on a shared 4-CPU runner, where a full-Studio
+ * test can pass 30 s under load (Vitest also gives each locator action only the test's remaining time);
+ * developer machines keep 30 s with bounded browser project concurrency so SwiftShader stays responsive.
  */
-const browserTestTimeout = process.env.CI ? 60_000 : 15_000;
+const browserTestTimeout = process.env.CI ? 60_000 : 30_000;
+const browserMaxWorkers = 2;
+
+// Each Playwright browser project registers a SIGTERM listener on `process` in the Vitest coordinator;
+// 12 browser projects would otherwise trigger Node's default MaxListenersExceededWarning (10).
+process.setMaxListeners(Math.max(process.getMaxListeners(), 32));
 
 export default defineConfig({
 	resolve: { alias },
@@ -133,6 +137,8 @@ export default defineConfig({
 					include: ['packages/renderer-pixi/test/**/*.test.ts'],
 					exclude: [...configDefaults.exclude, ...rendererGpuTests],
 					testTimeout: browserTestTimeout,
+					maxWorkers: browserMaxWorkers,
+					sequence: { groupOrder: 1 },
 
 					browser: {
 						enabled: true,
@@ -152,6 +158,8 @@ export default defineConfig({
 					name: 'renderer-pixi-gpu',
 					include: rendererGpuTests,
 					testTimeout: browserTestTimeout,
+					maxWorkers: browserMaxWorkers,
+					sequence: { groupOrder: 3 },
 
 					browser: {
 						enabled: true,
@@ -170,6 +178,8 @@ export default defineConfig({
 					name: 'renderer-3d',
 					include: ['packages/renderer-3d/test/**/*.test.ts'],
 					testTimeout: browserTestTimeout,
+					maxWorkers: browserMaxWorkers,
+					sequence: { groupOrder: 2 },
 
 					browser: {
 						enabled: true,
@@ -188,6 +198,8 @@ export default defineConfig({
 					name: 'exporter-svg',
 					include: ['packages/exporter-svg/test/**/*.browser.test.ts'],
 					testTimeout: browserTestTimeout,
+					maxWorkers: browserMaxWorkers,
+					sequence: { groupOrder: 3 },
 
 					browser: {
 						enabled: true,
@@ -206,6 +218,8 @@ export default defineConfig({
 					name: 'exporter-pdf',
 					include: ['packages/exporter-pdf/test/**/*.browser.test.ts'],
 					testTimeout: browserTestTimeout,
+					maxWorkers: browserMaxWorkers,
+					sequence: { groupOrder: 3 },
 
 					browser: {
 						enabled: true,
@@ -223,6 +237,8 @@ export default defineConfig({
 					name: 'video',
 					include: ['packages/video/test/**/*.test.ts'],
 					testTimeout: browserTestTimeout,
+					maxWorkers: browserMaxWorkers,
+					sequence: { groupOrder: 2 },
 
 					browser: {
 						enabled: true,
@@ -241,6 +257,8 @@ export default defineConfig({
 					name: 'exporter-hyperframes',
 					include: ['packages/exporter-hyperframes/test/**/*.browser.test.ts'],
 					testTimeout: browserTestTimeout,
+					maxWorkers: browserMaxWorkers,
+					sequence: { groupOrder: 4 },
 
 					browser: {
 						enabled: true,
@@ -258,6 +276,8 @@ export default defineConfig({
 					name: 'interaction',
 					include: ['packages/interaction/test/**/*.browser.test.ts'],
 					testTimeout: browserTestTimeout,
+					maxWorkers: browserMaxWorkers,
+					sequence: { groupOrder: 4 },
 
 					browser: {
 						enabled: true,
@@ -275,6 +295,8 @@ export default defineConfig({
 					// examples/guides: the browser samples of docs/guides (CF-504) on the real editor.
 					include: ['packages/editor/test/**/*.browser.test.ts', 'examples/guides/test/**/*.browser.test.ts'],
 					testTimeout: browserTestTimeout,
+					maxWorkers: browserMaxWorkers,
+					sequence: { groupOrder: 5 },
 
 					browser: {
 						enabled: true,
@@ -292,6 +314,8 @@ export default defineConfig({
 					name: 'react',
 					include: ['packages/react/test/**/*.browser.test.ts'],
 					testTimeout: browserTestTimeout,
+					maxWorkers: browserMaxWorkers,
+					sequence: { groupOrder: 5 },
 
 					browser: {
 						enabled: true,
@@ -311,6 +335,8 @@ export default defineConfig({
 					name: 'studio',
 					include: ['apps/studio/src/**/*.browser.test.ts'],
 					testTimeout: browserTestTimeout,
+					maxWorkers: browserMaxWorkers,
+					sequence: { groupOrder: 6 },
 
 					browser: {
 						enabled: true,
@@ -330,6 +356,8 @@ export default defineConfig({
 					name: 'svelte',
 					include: ['packages/svelte/test/**/*.test.ts'],
 					testTimeout: browserTestTimeout,
+					maxWorkers: browserMaxWorkers,
+					sequence: { groupOrder: 6 },
 
 					browser: {
 						enabled: true,

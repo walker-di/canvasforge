@@ -21,8 +21,7 @@
  * Accepting a job discards the previous finished one (and its output file).
  */
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
-import { createReadStream } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { open, rm, type FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -117,7 +116,7 @@ function publicInfo(job: Job): JobInfo {
 	};
 }
 
-function errorBody(c: Context, status: 400 | 401 | 404 | 409 | 413 | 429 | 500, code: string, message: string): Response {
+function errorBody(c: Context, status: 400 | 401 | 404 | 409 | 413 | 429 | 500 | 503, code: string, message: string): Response {
 	return c.json({ error: { code, message } }, status);
 }
 
@@ -155,6 +154,7 @@ export function createServer(options: RenderServerOptions): RenderServer {
 	const log = options.log ?? ((message: string): void => console.error(message));
 	let current: Job | undefined;
 	let reserving = false;
+	let closing = false;
 	let lastPerf: EnginePerf | undefined;
 	const ownEngine: RenderEngine | undefined = options.renderDefaults?.engine
 		? undefined
@@ -195,6 +195,7 @@ export function createServer(options: RenderServerOptions): RenderServer {
 		// The slot is taken before the body is read, so concurrent uploads (chunked ones too, which the body limit
 		// buffers) are refused at once instead of each holding up to the body limit in memory.
 		async (c, next) => {
+			if (closing) return errorBody(c, 503, 'shutting_down', 'the server is shutting down');
 			if (busy()) return errorBody(c, 429, 'busy', 'a render is already running in this process');
 			reserving = true;
 			try {
@@ -209,7 +210,9 @@ export function createServer(options: RenderServerOptions): RenderServer {
 			onError: (c) => errorBody(c, 413, 'limit_exceeded', `the request is larger than ${limits.maxBundleBytes} bytes plus form overhead`)
 		}),
 		async (c) => {
-			let input: { bundle: Uint8Array; output: RenderOutput; variables?: Record<string, string> };
+			let pendingBundle: Uint8Array | undefined;
+			let output: RenderOutput;
+			let variables: Record<string, string> | undefined;
 			try {
 				const form = await c.req.parseBody();
 				const extra = Object.keys(form).filter((key) => key !== 'bundle' && key !== 'options');
@@ -220,7 +223,9 @@ export function createServer(options: RenderServerOptions): RenderServer {
 					return errorBody(c, 413, 'limit_exceeded', `the bundle is ${file.size} bytes (max ${limits.maxBundleBytes})`);
 				}
 				const parsed = parseOptions(form.options);
-				input = { bundle: new Uint8Array(await file.arrayBuffer()), ...parsed };
+				output = parsed.output;
+				variables = parsed.variables;
+				pendingBundle = new Uint8Array(await file.arrayBuffer());
 			} catch (error) {
 				if (error instanceof RenderError) return errorBody(c, error.code === 'limit_exceeded' ? 413 : 400, error.code, error.message);
 				return errorBody(c, 400, 'invalid_options', 'the body must be multipart/form-data with "bundle" and "options"');
@@ -248,13 +253,15 @@ export function createServer(options: RenderServerOptions): RenderServer {
 					step = { stage, at: now };
 				};
 				lastPerf = undefined;
-				try {
-					const result = await render({
+				const startRender = (): Promise<RenderResult> => {
+					const bundle = pendingBundle!;
+					pendingBundle = undefined;
+					return render({
 						...options.renderDefaults,
 						...(engine ? { engine } : {}),
-						bundle: input.bundle,
-						output: input.output,
-						...(input.variables ? { variables: input.variables } : {}),
+						bundle,
+						output,
+						...(variables ? { variables } : {}),
 						limits,
 						workDir,
 						signal: controller.signal,
@@ -263,10 +270,13 @@ export function createServer(options: RenderServerOptions): RenderServer {
 							job.progress = progress;
 						}
 					});
+				};
+				try {
+					const result = await startRender();
 					if (options.logPerf) {
 						mark('done');
-						const { kind } = input.output;
-						const format = 'format' in input.output ? input.output.format : kind;
+						const { kind } = output;
+						const format = 'format' in output ? output.format : kind;
 						log(`canvasforge render ${job.id} perf ${JSON.stringify({ output: `${kind}/${format}`, ms: Math.round(Date.now() - job.startedAt), steps, engine: lastPerf })}`);
 					}
 					job.outputPath = result.path;
@@ -317,7 +327,20 @@ export function createServer(options: RenderServerOptions): RenderServer {
 		const job = find(c);
 		if (!job) return errorBody(c, 404, 'not_found', 'no such job');
 		if (job.status !== 'succeeded' || !job.outputPath) return errorBody(c, 409, 'not_ready', `the job is ${job.status}`);
-		const stream = Readable.toWeb(createReadStream(job.outputPath)) as unknown as ReadableStream<Uint8Array>;
+		let handle: FileHandle;
+		try {
+			handle = await open(job.outputPath, 'r');
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === 'ENOENT') return errorBody(c, 404, 'not_found', 'no such job');
+			throw error;
+		}
+		let stream: ReadableStream<Uint8Array>;
+		try {
+			stream = Readable.toWeb(handle.createReadStream()) as unknown as ReadableStream<Uint8Array>;
+		} catch (error) {
+			await handle.close().catch(() => undefined);
+			throw error;
+		}
 		const extension = job.outputPath.slice(job.outputPath.lastIndexOf('.') + 1);
 		return new Response(stream, {
 			status: 200,
@@ -338,8 +361,8 @@ export function createServer(options: RenderServerOptions): RenderServer {
 			await job.done;
 			return c.json(publicInfo(job));
 		}
+		if (current === job) current = undefined;
 		await discard(job);
-		current = undefined;
 		return c.json({ id: job.id, status: 'deleted' });
 	});
 
@@ -347,13 +370,14 @@ export function createServer(options: RenderServerOptions): RenderServer {
 		app,
 		fetch: (request) => app.fetch(request),
 		async close() {
+			closing = true;
 			const job = current;
 			if (job && (job.status === 'queued' || job.status === 'running')) {
 				job.controller.abort(new Error('server closed'));
 				await job.done;
 			}
+			if (current === job) current = undefined;
 			await discard(job);
-			current = undefined;
 			await ownEngine?.close?.();
 		}
 	};

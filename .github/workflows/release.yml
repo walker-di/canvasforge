@@ -93,6 +93,8 @@ jobs:
         run: bunx tsc -b && bun run build:runtime && bun run build:svelte
       - name: Check the package tarballs
         run: bun run check:pack
+      - name: Run quality gates and unit tests
+        run: bun run check && bun run test && bun run test:scripts
       - id: changesets
         uses: changesets/action@v1
         with:

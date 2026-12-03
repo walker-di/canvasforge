@@ -20,7 +20,11 @@ const state = vi.hoisted(() => ({
 	/** Whether the producer's render opens its page in the held browser (the pool handed it over). */
 	reuse: true,
 	leases: [] as { browser: FakeBrowser; args: string[]; released: boolean }[],
-	held: undefined as FakeBrowser | undefined
+	held: undefined as FakeBrowser | undefined,
+	compileEnvObserved: [] as (string | undefined)[],
+	leaseReleasedBeforeExecute: [] as boolean[],
+	acquireGate: null as { started: () => void; release: Promise<void> } | null,
+	onExecute: null as (() => Promise<void> | void) | null
 }));
 
 vi.mock('@hyperframes/producer', () => ({
@@ -30,6 +34,9 @@ vi.mock('@hyperframes/producer', () => ({
 	},
 	resolveConfig: (config: unknown) => config,
 	async executeRenderJob(job: { status: string; perfSummary?: unknown }, _projectDir: string, outputPath: string) {
+		state.compileEnvObserved.push(process.env.HF_COMPILE_WORKER_ENTRY);
+		state.leaseReleasedBeforeExecute.push(state.leases.every((lease) => lease.released));
+		if (state.onExecute) await state.onExecute();
 		const live = state.leases.filter((lease) => !lease.released);
 		if (state.reuse && live.length > 0) live.at(-1)!.browser.emit('targetcreated');
 		const config = state.jobs.at(-1)!;
@@ -49,6 +56,10 @@ vi.mock('@hyperframes/engine', () => ({
 	buildChromeArgs: (options: { width: number; height: number }) => [`--window-size=${options.width},${options.height}`],
 	scaleProtocolTimeoutForComposition: (timeout: number) => timeout,
 	async acquireBrowser(args: string[]) {
+		if (state.acquireGate) {
+			state.acquireGate.started();
+			await state.acquireGate.release;
+		}
 		const lease = { browser: new FakeBrowser(), args, released: false };
 		state.leases.push(lease);
 		return {
@@ -73,6 +84,10 @@ afterEach(() => {
 	state.jobs.length = 0;
 	state.leases.length = 0;
 	state.reuse = true;
+	state.compileEnvObserved.length = 0;
+	state.leaseReleasedBeforeExecute.length = 0;
+	state.acquireGate = null;
+	state.onExecute = null;
 	vi.useRealTimers();
 });
 afterAll(async () => {
@@ -100,17 +115,24 @@ describe('hyperframesEngine options', () => {
 		expect(state.jobs[1]).not.toHaveProperty('workers');
 	});
 
-	it('makes the producer compile on the calling thread unless the host set HF_COMPILE_WORKER_ENTRY', () => {
+	it('scopes HF_COMPILE_WORKER_ENTRY around executeRenderJob unless the host set it', async () => {
 		const before = process.env.HF_COMPILE_WORKER_ENTRY;
 		try {
 			delete process.env.HF_COMPILE_WORKER_ENTRY;
-			hyperframesEngine({ compileInWorker: true });
+			const workerEngine = hyperframesEngine({ compileInWorker: true });
+			const defaultEngine = hyperframesEngine();
 			expect(process.env.HF_COMPILE_WORKER_ENTRY).toBeUndefined();
-			hyperframesEngine();
-			expect(process.env.HF_COMPILE_WORKER_ENTRY).toBe(COMPILE_ON_CALLING_THREAD);
+
+			await defaultEngine.renderFrame(still('default'));
+			expect(process.env.HF_COMPILE_WORKER_ENTRY).toBeUndefined();
+
+			await workerEngine.renderFrame(still('worker'));
+			expect(process.env.HF_COMPILE_WORKER_ENTRY).toBeUndefined();
+
 			process.env.HF_COMPILE_WORKER_ENTRY = '/host/compileWorker.js';
-			hyperframesEngine();
+			await defaultEngine.renderFrame(still('host'));
 			expect(process.env.HF_COMPILE_WORKER_ENTRY).toBe('/host/compileWorker.js');
+			expect(state.compileEnvObserved).toEqual([COMPILE_ON_CALLING_THREAD, undefined, '/host/compileWorker.js']);
 		} finally {
 			if (before === undefined) delete process.env.HF_COMPILE_WORKER_ENTRY;
 			else process.env.HF_COMPILE_WORKER_ENTRY = before;
@@ -160,5 +182,69 @@ describe('hyperframesEngine options', () => {
 		expect(state.leases).toHaveLength(1);
 		expect(state.leases[0]!.released).toBe(true);
 		expect(logs).toContain('[canvasforge] the producer did not reuse the warm browser; still renders launch their own browser');
+	});
+
+	it('releases an in-flight warm browser acquisition when close() races with renderFrame', async () => {
+		let markStarted!: () => void;
+		let releaseAcquire!: () => void;
+		const started = new Promise<void>((resolve) => {
+			markStarted = resolve;
+		});
+		const gate = new Promise<void>((resolve) => {
+			releaseAcquire = resolve;
+		});
+		state.acquireGate = { started: markStarted, release: gate };
+
+		const engine = hyperframesEngine({ warmBrowserMs: 5_000 });
+		const pendingRender = engine.renderFrame(still('racing'));
+		await started;
+
+		const closing = engine.close!();
+		releaseAcquire();
+		await Promise.all([pendingRender, closing]);
+
+		expect(state.leases).toHaveLength(1);
+		expect(state.leases[0]!.released).toBe(true);
+	});
+
+	it('drops the warm browser on renderFrame failure or abort', async () => {
+		const engine = hyperframesEngine({ warmBrowserMs: 5_000 });
+		await engine.renderFrame(still('ok'));
+		expect(state.leases[0]!.released).toBe(false);
+
+		state.onExecute = () => {
+			throw new Error('render boom');
+		};
+		await expect(engine.renderFrame(still('fail'))).rejects.toThrow('render boom');
+		expect(state.leases[0]!.released).toBe(true);
+
+		state.onExecute = null;
+		await engine.renderFrame(still('re-warmed'));
+		expect(state.leases[1]!.released).toBe(false);
+
+		const controller = new AbortController();
+		state.onExecute = () => {
+			controller.abort(new Error('cancelled'));
+		};
+		await engine.renderFrame({ ...still('aborted'), signal: controller.signal });
+		expect(state.leases[1]!.released).toBe(true);
+	});
+
+	it('drops the warm browser before starting renderVideo', async () => {
+		const engine = hyperframesEngine({ warmBrowserMs: 5_000 });
+		await engine.renderFrame(still('warm'));
+		expect(state.leases[0]!.released).toBe(false);
+
+		await engine.renderVideo({
+			projectDir: '/nowhere',
+			outputPath: join(dir, 'v.mp4'),
+			format: 'mp4',
+			fps: 30,
+			quality: 'standard',
+			signal: new AbortController().signal,
+			onProgress: () => {}
+		});
+		expect(state.leases[0]!.released).toBe(true);
+		expect(state.leaseReleasedBeforeExecute[1]).toBe(true);
 	});
 });

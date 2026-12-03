@@ -44,6 +44,6 @@ All limits are listed in the READMEs of [`@canvasforge/core`](packages/core/READ
 
 ## Known gaps
 
-- Chrome in the render server has no network block of its own. HyperFrames 0.9.107 has no hook for a CSP or host-resolver rules, so the server relies on the checks above to keep every reference inside the project. Deployments should also run the container without internet access. The reference Cloudflare deployment (`apps/render-worker`, CF-406) starts every container with `enableInternet: false`, gives each job a random bearer token of its own, and accepts only requests signed with HMAC-SHA256 (`X-CF-Signature`, 300 s window); see `apps/render-worker/README.md`.
+- Chrome in the render server has no full outbound network block or CSP hook of its own in HyperFrames 0.9.107 (`PRODUCER_RESTRICT_PAGE_NETWORK=true` blocks only loopback, private, and link-local addresses, while still permitting public hosts), so the server relies on the checks above to keep every reference inside the project. Deployments should also run the container without internet access. The reference Cloudflare deployment (`apps/render-worker`, CF-406) starts every container with `enableInternet: false`, gives each job a random bearer token of its own, and accepts only requests signed with HMAC-SHA256 (`X-CF-Signature`, 300 s window); see `apps/render-worker/README.md`.
 - Animated GIFs are checked by their canvas size, not by their frame count.
 - OBJ models are loaded without their `mtllib` material files, so the references in those files are never fetched.

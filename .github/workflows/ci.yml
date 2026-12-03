@@ -5,9 +5,13 @@ on:
   pull_request:
 permissions:
   contents: read
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -156,7 +160,7 @@ jobs:
           TOKEN="$(openssl rand -hex 24)"
           echo "::add-mask::$TOKEN"
           echo "CF_RENDER_TOKEN=$TOKEN" >> "$GITHUB_ENV"
-          docker run -d --name cf-render -p 8080:8080 -e TOKEN="$TOKEN" canvasforge-render:ci
+          docker run -d --name cf-render -p 127.0.0.1:8080:8080 -e TOKEN="$TOKEN" canvasforge-render:ci
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8080/health; then exit 0; fi
             sleep 1

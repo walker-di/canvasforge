@@ -157,19 +157,30 @@ export function hyperframesEngine(options: HyperframesEngineOptions = {}): Rende
 		debug: (message: string, meta?: Record<string, unknown>) => options.log?.('debug', message, meta),
 		isLevelEnabled: () => options.log !== undefined
 	};
-	if (options.compileInWorker !== true && process.env.HF_COMPILE_WORKER_ENTRY === undefined) process.env.HF_COMPILE_WORKER_ENTRY = COMPILE_ON_CALLING_THREAD;
 	const producerConfig = (hf: Producer) => (options.chromePath ? { producerConfig: hf.resolveConfig({ chromePath: options.chromePath }) } : {});
 	const warmMs = Math.max(0, options.warmBrowserMs ?? 0);
-	let warm: { key: string; lease: Lease; timer?: ReturnType<typeof setTimeout> } | undefined;
+	let warm: { key: string; lease: Lease; generation: number; timer?: ReturnType<typeof setTimeout> } | undefined;
 	/** Set when the producer did not reuse a warm browser: warming is pointless with this producer and setup. */
 	let warmUnsupported = false;
+	let warmGeneration = 0;
 	let warming: Promise<void> = Promise.resolve();
-	const dropWarm = async (): Promise<void> => {
+	const releaseHeld = async (): Promise<void> => {
 		const held = warm;
 		warm = undefined;
 		if (!held) return;
 		if (held.timer) clearTimeout(held.timer);
 		await held.lease.release().catch(() => undefined);
+	};
+	const dropWarm = async (): Promise<void> => {
+		const targetGeneration = ++warmGeneration;
+		const step = warming.then(async () => {
+			if (warm && warm.generation <= targetGeneration) await releaseHeld();
+		});
+		warming = step.then(
+			() => undefined,
+			() => undefined
+		);
+		await step;
 	};
 	const report = (perf: Omit<EnginePerf, 'stages' | 'workers' | 'workersBoundBy' | 'totalFrames' | 'captureAvgMs'>, job: ReturnType<Producer['createRenderJob']>): void => {
 		if (!options.onPerf) return;
@@ -197,6 +208,9 @@ export function hyperframesEngine(options: HyperframesEngineOptions = {}): Rende
 		const scope = new AbortController();
 		const forward = (): void => scope.abort(signal.reason);
 		signal.addEventListener('abort', forward, { once: true });
+		const previousCompileWorkerEntry = process.env.HF_COMPILE_WORKER_ENTRY;
+		const overrideCompileWorkerEntry = options.compileInWorker !== true && previousCompileWorkerEntry === undefined;
+		if (overrideCompileWorkerEntry) process.env.HF_COMPILE_WORKER_ENTRY = COMPILE_ON_CALLING_THREAD;
 		try {
 			await hf.executeRenderJob(
 				job,
@@ -208,6 +222,10 @@ export function hyperframesEngine(options: HyperframesEngineOptions = {}): Rende
 				scope.signal
 			);
 		} finally {
+			if (overrideCompileWorkerEntry) {
+				if (previousCompileWorkerEntry === undefined) delete process.env.HF_COMPILE_WORKER_ENTRY;
+				else process.env.HF_COMPILE_WORKER_ENTRY = previousCompileWorkerEntry;
+			}
 			signal.removeEventListener('abort', forward);
 			scope.abort(new Error('render settled'));
 		}
@@ -215,6 +233,8 @@ export function hyperframesEngine(options: HyperframesEngineOptions = {}): Rende
 	};
 	return {
 		async renderVideo(request) {
+			request.signal.throwIfAborted();
+			await dropWarm();
 			const hf = await loadProducer();
 			const job = hf.createRenderJob({
 				fps: request.fps,
@@ -246,11 +266,17 @@ export function hyperframesEngine(options: HyperframesEngineOptions = {}): Rende
 				const { width, height } = request;
 				// Serialised, so concurrent stills never hold two leases (the pool counts both; dropping one keeps the other).
 				const step = warming.then(async () => {
+					const generation = warmGeneration;
 					const key = `${width}x${height}`;
-					if (warm && (warm.key !== key || !warm.lease.browser.connected)) await dropWarm();
+					if (warm && (warm.key !== key || !warm.lease.browser.connected)) await releaseHeld();
 					if (!warm) {
 						try {
-							warm = { key, lease: await acquireWarmBrowser(options.chromePath, width, height, request.signal) };
+							const acquired = await acquireWarmBrowser(options.chromePath, width, height, request.signal);
+							if (warmGeneration !== generation) {
+								await acquired.release().catch(() => undefined);
+								return undefined;
+							}
+							warm = { key, lease: acquired, generation };
 						} catch (error) {
 							// The producer launches (and reports) on its own; this still just runs cold.
 							if (request.signal.aborted) throw error;
@@ -274,6 +300,7 @@ export function hyperframesEngine(options: HyperframesEngineOptions = {}): Rende
 			};
 			lease?.browser.on('targetcreated', onTarget);
 			const started = performance.now();
+			let failed = false;
 			try {
 				await run(hf, job, request.projectDir, outDir, request.signal);
 				report({ kind: 'frame', elapsedMs: performance.now() - started, warmBrowser: lease ? (opened ? 'hit' : 'miss') : 'off' }, job);
@@ -286,16 +313,21 @@ export function hyperframesEngine(options: HyperframesEngineOptions = {}): Rende
 				const frames = (await readdir(outDir)).filter((name) => name.endsWith('.png')).sort();
 				if (frames.length !== 1) throw new Error(`HyperFrames wrote ${frames.length} frames for a one-frame range`);
 				await rename(join(outDir, frames[0]!), request.outputPath);
+			} catch (error) {
+				failed = true;
+				throw error;
 			} finally {
 				lease?.browser.off('targetcreated', onTarget);
-				if (warm && warm.lease === lease) {
+				if (failed || request.signal.aborted) {
+					if (warm && warm.lease === lease) await dropWarm();
+				} else if (warm && warm.lease === lease) {
 					const held = warm;
 					held.timer = setTimeout(() => {
 						if (warm === held) void dropWarm();
 					}, warmMs);
 					held.timer.unref?.();
 				}
-				await rm(outDir, { recursive: true, force: true });
+				await rm(outDir, { recursive: true, force: true }).catch(() => undefined);
 			}
 		},
 		close: dropWarm

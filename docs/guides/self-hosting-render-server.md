@@ -34,9 +34,9 @@ The image is `node:22-bookworm-slim` with Debian's FFmpeg, the libraries Chrome'
 
 | Route | |
 |---|---|
-| `POST /render` | `multipart/form-data` with `bundle` (the `.cfz` file) and `options` (JSON `{ output, variables? }`). 202 `{ id }`; 400 for a bad request, 413 for a bundle over the limit, 429 while another job is queued, running or uploading. |
+| `POST /render` | `multipart/form-data` with `bundle` (the `.cfz` file) and `options` (JSON `{ output, variables? }`). 202 `{ id }`; 400 for a bad request, 413 for a bundle over the limit, 429 while another job is queued, running or uploading, 503 while shutting down. |
 | `GET /render/:id` | The job: `status` (`queued`, `running`, `succeeded`, `failed`, `cancelled`), `progress`, and once finished `mime`, `bytes`, `warnings` or a typed `error`. |
-| `GET /render/:id/output` | The file, streamed. 409 until the job succeeded. |
+| `GET /render/:id/output` | The file, streamed. 409 until the job succeeded, 404 if the job or output file is gone. |
 | `DELETE /render/:id` | Cancels a running job, or deletes a finished job and its output. |
 | `GET /health` | `{ ok: true, busy }`, no token. |
 
@@ -138,7 +138,7 @@ export async function renderToFile(cfz: Uint8Array, signal?: AbortSignal): Promi
 
 ## Security notes
 
-- **No internet for the container.** Chrome inside it has no network block of its own; the server's checks keep every reference inside the bundle, and the container should still run without outbound network access.
+- **No internet for the container.** Chrome inside it has no full outbound network block of its own (HyperFrames 0.9.107 only has `PRODUCER_RESTRICT_PAGE_NETWORK=true` for private/loopback ranges); the server's checks keep every reference inside the bundle, and the container should still run without outbound network access.
 - **Keep it private.** Put the server behind your own backend or a gateway with TLS. The bearer token is compared in constant time, but there is no rate limit and no user model.
 - **Errors are safe to show.** Clients get a typed `code` and a fixed message; stack traces, paths and FFmpeg output go only to the server log.
 - **One temp folder per render**, deleted on success, failure, abort and timeout.

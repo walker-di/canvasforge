@@ -24,7 +24,7 @@
  * Usage: `bun scripts/docs-snippets.ts [--write] [--root <repo dir>]`.
  */
 import { readdir, readFile, writeFile } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 
 /** Guides folder, relative to the repository root. */
 export const GUIDES_DIR = 'docs/guides';
@@ -129,9 +129,11 @@ export async function listGuides(root: string): Promise<string[]> {
 
 /** Checks or updates every guide; returns the issues left. */
 export async function syncGuides(root: string, write = false): Promise<SnippetIssue[]> {
+	const rootDir = resolve(root);
+	const rootPrefix = rootDir.endsWith(sep) ? rootDir : `${rootDir}${sep}`;
 	const load = async (path: string) => {
-		const full = resolve(root, path);
-		if (!full.startsWith(resolve(root) + '/')) return null;
+		const full = resolve(rootDir, path);
+		if (!full.startsWith(rootPrefix)) return null;
 		return readFile(full, 'utf8').catch(() => null);
 	};
 	const issues: SnippetIssue[] = [];

@@ -56,10 +56,16 @@ export async function streamToR2(bucket: R2Bucket, key: string, body: ReadableSt
 			pipeError = error ?? new Error('the output stream failed');
 		});
 		let object: R2Object | null;
+		let putFailed = false;
 		try {
 			object = await bucket.put(key, fixed.readable, httpMetadata ? { httpMetadata } : undefined);
+		} catch (error) {
+			putFailed = true;
+			await fixed.readable.cancel(error).catch(() => undefined);
+			if (!fixed.readable.locked) await pipe;
+			throw error;
 		} finally {
-			await pipe;
+			if (!putFailed) await pipe;
 		}
 		if (pipeError !== null) {
 			await bucket.delete(key);

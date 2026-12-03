@@ -16,12 +16,14 @@
 .env
 .env.*
 docs
+docs-site
 # Tests are not part of the image (the packages build from src/ only).
 packages/*/test
 apps/*/src
 apps/*/static
-# The parity suite and its fixtures (CF-407) are not part of the image; the suite's package.json stays, since the
-# frozen workspace install needs every manifest of bun.lock.
+# The parity and bench suites and their fixtures (CF-407, CF-505) are not part of the image; their
+# package.json manifests stay, since the frozen workspace install needs every manifest of bun.lock.
 fixtures
 tests/**
 !tests/parity/package.json
+!tests/bench/package.json

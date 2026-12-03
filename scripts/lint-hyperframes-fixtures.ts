@@ -51,10 +51,19 @@ export function lintProject(dir: string): { findings: LintFinding[]; raw: string
 	return { findings: parsed.findings ?? [], raw };
 }
 
+/** Resolve `--out <dir>` or create a fresh temporary directory; throws when `--out` has no directory argument. */
+export function resolveOutDir(args: readonly string[], prefix: string): { outDir: string; explicit: boolean } {
+	const index = args.indexOf('--out');
+	if (index === -1) return { outDir: mkdtempSync(join(tmpdir(), prefix)), explicit: false };
+	const value = args[index + 1];
+	if (!value || value.startsWith('--')) throw new Error('--out requires a directory path');
+	return { outDir: resolve(value), explicit: true };
+}
+
 if (import.meta.main) {
 	const args = process.argv.slice(2);
 	const keep = args.includes('--keep');
-	const out = args.includes('--out') ? resolve(args[args.indexOf('--out') + 1]!) : mkdtempSync(join(tmpdir(), 'cf-hyperframes-lint-'));
+	const { outDir: out, explicit } = resolveOutDir(args, 'cf-hyperframes-lint-');
 	let errors = 0;
 	try {
 		const runs: { name: string; project: () => Promise<HyperFramesProject> }[] = [
@@ -78,7 +87,7 @@ if (import.meta.main) {
 		}
 	} finally {
 		if (keep) console.log(`projects kept in ${out}`);
-		else rmSync(out, { recursive: true, force: true });
+		else if (!explicit) rmSync(out, { recursive: true, force: true });
 	}
 	if (errors > 0) process.exit(1);
 }

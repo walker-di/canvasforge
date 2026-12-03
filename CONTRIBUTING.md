@@ -17,8 +17,8 @@ bun run check          # tsc -b, type-checks of the guard scripts, HyperFrames r
 bun run test           # Node unit tests (vitest project `core`: core, exporter-svg, interaction, editor, exporter-hyperframes, exporter-pdf, storyboard, react, apps/studio and examples/guides; no *.browser / *.server tests)
 bun run test:scripts   # tests of the guard scripts (bun test)
 bun run test:browser   # renderer-pixi (also GPU), renderer-3d, video, exporter-svg, exporter-pdf, exporter-hyperframes, interaction, editor, Svelte, React and Studio tests in headless Chromium (heavy, see below)
-bun run test:all       # every Vitest project: the two above plus the render-server Node tests (what CI runs)
-bun run build:svelte   # package @canvasforge/svelte into dist/ (svelte-package; also part of `bun run build` and `prepack`)
+bun run test:all       # every Vitest project: core, test:browser (12 projects), render-server, render-worker, parity and bench unit tests (what CI runs)
+bun run build:svelte   # package @canvasforge/svelte into dist/ (svelte-package; also part of `bun run build`)
 bun run build:studio   # static build of the example app in apps/studio (heavy)
 ```
 

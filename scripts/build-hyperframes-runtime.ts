@@ -263,7 +263,8 @@ export async function buildRuntime(variant: RuntimeVariant, options: { minify?: 
 					build.onLoad({ filter: /[\\/]node_modules[\\/].*\.(?:m?js|cjs)$/u }, async (args) => {
 						const text = await Bun.file(args.path).text();
 						const rewritten = rewriteForDeterminism(text, args.path, SHIM);
-						if (rewritten !== undefined) rewrittenFiles.push(args.path.slice(args.path.lastIndexOf('node_modules/') + 'node_modules/'.length));
+						const normalized = args.path.replace(/\\/gu, '/');
+						if (rewritten !== undefined) rewrittenFiles.push(normalized.slice(normalized.lastIndexOf('node_modules/') + 'node_modules/'.length));
 						return { contents: rewritten ?? text, loader: 'js' };
 					});
 				}

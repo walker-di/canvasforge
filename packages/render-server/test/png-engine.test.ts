@@ -4,7 +4,7 @@
 // Docker job (packages/render-server/test/docker).
 import { readFile, rm } from 'node:fs/promises';
 import { afterAll, describe, expect, it } from 'vitest';
-import { COMPILE_ON_CALLING_THREAD, hyperframesEngine, renderBundle, type EnginePerf } from '../src/index.js';
+import { hyperframesEngine, renderBundle, type EnginePerf } from '../src/index.js';
 import { fixtureBundle, list, tempDir } from './helpers.js';
 import { decodePng, pixel } from './png.js';
 
@@ -45,8 +45,6 @@ describe('PNG via the HyperFrames producer (RF-12)', () => {
 		const { bundle } = await fixtureBundle('2d');
 		const output = { kind: 'image', format: 'png', sceneId: 's1', atMs: 700 } as const;
 		const cold = await readFile((await renderBundle({ bundle, output, workDir: dir })).path);
-		// renderBundle's default engine set the producer's compile switch (unless the host set it first).
-		if (process.env.HF_COMPILE_WORKER_ENTRY !== COMPILE_ON_CALLING_THREAD) console.warn(`HF_COMPILE_WORKER_ENTRY is set by the host: ${process.env.HF_COMPILE_WORKER_ENTRY}`);
 		const perfs: EnginePerf[] = [];
 		const engine = hyperframesEngine({ warmBrowserMs: 60_000, onPerf: (perf) => perfs.push(perf) });
 		try {

@@ -43,11 +43,25 @@ const http = serve({ fetch: server.fetch, port, hostname: process.env.HOST ?? '0
 	console.log(`canvasforge render server listening on ${info.address}:${info.port}`);
 });
 let stopping = false;
+const SHUTDOWN_TIMEOUT_MS = 10_000;
 const stop = (signal: string): void => {
 	if (stopping) return;
 	stopping = true;
 	console.log(`canvasforge render server: ${signal}, shutting down`);
-	void server.close().finally(() => http.close(() => process.exit(0)));
+	const closed = new Promise<void>((resolve) => http.close(() => resolve()));
+	(http as { closeIdleConnections?: () => void }).closeIdleConnections?.();
+	const forceExit = setTimeout(() => {
+		(http as { closeAllConnections?: () => void }).closeAllConnections?.();
+		process.exit(0);
+	}, SHUTDOWN_TIMEOUT_MS);
+	forceExit.unref?.();
+	void server
+		.close()
+		.then(() => closed)
+		.finally(() => {
+			clearTimeout(forceExit);
+			process.exit(0);
+		});
 };
 process.on('SIGTERM', () => stop('SIGTERM'));
 process.on('SIGINT', () => stop('SIGINT'));

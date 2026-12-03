@@ -309,19 +309,27 @@ function assertAudioAssetFits(id: string, durationMs: number | undefined, limits
 export async function renderBundle(input: RenderBundleInput): Promise<RenderResult> {
 	if (input === null || typeof input !== 'object') throw new RenderError('invalid_options', 'input must be an object');
 	if (typeof input.workDir !== 'string' || input.workDir === '') throw new RenderError('invalid_options', 'workDir must be a non-empty path');
+	let rawBundle: Uint8Array | string | undefined = input.bundle;
+	const bundlePath = typeof rawBundle === 'string' ? resolve(rawBundle) : undefined;
 	const output = checkOutput(input.output);
 	const variables = checkVariables(input.variables);
 	const limits = resolveLimits(input.limits);
 	const engine = input.engine ?? hyperframesEngine();
 	const ffmpeg = input.ffmpeg ?? {};
-	const progress = (stage: RenderProgress['stage'], fraction: number): void => input.onProgress?.({ stage, fraction: Math.min(1, Math.max(0, fraction)) });
+	const callerSignal = input.signal;
+	const onProgress = input.onProgress;
+	const rawWorkDir = input.workDir;
+	const rawOutputPath = input.outputPath;
+	// Drop the caller's input object before any await so `input.bundle` is not pinned in the async frame.
+	input = undefined as never;
+	const progress = (stage: RenderProgress['stage'], fraction: number): void => onProgress?.({ stage, fraction: Math.min(1, Math.max(0, fraction)) });
 
 	// One signal for every step: the caller's abort or the wall clock.
 	const controller = new AbortController();
 	let timedOut = false;
-	const onAbort = (): void => controller.abort(input.signal?.reason);
-	if (input.signal?.aborted) throw new RenderError('aborted', 'the render was aborted', { cause: input.signal.reason });
-	input.signal?.addEventListener('abort', onAbort, { once: true });
+	const onAbort = (): void => controller.abort(callerSignal?.reason);
+	if (callerSignal?.aborted) throw new RenderError('aborted', 'the render was aborted', { cause: callerSignal.reason });
+	callerSignal?.addEventListener('abort', onAbort, { once: true });
 	const timer = setTimeout(() => {
 		timedOut = true;
 		controller.abort(new RenderError('timeout', `the render took longer than ${limits.maxWallClockMs} ms`, { limit: 'maxWallClockMs' }));
@@ -330,8 +338,8 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 	const signal = controller.signal;
 
 	const extension = output.kind === 'video' ? output.format : output.kind === 'image' ? (output.format === 'jpeg' ? 'jpg' : 'png') : output.kind;
-	const workDir = resolve(input.workDir);
-	const outputPath = resolve(input.outputPath ?? join(workDir, `canvasforge-${randomUUID()}.${extension}`));
+	const workDir = resolve(rawWorkDir);
+	const outputPath = resolve(rawOutputPath ?? join(workDir, `canvasforge-${randomUUID()}.${extension}`));
 	let tempDir: string | undefined;
 	try {
 		await mkdir(workDir, { recursive: true });
@@ -340,30 +348,33 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 
 		// 1. Unpack, variables, limits.
 		progress('unpack', 0);
-		let bytes: Uint8Array;
-		if (typeof input.bundle === 'string') {
-			const info = await stat(input.bundle);
+		let bytes: Uint8Array | undefined;
+		if (typeof rawBundle === 'string') {
+			const info = await stat(rawBundle);
 			if (info.size > limits.maxBundleBytes) throw new RenderError('limit_exceeded', `the bundle is ${info.size} bytes (max ${limits.maxBundleBytes})`, { limit: 'maxBundleBytes' });
-			bytes = new Uint8Array(await readFile(input.bundle));
-		} else if (input.bundle instanceof Uint8Array) {
-			bytes = input.bundle;
+			bytes = new Uint8Array(await readFile(rawBundle));
+		} else if (rawBundle instanceof Uint8Array) {
+			bytes = rawBundle;
 		} else {
 			throw new RenderError('invalid_options', 'bundle must be bytes or a file path');
 		}
+		rawBundle = undefined;
 		if (bytes.length > limits.maxBundleBytes) throw new RenderError('limit_exceeded', `the bundle is ${bytes.length} bytes (max ${limits.maxBundleBytes})`, { limit: 'maxBundleBytes' });
-		let unpacked: Awaited<ReturnType<typeof unpackBundle>>;
+		let unpacked: Awaited<ReturnType<typeof unpackBundle>> | undefined;
 		const coreLimits = bundleLimits(limits);
 		try {
 			unpacked = await unpackBundle(bytes, coreLimits);
 		} catch (error) {
 			if (error instanceof BundleError) throw bundleRejection(error, 'bundle rejected');
 			throw error;
+		} finally {
+			bytes = undefined;
 		}
 		const warnings: RenderWarning[] = [];
 		// SVG assets are sanitised here with core's allow-list sanitiser (the same rules the renderer, exporter-svg and
 		// the HyperFrames runtime apply), so every later step reads the same safe markup; core already refused SVGs
 		// the sanitiser cannot read.
-		const files = new Map(unpacked.files);
+		let files: Map<string, Uint8Array> | undefined = new Map(unpacked.files);
 		for (const id of Object.keys(unpacked.document.assets).sort()) {
 			const asset = unpacked.document.assets[id]!;
 			if ((asset.mime.split(';', 1)[0] ?? '').trim().toLowerCase() !== 'image/svg+xml') continue;
@@ -380,12 +391,14 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 				});
 			}
 		}
-		let doc: CFDocument;
+		let doc: CFDocument | undefined;
 		try {
 			doc = variables ? applyTemplateVariables(unpacked.document, variables) : unpacked.document;
 		} catch (error) {
 			if (error instanceof TemplateError) throw new RenderError('invalid_variables', error.message, { cause: error });
 			throw error;
+		} finally {
+			unpacked = undefined;
 		}
 		// Variables may only name bundle assets and can lengthen text: check both again after applying them (D14).
 		try {
@@ -396,10 +409,10 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 			throw error;
 		}
 		// The document as the renderer draws it: values applied, or the template view.
-		const drawn = variables ? doc : resolveTemplate(doc, null);
+		let drawn: CFDocument | undefined = variables ? doc : resolveTemplate(doc, null);
 		const fileOf = (asset: AssetRef): Uint8Array => {
 			const path = assetPathFromSrc(asset.src);
-			const file = path === null ? undefined : files.get(path);
+			const file = path === null ? undefined : files?.get(path);
 			if (!file) throw new RenderError('bundle_rejected', `asset ${asset.id} has no file in the bundle`, { bundleCode: 'missing_asset' });
 			return file;
 		};
@@ -455,8 +468,10 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 			// 2. Limits of the browser renders.
 			let fps: number;
 			let frame = 0;
-			let source = drawn;
-			let stillSize = { width: doc.width, height: doc.height };
+			let source: CFDocument | undefined = drawn;
+			const docWidth = doc.width;
+			const docHeight = doc.height;
+			let stillSize = { width: docWidth, height: docHeight };
 			if (output.kind === 'video') {
 				assertFits(doc.width, doc.height, limits.maxVideoWidth, limits.maxVideoHeight, 'maxVideoWidth', 'the video');
 				if (doc.width % 2 !== 0 || doc.height % 2 !== 0) throw new RenderError('invalid_options', `video sizes must be even, the document is ${doc.width} x ${doc.height} px`);
@@ -485,6 +500,7 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 			// output fps, 1 s GOP), also one that is only heard through audio nodes or clips, so no raw MP4 / WebM
 			// reaches Chrome or the producer's audio mix; audio assets are probed for their length.
 			const transcoded = new Map<string, { bytes: Uint8Array; probe: MediaProbe }>();
+			const byPath = new Map<string, { bytes: Uint8Array; probe: MediaProbe }>();
 			const videos = assetIdsOfKind(source, 'video');
 			const audios = assetIdsOfKind(source, 'audio');
 			for (const id of videos) assertVideoAssetFits(id, source.assets[id]!, limits);
@@ -514,7 +530,6 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 					}
 					progress('transcode', (index + 1) / total);
 				}
-				const byPath = new Map<string, { bytes: Uint8Array; probe: MediaProbe }>();
 				for (const [index, id] of videos.entries()) {
 					const asset = source.assets[id]!;
 					const path = assetPathFromSrc(asset.src)!;
@@ -564,7 +579,7 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 			// 4. Mode 1 HyperFrames project.
 			progress('export', 0);
 			const { exportFrameSourceProject, HyperFramesExportError } = await import('@canvasforge/exporter-hyperframes');
-			let project: Awaited<ReturnType<typeof exportFrameSourceProject>>;
+			let project: Awaited<ReturnType<typeof exportFrameSourceProject>> | undefined;
 			try {
 				project = await exportFrameSourceProject(source, {
 					fps,
@@ -586,6 +601,17 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 				await mkdir(dirname(target), { recursive: true });
 				await writeFile(target, content);
 			}
+			// Everything needed for rendering is now on disk in `projectDir`: release the in-memory bundle,
+			// transcoded media, and exported project buffers before Chrome and FFmpeg run.
+			project.clear();
+			project = undefined;
+			transcoded.clear();
+			byPath.clear();
+			files.clear();
+			files = undefined;
+			doc = undefined;
+			drawn = undefined;
+			source = undefined;
 			progress('export', 1);
 			signal.throwIfAborted();
 
@@ -604,9 +630,9 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 				mime = MIME[output.format];
 			} else {
 				const still = join(tempDir, 'still.png');
-				await engine.renderFrame({ projectDir, outputPath: still, fps, frame, signal, width: doc.width, height: doc.height });
+				await engine.renderFrame({ projectDir, outputPath: still, fps, frame, signal, width: docWidth, height: docHeight });
 				progress('render', 1);
-				const scaled = stillSize.width !== doc.width || stillSize.height !== doc.height;
+				const scaled = stillSize.width !== docWidth || stillSize.height !== docHeight;
 				if (output.format === 'png' && !scaled) {
 					await writeFile(outputPath, await readFile(still));
 				} else {
@@ -630,13 +656,13 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 	} catch (error) {
 		await rm(outputPath, { force: true }).catch(() => undefined);
 		if (timedOut) throw new RenderError('timeout', `the render took longer than ${limits.maxWallClockMs} ms`, { limit: 'maxWallClockMs', cause: error });
-		if (input.signal?.aborted) throw new RenderError('aborted', 'the render was aborted', { cause: input.signal.reason });
+		if (callerSignal?.aborted) throw new RenderError('aborted', 'the render was aborted', { cause: callerSignal.reason });
 		// Typed messages can name the temp, work and output paths: replace them.
 		const folders = [
 			{ path: tempDir, label: '<temp>' },
 			{ path: workDir, label: '<workDir>' },
 			{ path: outputPath, label: '<output>' },
-			{ path: typeof input.bundle === 'string' ? resolve(input.bundle) : undefined, label: '<bundle>' }
+			{ path: bundlePath, label: '<bundle>' }
 		];
 		if (error instanceof RenderError) {
 			const scrubbed = scrubPaths(error.message, folders);
@@ -653,7 +679,7 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 		throw new RenderError('render_failed', 'the render failed', { cause: error });
 	} finally {
 		clearTimeout(timer);
-		input.signal?.removeEventListener('abort', onAbort);
-		if (tempDir !== undefined) await rm(tempDir, { recursive: true, force: true });
+		callerSignal?.removeEventListener('abort', onAbort);
+		if (tempDir !== undefined) await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
 	}
 }

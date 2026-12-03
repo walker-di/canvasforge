@@ -18,8 +18,9 @@ import { RENDER_SIGNATURE_HEADER, RENDER_SIGNATURE_TOLERANCE_S, bodySha256Hex, p
 import type { Env } from './env.js';
 import { ApiError, errorResponse } from './errors.js';
 import { MAX_INLINE_BUNDLE_BYTES, MAX_OPTIONS_BYTES, MULTIPART_OVERHEAD_BYTES, canonicalJson, isJobId, parseJsonJob, parseMultipartOptions, type JobRequest } from './options.js';
-import type { CreateJobInput, RenderJob } from './render-job.js';
+import type { CreateJobInput, CreateJobResult, RenderJob } from './render-job.js';
 import { parseMultipart } from './multipart.js';
+import { isActive } from './state.js';
 import { parseRange } from './streams.js';
 
 export { RenderJob } from './render-job.js';
@@ -161,18 +162,27 @@ async function createJob(request: Request, env: Env, path: string): Promise<Resp
 		// The key names the request, so two different requests racing for one jobId never overwrite each other's bundle.
 		const inputKey = `inputs/${job.jobId}-${print.slice(0, 16)}.cfz`;
 		await env.RENDERS.put(inputKey, bytes, { httpMetadata: { contentType: 'application/zip' }, sha256: bundleHash });
-		const result = await id.create({
-			jobId: job.jobId,
-			fingerprint: print,
-			inputKey,
-			inputOwned: true,
-			outputKey: job.outputKey,
-			output: job.output,
-			...(job.variables ? { variables: job.variables } : {})
-		});
+		let result: CreateJobResult;
+		try {
+			result = await id.create({
+				jobId: job.jobId,
+				fingerprint: print,
+				inputKey,
+				inputOwned: true,
+				outputKey: job.outputKey,
+				output: job.output,
+				...(job.variables ? { variables: job.variables } : {})
+			});
+		} catch (error) {
+			await env.RENDERS.delete(inputKey).catch(() => undefined);
+			throw error;
+		}
 		if (result.outcome === 'conflict') {
 			await env.RENDERS.delete(inputKey);
 			return conflict();
+		}
+		if (result.outcome === 'existing' && !isActive(result.job.status)) {
+			await env.RENDERS.delete(inputKey).catch(() => undefined);
 		}
 		return json(result.job, result.outcome === 'created' ? 202 : 200);
 	}

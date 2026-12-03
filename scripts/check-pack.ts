@@ -463,10 +463,19 @@ export function formatPackReport(report: PackReport): string {
 	return [`check-pack: ${report.issues.length} issue(s)`, ...report.issues.map((issue) => `  ${issue.package} [${issue.code}] ${issue.message}`), '', ...lines].join('\n');
 }
 
+/** Resolve `--out <dir>` or create a fresh temporary directory; throws when `--out` has no directory argument. */
+export function resolveOutDir(args: readonly string[], prefix: string): { outDir: string; explicit: boolean } {
+	const index = args.indexOf('--out');
+	if (index === -1) return { outDir: mkdtempSync(join(tmpdir(), prefix)), explicit: false };
+	const value = args[index + 1];
+	if (!value || value.startsWith('--')) throw new Error('--out requires a directory path');
+	return { outDir: resolve(value), explicit: true };
+}
+
 if (import.meta.main) {
 	const args = process.argv.slice(2);
 	const keep = args.includes('--keep');
-	const outDir = args.includes('--out') ? resolve(args[args.indexOf('--out') + 1]!) : mkdtempSync(join(tmpdir(), 'canvasforge-pack-'));
+	const { outDir, explicit } = resolveOutDir(args, 'canvasforge-pack-');
 	try {
 		const report = checkPacks({ outDir });
 		const text = formatPackReport(report);
@@ -476,6 +485,6 @@ if (import.meta.main) {
 		} else console.log(text);
 		if (keep) console.log(`tarballs in ${join(outDir, 'tarballs')}`);
 	} finally {
-		if (!keep && !args.includes('--out')) rmSync(outDir, { recursive: true, force: true });
+		if (!keep && !explicit) rmSync(outDir, { recursive: true, force: true });
 	}
 }

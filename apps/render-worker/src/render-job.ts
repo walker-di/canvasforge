@@ -339,7 +339,7 @@ export class RenderJob extends DurableObject<Env> {
 			progress: { stage: 'start', fraction: 0 }
 		});
 		if (!started) return;
-		container.start({ env: { TOKEN: job.token }, ...(this.config.instance !== undefined ? { instance: this.config.instance } : {}) });
+		container.start({ env: { TOKEN: job.token, WARM_BROWSER_MS: '0' }, ...(this.config.instance !== undefined ? { instance: this.config.instance } : {}) });
 		await container.setInactivityTimeout?.(CONTAINER_INACTIVITY_MS).catch(() => undefined);
 	}
 
@@ -413,9 +413,14 @@ export class RenderJob extends DurableObject<Env> {
 		const response = await this.request(job, `/render/${encodeURIComponent(job.renderId)}`);
 		if (!response) return this.containerExited(job);
 		// 404: the process restarted and lost its job.
-		if (response.status === 404) return this.containerExited(job);
+		// 401: the container was replaced or restarted with another token.
+		if (response.status === 404 || response.status === 401) {
+			await response.body?.cancel();
+			return this.containerExited(job);
+		}
 		if (!response.ok) {
 			await response.body?.cancel();
+			console.error(`canvasforge render job ${job.jobId}: container poll returned HTTP ${response.status}`);
 			return;
 		}
 		const server = (await response.json()) as ServerJob;

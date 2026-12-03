@@ -34,8 +34,9 @@ RUN for pkg in core exporter-svg exporter-pdf exporter-hyperframes render-server
 	done \
 	&& cp LICENSE THIRD_PARTY_NOTICES.md /deploy/ \
 	&& mkdir -p /fonts/inter \
-	&& cp packages/exporter-hyperframes/node_modules/@fontsource/inter/files/inter-latin-*-normal.woff /fonts/inter/ \
-	&& cp packages/exporter-hyperframes/node_modules/@fontsource/inter/LICENSE /fonts/inter/OFL.txt
+	&& INTER_DIR="$(bun -e "import { dirname } from 'node:path'; console.log(dirname(Bun.resolveSync('@fontsource/inter/package.json', '/repo/packages/exporter-hyperframes')))")" \
+	&& cp "$INTER_DIR"/files/inter-latin-*-normal.woff /fonts/inter/ \
+	&& cp "$INTER_DIR"/LICENSE /fonts/inter/OFL.txt
 
 # ---------------------------------------------------------------------------------------------------
 FROM --platform=linux/amd64 node:22-bookworm-slim
