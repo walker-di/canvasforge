@@ -38,7 +38,7 @@ export type HyperFramesExportMode =
 	| 'frame-source'
 	/** Mode 2 (CF-402): "editable" — positioned HTML / SVG animated by Web Animations; unsupported nodes become PNG rasters. */
 	| 'editable'
-	/** @deprecated The former name of `'editable'` (mode 2 no longer uses GSAP); accepted for one release. */
+	/** Deprecated: the former name of `'editable'` (mode 2 no longer uses GSAP); accepted for one release. */
 	| 'gsap';
 
 /** Loads {@link HyperFramesModule}, e.g. `() => import('@canvasforge/exporter-hyperframes')` (the default). */
