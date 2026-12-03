@@ -36,7 +36,8 @@ export function parseSvgLength(value: string | undefined): number | null {
 	if (value === undefined) return null;
 	const match = /^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z]*)\s*$/u.exec(value);
 	if (!match) return null;
-	const factor = SVG_LENGTH_UNITS[match[2]!.toLowerCase()];
+	const unit = match[2]!.toLowerCase();
+	const factor = Object.hasOwn(SVG_LENGTH_UNITS, unit) ? SVG_LENGTH_UNITS[unit] : undefined;
 	if (factor === undefined) return null;
 	const px = Number(match[1]) * factor;
 	return Number.isFinite(px) && px > 0 ? px : null;

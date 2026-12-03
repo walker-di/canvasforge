@@ -194,11 +194,17 @@ export async function verifyRenderSignature(options: VerifyOptions): Promise<Sig
 	const secrets = (typeof options.secret === 'string' ? [options.secret] : [...options.secret]).filter((s) => typeof s === 'string' && s.length > 0);
 	if (secrets.length === 0) throw new TypeError('render signature: at least one non-empty secret is required');
 	checkRequest(options);
+	const now = options.now ?? currentUnixSeconds();
+	if (typeof now !== 'number' || !Number.isInteger(now) || now < 0) {
+		throw new TypeError('render signature: now must be a finite integer >= 0');
+	}
+	const tolerance = options.toleranceSeconds ?? RENDER_SIGNATURE_TOLERANCE_S;
+	if (typeof tolerance !== 'number' || !Number.isFinite(tolerance) || tolerance < 0) {
+		throw new TypeError('render signature: toleranceSeconds must be a finite number >= 0');
+	}
 	if (options.header === null || options.header === undefined || options.header === '') return { ok: false, reason: 'missing' };
 	const parsed = parseRenderSignature(options.header);
 	if (!parsed) return { ok: false, reason: 'malformed' };
-	const now = options.now ?? currentUnixSeconds();
-	const tolerance = options.toleranceSeconds ?? RENDER_SIGNATURE_TOLERANCE_S;
 	if (Math.abs(now - parsed.timestamp) > tolerance) return { ok: false, reason: 'expired' };
 	const payload = encoder.encode(renderSignaturePayload(parsed.timestamp, options.method, options.path, await bodyHashOf(options)));
 	let ok = false;

@@ -77,8 +77,14 @@ export interface AudioEvent {
 export type AudioAssetDurations = Readonly<Record<string, number | undefined>> | ReadonlyMap<string, number>;
 
 function durationOf(doc: CFDocument, assetId: string, overrides: AudioAssetDurations | undefined): number | undefined {
-	const override = overrides instanceof Map ? overrides.get(assetId) : (overrides as Readonly<Record<string, number | undefined>> | undefined)?.[assetId];
-	const value = override ?? doc.assets[assetId]?.durationMs;
+	const override =
+		overrides instanceof Map
+			? overrides.get(assetId)
+			: overrides !== undefined && Object.hasOwn(overrides, assetId)
+				? (overrides as Readonly<Record<string, number | undefined>>)[assetId]
+				: undefined;
+	const asset = Object.hasOwn(doc.assets, assetId) ? doc.assets[assetId] : undefined;
+	const value = override ?? asset?.durationMs;
 	return value !== undefined && Number.isFinite(value) && value >= 0 ? Math.floor(value) : undefined;
 }
 
@@ -138,6 +144,8 @@ interface Pass {
  * non-looping source (until the trimmed span ends, then silence: a held
  * video frame has no sound), one per loop pass for a looping one.
  */
+const MAX_LOOP_PASSES = 10_000;
+
 function passes(timing: NodeTiming, limit: number): Pass[] {
 	const span = timing.end - timing.trimIn;
 	if (!(span > 0) || !(limit > 0)) return [];
@@ -147,11 +155,13 @@ function passes(timing: NodeTiming, limit: number): Pass[] {
 		return to > 0 ? [{ from: 0, to, media: timing.trimIn, index: 0 }] : [];
 	}
 	const out: Pass[] = [];
-	for (let k = 0; ; k++) {
-		const from = k === 0 ? 0 : firstElapsedReaching(k * span, timing.rate);
-		if (from >= limit) break;
-		const to = Math.min(limit, firstElapsedReaching((k + 1) * span, timing.rate));
-		if (to > from) out.push({ from, to, media: timing.trimIn + advanceOf(from, timing.rate) - k * span, index: k });
+	let from = 0;
+	while (from < limit && out.length < MAX_LOOP_PASSES) {
+		// Jump straight to the loop pass active at `from`, skipping zero-width passes when rate > span.
+		const k = Math.floor(advanceOf(from, timing.rate) / span);
+		const to = Math.min(limit, Math.max(from + 1, firstElapsedReaching((k + 1) * span, timing.rate)));
+		out.push({ from, to, media: timing.trimIn + advanceOf(from, timing.rate) - k * span, index: k });
+		from = to;
 	}
 	return out;
 }
@@ -168,7 +178,7 @@ function intersect(a: Window, b: Window): Window {
 function sounding(node: Node, doc: CFDocument): boolean {
 	if (node.type === 'audio') return true;
 	if (node.type !== 'video' || node.muted) return false;
-	return doc.assets[node.assetId]?.hasAudio === true;
+	return Object.hasOwn(doc.assets, node.assetId) && doc.assets[node.assetId]?.hasAudio === true;
 }
 
 /**

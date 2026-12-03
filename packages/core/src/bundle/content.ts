@@ -10,7 +10,7 @@
  * Everything here is pure and DOM-free; it only reads headers, so its cost is
  * bounded by the file sizes the zip layer already limited.
  */
-import { SvgSanitizeError } from '../svg/xml.js';
+import { getAttribute, parseXml, SvgSanitizeError, walkElements } from '../svg/xml.js';
 import { decodeDataUrl } from '../svg/import.js';
 import { sanitizeSvgDetailed } from '../svg/sanitize.js';
 import type { ValidationIssue } from '../schema.js';
@@ -321,7 +321,10 @@ export interface AssetContentIssue extends ValidationIssue {
  *   (`too_large`), so a decompression bomb is refused before decoding;
  * - SVG: valid UTF-8 that core `sanitizeSvg` accepts (`invalid_asset`;
  *   too big or too complex SVGs included), and every raster it embeds
- *   within the image limits (`too_large`);
+ *   within the image limits (`too_large`). Note: this verifies
+ *   sanitisability while leaving the bundle's bytes untouched for SHA-256
+ *   fidelity; callers serving or rendering SVGs directly must run
+ *   `sanitizeSvg` / `sanitizeSvgDetailed` first;
  * - fonts: at most `maxFontBytes` (`too_large`);
  * - glTF: only `data:` URIs or the GLB chunk (`not_self_contained`);
  *   embedded textures (PNG, JPEG, GIF, WebP, KTX2) within the image
@@ -341,9 +344,6 @@ function rasterIssue(size: { width: number; height: number } | null, what: strin
 	}
 	return null;
 }
-
-/** `href` values of sanitised SVG markup that embed a raster (the only external-looking references the sanitiser keeps). */
-const SVG_DATA_IMAGE = /\shref="data:image\/(?:png|jpeg|gif|webp);base64,([^"]*)"/giu;
 
 export function assetContentIssues(asset: AssetRef, bytes: Uint8Array, limits: AssetContentLimits): AssetContentIssue[] {
 	const mime = mimeEssence(asset.mime);
@@ -365,10 +365,15 @@ export function assetContentIssues(asset: AssetRef, bytes: Uint8Array, limits: A
 				throw error;
 			}
 			// Rasters the sanitiser keeps (`<image href="data:image/...;base64,...">`) are decoded by the browser
-			// too: their headers get the same pixel limits as image assets.
+			// too: their headers get the same pixel limits as image assets. Parse the sanitised AST so
+			// multiline base64 payloads are handled and literal `<text>` never triggers false positives.
+			const root = parseXml(xml);
 			let index = 0;
-			for (const match of xml.matchAll(SVG_DATA_IMAGE)) {
-				const raster = decodeDataUrl(`data:image/png;base64,${match[1]!}`);
+			for (const element of walkElements(root)) {
+				if (element.name !== 'image') continue;
+				const href = getAttribute(element, 'href');
+				if (href === undefined || !href.startsWith('data:')) continue;
+				const raster = decodeDataUrl(href);
 				const issue = rasterIssue(raster === null ? null : imageDimensions(raster.bytes), `embedded image ${index} of the SVG`, at('src'), limits);
 				if (issue) return [issue];
 				index += 1;

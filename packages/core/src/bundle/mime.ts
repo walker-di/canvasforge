@@ -16,6 +16,8 @@ const EXTENSIONS: ReadonlyMap<string, string> = new Map([
 	['audio/mpeg', 'mp3'],
 	['audio/mp4', 'm4a'],
 	['audio/wav', 'wav'],
+	['audio/x-wav', 'wav'],
+	['audio/wave', 'wav'],
 	['audio/ogg', 'ogg'],
 	['audio/webm', 'weba'],
 	['model/gltf-binary', 'glb'],

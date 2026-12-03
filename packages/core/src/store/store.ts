@@ -416,6 +416,7 @@ export function createStore(doc: CFDocument, options: StoreOptions = {}): Docume
 					endGesture(run);
 					if (run.patches.length === 0) return;
 					const { inverse } = gestureDiff(run);
+					if (inverse.length === 0) return;
 					state = run.start;
 					notify(freezePatches(inverse), 'gesture');
 				}

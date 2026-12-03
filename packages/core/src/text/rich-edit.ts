@@ -176,6 +176,15 @@ function sameOverride(a: Partial<TextStyle>, b: Partial<TextStyle>): boolean {
 	return true;
 }
 
+function sanitizeRunStyle(style: Partial<TextStyle>): Partial<TextStyle> {
+	const cleaned = sanitizeTextStylePatch(style);
+	const out: Record<string, unknown> = {};
+	for (const [key, value] of Object.entries(cleaned)) {
+		if (value !== null) out[key] = value;
+	}
+	return out as Partial<TextStyle>;
+}
+
 /**
  * The override of `style` against `base`: only the known `TextStyle` keys
  * whose value is set and differs from the base (`underline: false` against
@@ -463,7 +472,7 @@ export function replaceTextRange(input: RichTextInput, start: number, end: numbe
 	const segments = toSegments(old, input.runs);
 	const override =
 		style !== undefined
-			? styleOverride(style, input.base)
+			? styleOverride(sanitizeRunStyle(style), input.base)
 			: (firstReplacedOverride(old, segments, range.start, range.end) ?? inheritedOverride(old, segments, range.start, range.end));
 	const text = old.slice(0, range.start) + insert + old.slice(range.end);
 	const delta = insert.length - (range.end - range.start);

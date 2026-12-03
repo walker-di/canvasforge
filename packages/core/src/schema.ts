@@ -12,9 +12,10 @@ import {
 	TIMED_TRANSITION_KINDS,
 	TRANSITION_DIRECTIONS,
 	type CFDocument,
+	type Easing,
+	type EffectRef,
 	type Filter,
 	type Layer,
-	type EffectRef,
 	type Node
 } from './types.js';
 import { EFFECT_AMOUNT_RANGES, EFFECT_PHASE_PRESETS } from './scene/effects.js';
@@ -39,7 +40,8 @@ const size = z.number().positive().max(MAX_CANVAS_SIDE * 4);
 
 const normRect = z.object({ x: finite, y: finite, w: z.number().positive(), h: z.number().positive() });
 
-const easing = z.union([
+/** One easing (zod). Shared by schema validation and `setKeyframe`. */
+export const easingSchema: z.ZodType<Easing> = z.union([
 	z.enum(EASING_PRESETS),
 	z.object({ cubicBezier: z.tuple([unit, finite, unit, finite]) })
 ]);
@@ -49,7 +51,7 @@ function animatable<T extends z.ZodType>(value: T) {
 		value,
 		z.object({
 			keyframes: z
-				.array(z.object({ atMs: ms, value, easing: easing.optional() }))
+				.array(z.object({ atMs: ms, value, easing: easingSchema.optional() }))
 				.min(1)
 				.refine(
 					(frames) => frames.every((frame, index) => index === 0 || frame.atMs > frames[index - 1]!.atMs),
@@ -352,13 +354,13 @@ const layerSchema: z.ZodType<Layer> = z.object({
 
 const transition = z.union([
 	z.object({ kind: z.literal('cut') }),
-	z.object({ kind: z.enum(TIMED_TRANSITION_KINDS), durationMs: ms, easing: easing.optional() }),
+	z.object({ kind: z.enum(TIMED_TRANSITION_KINDS), durationMs: ms, easing: easingSchema.optional() }),
 	z.object({ kind: z.literal('fade_color'), color, durationMs: ms }),
 	z.object({
 		kind: z.enum(DIRECTIONAL_TRANSITION_KINDS),
 		direction: z.enum(TRANSITION_DIRECTIONS),
 		durationMs: ms,
-		easing: easing.optional()
+		easing: easingSchema.optional()
 	})
 ]);
 
@@ -573,7 +575,7 @@ function semanticIssues(doc: CFDocument): ValidationIssue[] {
 		seen.add(value);
 	};
 	const needAsset = (assetId: string, path: string) => {
-		if (!(assetId in doc.assets)) issues.push({ path, message: `unknown asset "${assetId}"` });
+		if (!Object.hasOwn(doc.assets, assetId)) issues.push({ path, message: `unknown asset "${assetId}"` });
 	};
 
 	for (const [key, entry] of Object.entries(doc.assets)) {
@@ -635,6 +637,29 @@ function semanticIssues(doc: CFDocument): ValidationIssue[] {
 	return issues;
 }
 
+const MAX_PARSE_DEPTH = MAX_NODE_DEPTH * 4 + 32;
+
+function nestingTooDeep(root: unknown, limit: number): boolean {
+	const stack: Array<[unknown, number]> = [[root, 1]];
+	while (stack.length > 0) {
+		const [item, depth] = stack.pop()!;
+		if (item === null || typeof item !== 'object') continue;
+		if (depth > limit) return true;
+		if (Array.isArray(item)) {
+			for (let i = 0; i < item.length; i++) {
+				const child = item[i];
+				if (child !== null && typeof child === 'object') stack.push([child, depth + 1]);
+			}
+		} else {
+			for (const key of Object.keys(item)) {
+				const child = (item as Record<string, unknown>)[key];
+				if (child !== null && typeof child === 'object') stack.push([child, depth + 1]);
+			}
+		}
+	}
+	return false;
+}
+
 /**
  * Validate an unknown value as a CanvasForge document.
  * Never throws; returns every issue found.
@@ -650,6 +675,12 @@ export function parseDocument(raw: unknown): ParseResult<CFDocument> {
 					message: `unsupported schemaVersion ${JSON.stringify(version)}; expected "${SCHEMA_VERSION}"`
 				}
 			]
+		};
+	}
+	if (nestingTooDeep(raw, MAX_PARSE_DEPTH)) {
+		return {
+			ok: false,
+			issues: [{ path: '', message: `document is nested deeper than ${MAX_PARSE_DEPTH} levels` }]
 		};
 	}
 	const result = documentSchema.safeParse(raw);

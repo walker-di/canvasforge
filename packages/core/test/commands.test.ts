@@ -23,6 +23,7 @@ import {
 	sendToBack,
 	setKeyframe,
 	setNodeProps,
+	setNodesProps,
 	ungroup,
 	updateLayer,
 	updateScene,
@@ -863,7 +864,62 @@ describe('keyframe commands', () => {
 		expectFailure(store, () => setKeyframe(store, 'a', 'opacity', 1.5, 1), 'invalid');
 		expectFailure(store, () => setKeyframe(store, 'a', 'opacity', 0, Number.NaN), 'invalid');
 		expectFailure(store, () => setKeyframe(store, 'a', 'opacity', 0, Number.POSITIVE_INFINITY), 'invalid');
+		expectFailure(store, () => setKeyframe(store, 'a', 'opacity', 0, 1.5), 'invalid');
+		expectFailure(store, () => setKeyframe(store, 'a', 'opacity', 0, -0.1), 'invalid');
+		expectFailure(store, () => setKeyframe(store, 'a', 'transform.x', 0, 10, 'bounce' as never), 'invalid');
+		expectFailure(store, () => setKeyframe(store, 'a', 'transform.x', 0, 10, { cubicBezier: [2, 0, 0.5, 1] }), 'invalid');
+		expectFailure(store, () => setKeyframe(store, 'a', 'transform.x', 0, 10, { cubicBezier: [0.2, 0, 0.8, 1], extra: 1 } as never), 'invalid');
 		expectFailure(store, () => setKeyframe(store, 'zz', 'opacity', 0, 1), 'not_found');
+
+		const audioStore = makeStore(
+			doc([scene('s1', 4000, [audio('snd')])], { assets: { a1: { id: 'a1', kind: 'audio', src: 'asset:a.mp3', mime: 'audio/mpeg' } } })
+		);
+		expectFailure(audioStore, () => setKeyframe(audioStore, 'snd', 'volume', 0, 4.1), 'invalid');
+		expectFailure(audioStore, () => setKeyframe(audioStore, 'snd', 'volume', 0, -0.1), 'invalid');
+	});
+
+	it('setNodesProps enforces post-batch mask cycles/chains while allowing unmask+remask in one batch', () => {
+		const store = makeStore();
+		// Mutual cycle a -> b, b -> a must fail.
+		expectFailure(
+			store,
+			() =>
+				setNodesProps(store, [
+					{ id: 'a', patch: { mask: { nodeId: 'b' } } },
+					{ id: 'b', patch: { mask: { nodeId: 'a' } } }
+				]),
+			'invalid'
+		);
+		// Chain a -> b, b -> c must fail.
+		expectFailure(
+			store,
+			() =>
+				setNodesProps(store, [
+					{ id: 'a', patch: { mask: { nodeId: 'b' } } },
+					{ id: 'b', patch: { mask: { nodeId: 'c' } } }
+				]),
+			'invalid'
+		);
+		// Node d is masked by nothing and masks e; trying to mask a by e fails (already target-masked),
+		// and masking d by a fails because e already masks by d (node-is-mask).
+		expectFailure(store, () => setNodesProps(store, [{ id: 'd', patch: { mask: { nodeId: 'a' } } }]), 'invalid');
+		// Clearing e's mask while masking a by e in the same batch succeeds validly.
+		setNodesProps(store, [
+			{ id: 'e', patch: { mask: undefined } },
+			{ id: 'a', patch: { mask: { nodeId: 'e' } } }
+		]);
+		expect(node(store, 'a').mask).toEqual({ nodeId: 'e' });
+		expect(node(store, 'e').mask).toBeUndefined();
+		expectValid(store.get());
+	});
+
+	it('single-item commands enforce schema field validation consistently', () => {
+		const store = makeStore();
+		expectFailure(store, () => setNodeProps(store, 'a', { opacity: 2 }), 'invalid');
+		expectFailure(store, () => setNodeProps(store, 'a', { transform: { ...identity, anchorX: 1.5 } }), 'invalid');
+		expectFailure(store, () => addNode(store, { sceneId: 's1', layerId: 's1-layer' }, rect('bad', { opacity: -1 })), 'invalid');
+		expectFailure(store, () => addLayer(store, 's1', { opacity: 2 }), 'invalid');
+		expectFailure(store, () => addScene(store, { background: 'red' as never }), 'invalid');
 	});
 
 	it('rapid setKeyframe edits of one property coalesce', () => {
@@ -880,9 +936,9 @@ describe('keyframe commands', () => {
 
 	it('removeKeyframe removes one of several', () => {
 		const store = makeStore();
-		for (const [at, v] of [[0, 0], [500, 5], [1000, 10]] as const) setKeyframe(store, 'a', 'opacity', at, v);
+		for (const [at, v] of [[0, 0], [500, 0.5], [1000, 1]] as const) setKeyframe(store, 'a', 'opacity', at, v);
 		roundTrip(store, () => removeKeyframe(store, 'a', 'opacity', 500), 'remove-keyframe');
-		expect(node(store, 'a').opacity).toEqual({ keyframes: [{ atMs: 0, value: 0 }, { atMs: 1000, value: 10 }] });
+		expect(node(store, 'a').opacity).toEqual({ keyframes: [{ atMs: 0, value: 0 }, { atMs: 1000, value: 1 }] });
 		expect(store.history().at(-1)!.target).toBe('a:opacity');
 	});
 

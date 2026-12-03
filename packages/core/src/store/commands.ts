@@ -3,9 +3,11 @@ import {
 	audioTrackFieldIssues,
 	MAX_FILTERS,
 	MAX_NODE_DEPTH,
+	MAX_SCENES,
 	MAX_SCENE_DURATION_MS,
 	MIN_SCENE_DURATION_MS,
 	documentFieldIssues,
+	easingSchema,
 	effectIssues,
 	filterSchema,
 	MAX_EFFECTS,
@@ -396,6 +398,7 @@ function defaultLayer(id: string, name: string): Layer {
  */
 export function addScene(store: DocumentStore, scene: Partial<Scene> = {}, index?: number): string {
 	const doc = store.get();
+	if (doc.scenes.length >= MAX_SCENES) fail('invalid', `document already has the maximum of ${MAX_SCENES} scenes`);
 	const at = index ?? doc.scenes.length;
 	checkIndex(at, doc.scenes.length, 'scene index');
 	const used = collectIds(doc);
@@ -421,6 +424,13 @@ export function addScene(store: DocumentStore, scene: Partial<Scene> = {}, index
 		layers
 	};
 	checkDuration(value.durationMs);
+	checkIssues(sceneFieldIssues(value), 'scene');
+	if (input.layers !== undefined) {
+		for (const layer of layers) {
+			checkIssues(layerFieldIssues(layer), `layer "${layer.id}"`);
+			for (const child of layer.children) checkIssues(nodeIssues(child), `node "${child.id}"`);
+		}
+	}
 	store.transact('add-scene', (draft) => {
 		draft.scenes.splice(at, 0, value);
 	});
@@ -438,6 +448,7 @@ export function addScene(store: DocumentStore, scene: Partial<Scene> = {}, index
  */
 export function duplicateScene(store: DocumentStore, sceneId: string): string {
 	const doc = store.get();
+	if (doc.scenes.length >= MAX_SCENES) fail('invalid', `document already has the maximum of ${MAX_SCENES} scenes`);
 	const { scene, index } = requireScene(doc, sceneId);
 	const used = collectIds(doc);
 	const copy = cloneJson(scene);
@@ -532,6 +543,10 @@ export function addLayer(store: DocumentStore, sceneId: string, layer: Partial<L
 	} else id = freshId(used, 'l');
 	if (input.children !== undefined) claimNodes(used, input.children, 1);
 	const value: Layer = { ...defaultLayer(id, `Layer ${scene.layers.length + 1}`), ...input, id };
+	checkIssues(layerFieldIssues(value), 'layer');
+	if (input.children !== undefined) {
+		for (const child of value.children) checkIssues(nodeIssues(child), `node "${child.id}"`);
+	}
 	store.transact('add-layer', (draft) => {
 		draft.scenes[sceneIndex]!.layers.splice(at, 0, value);
 	});
@@ -616,6 +631,7 @@ export function addNode(store: DocumentStore, parent: NodeParent, node: Node, in
 	checkIndex(at, target.children.length, 'node index');
 	claimNodes(collectIds(doc), [node], target.childDepth);
 	const value = cloneJson(node);
+	checkIssues(nodeIssues(value), 'node');
 	store.transact('add-node', (draft) => {
 		draftChildren(draftDoc(draft), target).splice(at, 0, value);
 	});
@@ -685,6 +701,7 @@ export function setNodeProps(
 	const mergedNode = mergeNodePatch(current, patch);
 	const settled = settleColorVars(store.get(), mergedNode, patch, id);
 	checkProceduralPatch(current, settled, patch, id);
+	checkIssues(nodeIssues(settled), `node "${id}"`);
 	store.transact(
 		opts.label ?? 'set-props',
 		(draft) => {
@@ -976,6 +993,15 @@ export function setKeyframe(
 	const location = requireProperty(store, nodeId, property);
 	if (!Number.isInteger(atMs) || atMs < 0) fail('invalid', `keyframe time ${atMs} must be an integer >= 0`);
 	if (!Number.isFinite(value)) fail('invalid', `keyframe value ${value} must be a finite number`);
+	if (property === 'opacity' && (value < 0 || value > 1)) fail('invalid', `opacity keyframe value ${value} must be between 0 and 1`);
+	if (property === 'volume' && (value < 0 || value > 4)) fail('invalid', `volume keyframe value ${value} must be between 0 and 4`);
+	if (easing !== undefined) {
+		const parsed = easingSchema.safeParse(easing);
+		if (!parsed.success) fail('invalid', `keyframe easing: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
+		if (typeof easing === 'object' && easing !== null && Object.keys(easing).some((key) => key !== 'cubicBezier')) {
+			fail('invalid', 'keyframe easing object may only contain "cubicBezier"');
+		}
+	}
 	const ownEasing = easing === undefined ? undefined : cloneJson(easing);
 	store.transact(
 		'set-keyframe',
@@ -1353,8 +1379,8 @@ const MASK_BLOCKER_TEXT: Readonly<Record<MaskBlocker, string>> = {
 	'node-is-mask': 'it is the mask target of another node'
 };
 
-/** Validate a `mask` patch of {@link setNodeProps}: the merged mask must be `{ nodeId, inverse? }` passing {@link maskBlocker}. */
-function checkMaskPatch(doc: CFDocument, id: string, existing: unknown, patch: unknown): void {
+/** Validate the shape of a `mask` patch before document-level mask rules run. */
+function checkMaskShape(existing: unknown, patch: unknown): string {
 	if (!isPlainObject(patch)) fail('invalid', 'node "mask" must be an object { nodeId, inverse? }');
 	const merged: AnyRecord = isPlainObject(existing) ? { ...existing } : {};
 	for (const [key, value] of Object.entries(patch)) {
@@ -1364,9 +1390,57 @@ function checkMaskPatch(doc: CFDocument, id: string, existing: unknown, patch: u
 	const targetId = merged['nodeId'];
 	if (typeof targetId !== 'string') fail('invalid', 'mask "nodeId" must be a string');
 	if (merged['inverse'] !== undefined && typeof merged['inverse'] !== 'boolean') fail('invalid', 'mask "inverse" must be a boolean');
+	return targetId;
+}
+
+/** Validate a `mask` patch of {@link setNodeProps}: the merged mask must be `{ nodeId, inverse? }` passing {@link maskBlocker}. */
+function checkMaskPatch(doc: CFDocument, id: string, existing: unknown, patch: unknown): void {
+	const targetId = checkMaskShape(existing, patch);
 	const blocker = maskBlocker(doc, id, targetId);
 	if (blocker === 'target-not-found') fail('not_found', `mask target "${targetId}" not found`);
 	if (blocker !== null) fail('invalid', `node "${id}" cannot be masked by "${targetId}": ${MASK_BLOCKER_TEXT[blocker]}`);
+}
+
+/** Validate post-batch masks across all edited nodes so cycles, chains and stale targets cannot pass. */
+function checkBatchMasks(
+	doc: CFDocument,
+	results: ReadonlyMap<string, { location: NodeLocation; value: AnyRecord }>,
+	index: ReadonlyMap<string, NodeLocation> | null
+): void {
+	let hasAnyMask = false;
+	const touchedScenes = new Set<number>();
+	for (const { location, value } of results.values()) {
+		if (value['mask'] !== undefined) {
+			hasAnyMask = true;
+			touchedScenes.add(location.sceneIndex);
+		}
+	}
+	if (!hasAnyMask) return;
+	const maskTargets = new Set<string>();
+	for (const loc of iterateNodes(doc)) {
+		if (!touchedScenes.has(loc.sceneIndex)) continue;
+		const effective = results.get(loc.node.id)?.value ?? (loc.node as unknown as AnyRecord);
+		if (isPlainObject(effective['mask']) && typeof effective['mask']['nodeId'] === 'string') {
+			maskTargets.add(effective['mask']['nodeId']);
+		}
+	}
+	for (const [id, { location, value }] of results) {
+		const mask = value['mask'];
+		if (mask === undefined) continue;
+		const targetId = (mask as { nodeId: string }).nodeId;
+		const targetLoc = index ? index.get(targetId) : findNode(doc, targetId);
+		if (!targetLoc) fail('not_found', `mask target "${targetId}" not found`);
+		const targetValue = results.get(targetId)?.value ?? (targetLoc.node as unknown as AnyRecord);
+		let blocker: MaskBlocker | null = null;
+		if (location.sceneIndex !== targetLoc.sceneIndex) blocker = 'other-scene';
+		else if (id === targetId) blocker = 'self';
+		else if (location.groupPath.includes(targetId)) blocker = 'ancestor';
+		else if (targetLoc.groupPath.includes(id)) blocker = 'descendant';
+		else if (targetLoc.node.type !== 'shape' && targetLoc.node.type !== 'path') blocker = 'target-type';
+		else if (targetValue['mask'] !== undefined) blocker = 'target-masked';
+		else if (maskTargets.has(id)) blocker = 'node-is-mask';
+		if (blocker !== null) fail('invalid', `node "${id}" cannot be masked by "${targetId}": ${MASK_BLOCKER_TEXT[blocker]}`);
+	}
 }
 
 function asIdList(ids: string | readonly string[]): string[] {
@@ -1452,7 +1526,7 @@ export function addImportedSvg(
 	if (node.assetId !== asset.id) fail('invalid', `node asset "${node.assetId}" is not the imported asset "${asset.id}"`);
 	if (typeof asset.src !== 'string' || asset.src.length === 0) fail('invalid', 'the imported asset has no src');
 	const doc = store.get();
-	const existing = doc.assets[asset.id];
+	const existing = Object.hasOwn(doc.assets, asset.id) ? doc.assets[asset.id] : undefined;
 	if (existing !== undefined) {
 		const same =
 			existing.kind === 'svg' &&
@@ -1469,6 +1543,7 @@ export function addImportedSvg(
 		if (Object.keys(recolor).length === 0) delete value.recolor;
 		else value.recolor = recolor;
 	}
+	checkIssues(nodeIssues(value), 'svg node');
 	const assetValue = cloneJson(asset);
 	store.transact('import-svg', (draft) => {
 		const root = draftDoc(draft);
@@ -1657,11 +1732,12 @@ export function planNodesProps(doc: CFDocument, edits: readonly NodePropsEdit[])
 		checkPatch(patch as AnyRecord, ['children'], REQUIRED_NODE_KEYS, 'node field');
 		checkNodeFields(patch as AnyRecord);
 		if (patch['filters'] !== undefined) checkFilters(patch['filters']);
-		if (patch['mask'] !== undefined) checkMaskPatch(doc, id, previous['mask'], patch['mask']);
+		if (patch['mask'] !== undefined) checkMaskShape(previous['mask'], patch['mask']);
 		const merged = settleColorVars(doc, mergeNodePatch(previous, patch), patch, id);
 		checkProceduralPatch(previous, merged, patch, id);
 		results.set(id, { location, value: merged });
 	}
+	checkBatchMasks(doc, results, index);
 	for (const [id, { value }] of results) checkIssues(nodeIssues(value), `node "${id}"`);
 	// Only changed keys are written (copied, so the caller's objects are never frozen); untouched
 	// subtrees keep their identity and produce no patch.
@@ -1796,7 +1872,7 @@ function addMediaNode(
 	if (nodeAssetId !== asset.id) fail('invalid', `node asset "${String(nodeAssetId)}" is not the added asset "${asset.id}"`);
 	if (typeof asset.src !== 'string' || asset.src.length === 0) fail('invalid', `the ${kind} asset has no src`);
 	const doc = store.get();
-	const existing = doc.assets[asset.id];
+	const existing = Object.hasOwn(doc.assets, asset.id) ? doc.assets[asset.id] : undefined;
 	if (existing !== undefined) {
 		const same =
 			existing.kind === kind &&
@@ -1835,7 +1911,7 @@ function requireTrack(doc: CFDocument, trackId: string): number {
  */
 function checkClip(doc: CFDocument, clip: AudioClip): void {
 	checkIssues(audioClipIssues(clip), 'audio clip');
-	const asset = doc.assets[clip.assetId];
+	const asset = Object.hasOwn(doc.assets, clip.assetId) ? doc.assets[clip.assetId] : undefined;
 	if (!asset) fail('not_found', `asset "${clip.assetId}" not found`);
 	if (asset.kind !== 'audio' && !(asset.kind === 'video' && asset.hasAudio === true)) fail('invalid', `asset "${clip.assetId}" has no audio`);
 	if (asset.durationMs !== undefined && clip.trimInMs + clip.durationMs > asset.durationMs) {

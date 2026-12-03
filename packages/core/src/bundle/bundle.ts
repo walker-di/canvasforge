@@ -461,12 +461,12 @@ export async function packBundle(
 		// Snapshot now: the hash and the stored entry must describe the same bytes
 		// even if the loader reuses its buffer for the next asset.
 		const bytes = loaded.slice();
-		const corrected = correctedMime(asset, bytes);
-		if (corrected !== undefined) asset.mime = corrected;
-		contentIssues.push(...assetContentIssues(asset, bytes, limits));
 		if (bytes.length > limits.maxEntryBytes) {
 			throw new BundleError('too_large', `asset ${JSON.stringify(id)} is ${bytes.length} bytes (max ${limits.maxEntryBytes})`, undefined, 'maxEntryBytes');
 		}
+		const corrected = correctedMime(asset, bytes);
+		if (corrected !== undefined) asset.mime = corrected;
+		contentIssues.push(...assetContentIssues(asset, bytes, limits));
 		const hash = await sha256Hex(bytes);
 		let path = pathByHash.get(hash);
 		if (path === undefined) {
@@ -870,6 +870,11 @@ const collisionKey = (name: string): string => name.normalize('NFKC').toLowerCas
  * escapes as another error type. The returned `files` map holds every asset
  * file keyed by its path (`assets/...`), sorted by name; `document.json` is
  * not in it.
+ *
+ * Security note: `unpackBundle` verifies SVG sanitisability and size limits
+ * while returning the raw `sha256`-verified bytes in `files`. Callers that
+ * serve or render SVG assets directly must run `sanitizeSvg` /
+ * `sanitizeSvgDetailed` first.
  */
 export async function unpackBundle(
 	bytes: Uint8Array,

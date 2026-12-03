@@ -39,6 +39,8 @@ describe('toShotListMarkdown', () => {
 		const text = toShotListMarkdown(documentOf([scene('a', 1000), scene('b', 1000)], { title: '  Two\nlines ' }));
 		expect(text.startsWith('# Two lines\n')).toBe(true);
 		expect(text).toContain('| 2 | b | 1.0s | — | — | — | — | — | — | — | — |');
+		const escapedHeader = toShotListMarkdown(documentOf([scene('a', 1000)]), { labels: { cut: 'Cut|No\nX' } });
+		expect(escapedHeader).toContain('| Cut\\|No X | Scene |');
 	});
 
 	it('escapes cells', () => {

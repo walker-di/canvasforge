@@ -266,4 +266,15 @@ describe('camera commands', () => {
 		expect(sceneCameraRect(current.scenes[0]!, 1000)).toEqual({ x: 0.05, y: 0.05, w: 0.9, h: 0.9 });
 		expect(sceneCameraRect(current.scenes[1]!, 0)).toEqual(full);
 	});
+
+	it('setCameraEasing skips no-op transactions when no keyframe matches or easing is unchanged', () => {
+		const store = newStore();
+		setCamera(store, 'a', { keyframes: cameraPresetKeyframes('push-in', 2000, { easing: 'ease_in' }) });
+		const before = store.history().length;
+		setCameraEasing(store, 'a', [999], 'ease_out');
+		expect(store.history().length).toBe(before);
+		setCameraEasing(store, 'a', [0], 'ease_in');
+		expect(store.history().length).toBe(before);
+		expect(() => setCameraEasing(store, 'a', [999], 'invalid-preset' as never)).toThrow();
+	});
 });

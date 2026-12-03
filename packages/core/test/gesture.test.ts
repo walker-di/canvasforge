@@ -242,4 +242,16 @@ describe('store gestures (RF-04: one drag is one history entry)', () => {
 		const store = createStore(sample());
 		expectStoreError(() => store.transact('outer', () => void store.undo()), 'in_recipe');
 	});
+
+	it('cancel does not notify subscribers when updates cancel back to start state', () => {
+		const store = createStore(sample());
+		const calls: unknown[] = [];
+		store.subscribe((_doc, patches, source) => calls.push({ patches, source }));
+		const g = store.beginGesture('drag');
+		g.update(moveA(10));
+		g.update(moveA(0));
+		calls.splice(0);
+		g.cancel();
+		expect(calls).toEqual([]);
+	});
 });

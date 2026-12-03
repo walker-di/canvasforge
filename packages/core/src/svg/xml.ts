@@ -116,9 +116,15 @@ export function utf8Length(text: string): number {
 	return bytes;
 }
 
-const NAME = /[A-Za-z_:À-￿][-A-Za-z0-9._:·À-￿]*/y;
+const NAME = /[A-Za-z_:\u00C0-\uD7FF\uE000-\uFFFD][-A-Za-z0-9._:\u00B7\u00C0-\uD7FF\uE000-\uFFFD]*/y;
 const WHITESPACE = /[ \t\r\n]*/y;
-const PREDEFINED: Readonly<Record<string, string>> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+const PREDEFINED: Readonly<Record<string, string>> = Object.assign(Object.create(null) as Record<string, string>, {
+	amp: '&',
+	lt: '<',
+	gt: '>',
+	quot: '"',
+	apos: "'"
+});
 
 function malformed(message: string): never {
 	throw new SvgSanitizeError('malformed', `malformed XML: ${message}`);
@@ -139,7 +145,7 @@ function decodeEntities(raw: string, where: string): string {
 			if (!legal) malformed(`character reference "${match}" is not an XML character`);
 			return String.fromCodePoint(code);
 		}
-		const value = PREDEFINED[body];
+		const value = Object.hasOwn(PREDEFINED, body) ? PREDEFINED[body] : undefined;
 		if (value === undefined) malformed(`undefined entity "${match}" in ${where} (DOCTYPE entities are never expanded)`);
 		return value;
 	});

@@ -254,6 +254,11 @@ export function createTimelineClock(options: TimelineClockOptions): TimelineCloc
 			requestFrame();
 			return;
 		}
+		if (now < anchorNow) {
+			reanchor();
+			requestFrame();
+			return;
+		}
 		const raw = anchorTime + (now - anchorNow) * rate;
 		if (raw >= durationMs) {
 			if (loop && durationMs > 0) {
@@ -308,7 +313,7 @@ export function createTimelineClock(options: TimelineClockOptions): TimelineCloc
 			durationMs = ms;
 			const changed = setTime(timeMs);
 			if (playing) {
-				if (durationMs === 0) stop();
+				if (durationMs === 0 || (!loop && timeMs >= durationMs)) stop();
 				else reanchor();
 			}
 			if (changed) notify();

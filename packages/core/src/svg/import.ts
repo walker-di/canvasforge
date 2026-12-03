@@ -240,8 +240,8 @@ export async function importSvg(input: string | Uint8Array, options: SvgImportOp
 		mime: SVG_MIME,
 		bytes: bytes.length,
 		sha256,
-		width: round(size.width),
-		height: round(size.height)
+		width: Math.max(0.001, round(size.width)),
+		height: Math.max(0.001, round(size.height))
 	};
 	const node: SvgNode = {
 		id: options.nodeId ?? createId('n'),

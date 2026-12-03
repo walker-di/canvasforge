@@ -59,6 +59,11 @@ describe('renumberCuts', () => {
 		expect(out[26]).toBe('5Z');
 		expect(out[27]).toBe('5AA');
 		expect(new Set(out).size).toBe(out.length);
+
+		const maxLenBase = '9'.repeat(32);
+		const bounded = cutNumberAssignments(withNumbers([maxLenBase, null, null]), { locked: true });
+		expect(bounded.every((n) => n.length <= 32)).toBe(true);
+		expect(new Set(bounded).size).toBe(3);
 	});
 
 	it('returns the same document when nothing changes and reuses unchanged scenes', () => {
@@ -102,6 +107,11 @@ describe('store commands', () => {
 		expect(() => updateStoryboardMeta(store, 'dock', { telop: 'x'.repeat(1001) })).toThrow(CommandError);
 		expect(() => updateStoryboardMeta(store, 'dock', { colour: 'red' } as never)).toThrow(/no field/u);
 		expect(() => updateStoryboardMeta(store, 'dock', { ux: { mood: 'x' } } as never)).toThrow(/no field/u);
+		expect(() => updateStoryboardMeta(store, 'dock', { ux: [] } as never)).toThrow(CommandError);
+		updateStoryboardMeta(store, 'dock', { ux: { stage: 's', emotion: 'e' } });
+		const historyCount = store.history().length;
+		expect(updateStoryboardMeta(store, 'dock', { ux: { emotion: 'e', stage: 's' } })).toBe(false);
+		expect(store.history().length).toBe(historyCount);
 		try {
 			updateStoryboardMeta(store, 'nope', { action: 'x' });
 		} catch (error) {

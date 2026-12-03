@@ -78,4 +78,21 @@ describe('animaticCaptions (RF-15)', () => {
 			}
 		}
 	});
+
+	it('clamps out-of-range transition easing overshoot progress to [0, 1]', () => {
+		const overshoot = documentOf([
+			scene('s1', 1000, { storyboard: meta('1', { telop: 'OUT' }) }),
+			scene('s2', 1000, {
+				transitionIn: { kind: 'crossfade', durationMs: 500, easing: { cubicBezier: [0.5, 2, 0.5, 2] } },
+				storyboard: meta('2', { telop: 'IN' })
+			})
+		]);
+		const frame = animaticCaptions(overshoot, 750);
+		expect(frame.transition?.progress).toBeLessThanOrEqual(1);
+		expect(frame.transition?.progress).toBeGreaterThanOrEqual(0);
+		for (const caption of frame.captions) {
+			expect(caption.opacity).toBeGreaterThan(0);
+			expect(caption.opacity).toBeLessThanOrEqual(1);
+		}
+	});
 });

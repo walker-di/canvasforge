@@ -94,6 +94,12 @@ describe('render request signatures (CF-406, D13)', () => {
 		await expect(signRenderRequest({ secret, method: 'GET', path: '/jobs', now: 1.5 })).rejects.toThrow(TypeError);
 		await expect(signRenderRequest({ secret, method: 'GET', path: '/jobs', bodySha256: 'XYZ', now })).rejects.toThrow(TypeError);
 		await expect(verifyRenderSignature({ secret: [], header: 't=1,v1=' + 'a'.repeat(64), method: 'GET', path: '/jobs', now })).rejects.toThrow(TypeError);
+		for (const badNow of [Number.NaN, -1, 1.5, Number.POSITIVE_INFINITY]) {
+			await expect(verifyRenderSignature({ secret, header: 't=1,v1=' + 'a'.repeat(64), method: 'GET', path: '/jobs', now: badNow })).rejects.toThrow(TypeError);
+		}
+		for (const badTolerance of [Number.NaN, -1, Number.POSITIVE_INFINITY]) {
+			await expect(verifyRenderSignature({ secret, header: 't=1,v1=' + 'a'.repeat(64), method: 'GET', path: '/jobs', now, toleranceSeconds: badTolerance })).rejects.toThrow(TypeError);
+		}
 	});
 
 	test('the example in apps/render-worker/README.md', async () => {

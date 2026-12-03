@@ -458,4 +458,17 @@ describe('audio commands (CF-304)', () => {
 		expect(node.volume).toEqual({ keyframes: [{ atMs: 1000, value: 0.5 }] });
 		expect(audioGainAt(resolveAudioSchedule(s.get())[0] as AudioEvent, 2000)).toBeCloseTo(0.5, 9);
 	});
+
+	it('bounds loop passes on tiny-span and high-rate looping videos and guards asset lookups with Object.hasOwn', () => {
+		const tiny = withScenes(scene('s', 600_000, [video('v', { loop: true, trimInMs: 0, trimOutMs: 1, playbackRate: 4 })]));
+		const events = resolveAudioSchedule(tiny);
+		expect(events.length).toBeLessThanOrEqual(10_000);
+		expect(events.length).toBeGreaterThan(0);
+
+		const hyperRate = withScenes(scene('s', 500, [video('v', { loop: true, trimInMs: 0, trimOutMs: 1, playbackRate: 1e30 })]));
+		expect(resolveAudioSchedule(hyperRate).length).toBeLessThanOrEqual(10_000);
+
+		const protoAssetDoc = withScenes(scene('s', 1000, [video('v', { assetId: 'toString' }), audio('au', { assetId: 'constructor' })]));
+		expect(resolveAudioSchedule(protoAssetDoc, { constructor: 500 }).length).toBe(1);
+	});
 });

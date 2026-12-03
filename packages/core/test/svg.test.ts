@@ -248,6 +248,33 @@ describe('sanitizeSvg: abuse corpus (RF-05)', () => {
 			expect(code(() => sanitizeSvg(useBomb(2, 10), { maxExpandedElements: 50 }))).toBe('too_many_elements');
 			expect(() => sanitizeSvg(useBomb(2, 10), { maxExpandedElements: 500 })).not.toThrow();
 		});
+
+		it('does not let a cycle taint memoized subtree sizes (billion-laughs bypass via back-edge)', () => {
+			let defs = '<g id="seed"><rect width="1" height="1"/><g id="back"><use href="#seed"/></g></g>';
+			defs += `<g id="l1">${'<use href="#back"/>'.repeat(10)}</g>`;
+			for (let level = 2; level <= 8; level++) defs += `<g id="l${level}">${`<use href="#l${level - 1}"/>`.repeat(10)}</g>`;
+			expect(code(() => sanitizeSvg(svg(`<defs>${defs}</defs><use href="#l8"/>`)))).toBe('too_many_elements');
+		});
+
+		it('rejects prototype entity names, prototype paint/unit/stroke lookups, and invalid CSS combinators', () => {
+			expect(code(() => sanitizeSvg(svg('<text>&toString;</text>')))).toBe('malformed');
+			expect(code(() => sanitizeSvg(svg('<text>&constructor;</text>')))).toBe('malformed');
+			expect(normalizeSvgColor('constructor')).toBeNull();
+			expect(normalizeSvgColor('toString')).toBeNull();
+			expect(parseSvgLength('10constructor')).toBeNull();
+			expect(explainSvgClassification(svg('<rect stroke-dasharray="1" width="1" height="1"/>'))).not.toEqual([]);
+			const xmlWithProto = parseXml(svg('<rect constructor="foo" width="1" height="1"/>'));
+			expect(xmlWithProto.name).toBe('svg');
+			const dupXmlSpace = sanitizeSvgDetailed('<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/XML/1998/namespace" xml:space="preserve" x:space="default"/>');
+			expect(dupXmlSpace.xml).toContain('xml:space="preserve"');
+			expect(dupXmlSpace.xml.match(/xml:space=/gu)).toHaveLength(1);
+			expect(dupXmlSpace.removed.attributes).toBe(1);
+			const styleChildren = sanitizeSvgDetailed(svg('<style><script/><foreignObject/>rect{fill:red}</style>'));
+			expect(styleChildren.removed.elements).toBe(2);
+			const badComb = sanitizeSvgDetailed(svg('<style>rect > + path{fill:red}</style>'));
+			expect(badComb.xml).not.toContain('<style>');
+			expect(badComb.removed.styles).toBe(1);
+		});
 	});
 
 	it('reports what it removed', () => {
@@ -608,6 +635,9 @@ describe('importSvg (RF-05: vector or texture mode, original kept)', () => {
 		expect(tall.node.transform).toMatchObject({ x: -10, y: -30 });
 		const small = await importSvg(`<svg ${NS} width="16" height="16"/>`, { maxWidth: 200, maxHeight: 200 });
 		expect([small.node.width, small.node.height]).toEqual([16, 16]);
+		const tiny = await importSvg(`<svg ${NS} width="0.0001" height="0.0001"/>`, { maxWidth: 200, maxHeight: 200 });
+		expect([tiny.asset.width, tiny.asset.height]).toEqual([0.001, 0.001]);
+		expect([tiny.node.width, tiny.node.height]).toEqual([0.001, 0.001]);
 		await expect(importSvg(svg(''), { maxWidth: 0 })).rejects.toThrow(RangeError);
 	});
 

@@ -52,7 +52,9 @@ export function cloneJson<T>(value: T): T {
 	if (Array.isArray(value)) return value.map((item: unknown) => cloneJson(item)) as T;
 	if (value !== null && typeof value === 'object') {
 		const out: Record<string, unknown> = {};
-		for (const [key, item] of Object.entries(value as Record<string, unknown>)) out[key] = cloneJson(item);
+		for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+			Object.defineProperty(out, key, { value: cloneJson(item), enumerable: true, writable: true, configurable: true });
+		}
 		return out as T;
 	}
 	return value;

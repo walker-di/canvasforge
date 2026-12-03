@@ -158,4 +158,19 @@ describe('parseDocument (RF-03: node tree and types; RF-10: versioned schema)', 
 		]);
 		expect(parseDocument(input).ok).toBe(false);
 	});
+
+	it('returns issues instead of RangeError on deeply nested objects and rejects prototype asset names', () => {
+		let nested: Node = rect('leaf');
+		for (let i = 0; i < 250; i++) {
+			nested = { id: `g${i}`, type: 'group', visible: true, locked: false, transform: { ...identity }, opacity: 1, children: [nested] };
+		}
+		const deepDoc = doc([scene('s1', 1000, [nested])]);
+		const deepResult = parseDocument(deepDoc);
+		expect(deepResult.ok).toBe(false);
+
+		const protoAssetRef = doc([
+			scene('s1', 1000, [{ id: 'i1', type: 'image', visible: true, locked: false, transform: { ...identity }, opacity: 1, assetId: 'toString', width: 10, height: 10, fit: 'fill' }])
+		]);
+		expect(issuesOf(protoAssetRef)).toEqual(['scenes.0.layers.0.children.0.assetId: unknown asset "toString"']);
+	});
 });

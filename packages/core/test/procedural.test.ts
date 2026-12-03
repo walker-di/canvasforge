@@ -335,6 +335,12 @@ describe('effects', () => {
 			[1000, 2000],
 			[1400, 2000]
 		]);
+		// Out effect whose clip ends past sceneDurationMs computes from unclamped end then clamps to scene window.
+		const clippedPastEnd = rect('c', {
+			clip: { startMs: 1000, durationMs: 2500 },
+			effects: [{ phase: 'out', preset: 'fade', durationMs: 1000, delayMs: 200 }]
+		});
+		expect(effectSpans(clippedPastEnd, 3000).map((span) => [span.startMs, span.endMs])).toEqual([[2300, 3000]]);
 		expect(effectSpans(rect('b'), 3000)).toEqual([]);
 	});
 

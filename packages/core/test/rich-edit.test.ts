@@ -305,6 +305,9 @@ describe('replaceTextRange', () => {
 	it('the result is always schema-valid', () => {
 		const edit = replaceTextRange(styled(), 4, 7, 'é😀\n');
 		expect(parseDocument(docWith({ text: edit.text, runs: edit.runs, base })).ok).toBe(true);
+		const sanitized = replaceTextRange(styled(), 0, 0, 'X', { fontSize: -5, fill: 'not-a-color' as never, fontWeight: 700 });
+		expect(sanitized.runs[0]?.style).toEqual({ fontSize: 1, fontWeight: 700 });
+		expect(parseDocument(docWith({ text: sanitized.text, runs: sanitized.runs, base })).ok).toBe(true);
 	});
 
 	it('normalizeNewlines turns CRLF and CR into LF', () => {

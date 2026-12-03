@@ -58,7 +58,8 @@ export function animaticCaptions(doc: CFDocument, ms: Ms): AnimaticCaptionFrame 
 	const timeMs = Number.isNaN(ms) ? 0 : Math.min(Math.max(ms, 0), totalMs);
 	if (doc.scenes.length === 0) return { timeMs: 0, totalMs: 0, sceneIndex: -1, cut: '', localMs: 0, transition: null, captions: [] };
 	const frame = resolveFrame(doc, timeMs);
-	const progress = frame.transition?.progress ?? 0;
+	const rawProgress = frame.transition?.progress ?? 0;
+	const progress = Number.isFinite(rawProgress) ? Math.min(1, Math.max(0, rawProgress)) : 0;
 	const captions: AnimaticCaption[] = [];
 	const outgoing = captionOf(doc, frame.sceneIndex, frame.transition ? 1 - progress : 1);
 	if (outgoing) captions.push(outgoing);

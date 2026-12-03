@@ -103,8 +103,10 @@ export function effectSpans(node: Node, sceneDurationMs: Ms): EffectSpan[] {
 	const effects = node.effects;
 	if (!effects || effects.length === 0) return [];
 	const clip = node.clip;
-	const windowStart = Math.min(clip?.startMs ?? 0, sceneDurationMs);
-	const windowEnd = Math.min(clip ? clip.startMs + clip.durationMs : sceneDurationMs, sceneDurationMs);
+	const unclampedStart = clip?.startMs ?? 0;
+	const unclampedEnd = clip ? clip.startMs + clip.durationMs : sceneDurationMs;
+	const windowStart = Math.min(unclampedStart, sceneDurationMs);
+	const windowEnd = Math.min(unclampedEnd, sceneDurationMs);
 	const clampMs = (ms: number): number => Math.min(windowEnd, Math.max(windowStart, ms));
 	return effects.map((effect, index) => {
 		const delay = effect.delayMs ?? 0;
@@ -112,13 +114,13 @@ export function effectSpans(node: Node, sceneDurationMs: Ms): EffectSpan[] {
 		let start: number;
 		let end: number;
 		if (effect.phase === 'in') {
-			start = windowStart + delay;
+			start = unclampedStart + delay;
 			end = start + duration;
 		} else if (effect.phase === 'out') {
-			end = windowEnd - delay;
+			end = unclampedEnd - delay;
 			start = end - duration;
 		} else {
-			start = windowStart + delay;
+			start = unclampedStart + delay;
 			end = windowEnd;
 		}
 		const s = clampMs(start);

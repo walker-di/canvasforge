@@ -366,6 +366,32 @@ describe('setDuration', () => {
 		expect([clock.playing, clock.timeMs]).toEqual([false, 0]);
 		expect(log.cancels).toHaveLength(1);
 	});
+
+	it('to <= current timeMs while playing without loop pauses and cancels the pending frame', () => {
+		const { clock, frame, log, ticks } = setup({ loop: false });
+		clock.play();
+		frame(0);
+		frame(600);
+		clock.setDuration(500);
+		expect([clock.playing, clock.timeMs]).toEqual([false, 500]);
+		expect(log.cancels).toHaveLength(1);
+		expect(ticks).toEqual([600, 500]);
+	});
+});
+
+describe('non-monotonic timestamps', () => {
+	it('ignores backward timestamp jumps without moving timeMs backward', () => {
+		const { clock, frame, ticks } = setup();
+		clock.play();
+		frame(1000);
+		frame(1200);
+		expect(clock.timeMs).toBe(200);
+		frame(900);
+		expect(clock.timeMs).toBe(200);
+		frame(950);
+		expect(clock.timeMs).toBe(250);
+		expect(ticks).toEqual([200, 250]);
+	});
 });
 
 describe('listeners', () => {

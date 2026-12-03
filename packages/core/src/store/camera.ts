@@ -1,5 +1,6 @@
 import { cameraRectIssue, cameraValueIssue, roundCameraRect } from '../camera.js';
 import { isAnimated } from '../animate.js';
+import { easingSchema } from '../schema.js';
 import type { Animatable, CFDocument, Easing, Keyframe, NormRect, Scene } from '../types.js';
 import { CommandError } from './commands.js';
 import { findScene } from './find.js';
@@ -133,17 +134,34 @@ export function removeCameraKeyframe(store: DocumentStore, sceneId: string, atMs
  * no keyframe are ignored. Label `camera-easing`, target `"<sceneId>:camera"`.
  * @throws CommandError `not_found` (scene) or `invalid` (easing).
  */
+function sameEasing(a: Easing | undefined, b: Easing | undefined): boolean {
+	if (a === b) return true;
+	if (typeof a === 'object' && a !== null && typeof b === 'object' && b !== null) {
+		return a.cubicBezier.every((value, index) => value === b.cubicBezier[index]);
+	}
+	return false;
+}
+
 export function setCameraEasing(store: DocumentStore, sceneId: string, times: readonly number[], easing: Easing | undefined, options: CameraCommandOptions = {}): void {
 	const { scene, index } = requireScene(store.get(), sceneId);
+	if (easing !== undefined) {
+		const parsed = easingSchema.safeParse(easing);
+		if (!parsed.success) throw new CommandError('invalid', `camera easing: ${parsed.error.issues.map((issue) => issue.message).join('; ')}`);
+	}
 	const current = scene.camera?.rect;
 	if (current === undefined || !isAnimated(current)) return;
+	const normalizedEasing = easing === undefined || easing === 'linear' ? undefined : cloneJson(easing);
 	const wanted = new Set(times);
+	let changed = false;
 	const frames = current.keyframes.map((frame) => {
 		if (!wanted.has(frame.atMs)) return cloneJson(frame);
+		if (sameEasing(frame.easing, normalizedEasing)) return cloneJson(frame);
+		changed = true;
 		const out: Keyframe<NormRect> = { atMs: frame.atMs, value: cloneJson(frame.value) };
-		if (easing !== undefined && easing !== 'linear') out.easing = cloneJson(easing);
+		if (normalizedEasing !== undefined) out.easing = normalizedEasing;
 		return out;
 	});
+	if (!changed) return;
 	const next: Animatable<NormRect> = { keyframes: frames };
 	const issue = cameraValueIssue(next);
 	if (issue !== null) throw new CommandError('invalid', issue);

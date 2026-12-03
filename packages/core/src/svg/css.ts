@@ -228,9 +228,10 @@ export function selectorSubjects(selector: string): CssSubject[] | null {
 	const masked = selector.replace(/\[[^\]]*\]/gu, (text) => `[${attributes.push(text) - 1}]`);
 	for (const raw of masked.split(',')) {
 		const part = raw.trim();
-		// Combinators must sit between compounds, never at either end.
-		if (part.length === 0 || /^[>+~]|[>+~]$/u.test(part)) return null;
-		const compounds = part.split(/\s*[>+~]\s*|\s+/u).filter((compound) => compound.length > 0);
+		// Combinators must sit between compounds, never at either end or back-to-back.
+		if (part.length === 0 || /^[>+~]|[>+~]$/u.test(part) || /[>+~]\s*[>+~]/u.test(part)) return null;
+		const compounds = part.split(/\s*[>+~]\s*|\s+/u);
+		if (compounds.some((compound) => compound.length === 0)) return null;
 		let subject: CssSubject | undefined;
 		for (const maskedCompound of compounds) {
 			const compound = maskedCompound.replace(/\[(\d+)\]/gu, (_text, index: string) => attributes[Number(index)]!);

@@ -196,7 +196,6 @@ export const SVG_ATTRIBUTES: ReadonlySet<string> = new Set([
 	'pointsAtX',
 	'pointsAtY',
 	'pointsAtZ',
-	'specularExponent',
 	'limitingConeAngle'
 ]);
 
@@ -277,6 +276,7 @@ export function sanitizeSvgDetailed(xml: string, limits: Partial<SvgLimits> = {}
 	const cleanAttributes = (element: XmlElement, local: string, scope: Scope): XmlElement['attributes'] => {
 		const out: XmlElement['attributes'] = [];
 		let href: string | undefined;
+		let xmlSpace: 'preserve' | 'default' | undefined;
 		for (const attribute of element.attributes) {
 			const { prefix, local: name } = split(attribute.name);
 			if (attribute.name === 'xmlns' || prefix === 'xmlns') continue;
@@ -296,7 +296,12 @@ export function sanitizeSvgDetailed(xml: string, limits: Partial<SvgLimits> = {}
 				continue;
 			}
 			if (namespace === XML_NAMESPACE && name === 'space' && (value === 'preserve' || value === 'default')) {
-				out.push({ name: 'xml:space', value });
+				if (xmlSpace === undefined) {
+					xmlSpace = value;
+					out.push({ name: 'xml:space', value });
+				} else {
+					removed.attributes++;
+				}
 				continue;
 			}
 			if (namespace !== null || !SVG_ATTRIBUTES.has(name)) {
@@ -331,7 +336,9 @@ export function sanitizeSvgDetailed(xml: string, limits: Partial<SvgLimits> = {}
 			const type = attributes.find((attribute) => attribute.name === 'type')?.value.trim().toLowerCase();
 			if (type !== undefined && type !== 'text/css') return null;
 			const css = element.children.map((child) => (child.kind === 'text' ? child.value : '')).join('');
-			if (element.children.some((child) => child.kind === 'element')) removed.elements++;
+			for (const child of element.children) {
+				if (child.kind === 'element') removed.elements++;
+			}
 			const parsed = parseCssStylesheet(css);
 			removed.styles += parsed.dropped;
 			if (parsed.rules.length === 0) return null;

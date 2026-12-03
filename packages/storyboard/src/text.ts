@@ -104,7 +104,7 @@ export function toShotListMarkdown(doc: CFDocument, options: ShotListOptions = {
 		`- **${l.cuts}:** ${cuts.length}`,
 		`- **${l.totalDuration}:** ${formatTimecode(total, doc.fps, timing)} (${formatClock(total, 'clock', doc.fps)})`,
 		'',
-		`| ${[l.cut, l.scene, l.duration, l.shot, l.angle, l.move, l.transition, l.action, l.dialogue, l.sound, l.notes].join(' | ')} |`,
+		`| ${[l.cut, l.scene, l.duration, l.shot, l.angle, l.move, l.transition, l.action, l.dialogue, l.sound, l.notes].map(markdownCell).join(' | ')} |`,
 		`|${' --- |'.repeat(11)}`
 	];
 	for (const cut of cuts) {

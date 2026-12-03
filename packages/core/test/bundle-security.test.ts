@@ -523,6 +523,12 @@ describe('asset content (magic bytes, image headers, SVG, fonts, glTF)', () => {
 		expect(codes('image', 'image/svg+xml', svg(fakePng('', 8000, 8000)))).toEqual(['too_large']);
 		// An embedded "PNG" whose bytes are no image at all.
 		expect(codes('svg', 'image/svg+xml', svg(strToU8('<html></html>')))).toEqual(['invalid_asset']);
+		// Embedded raster with multiline base64 and explicit MIME (JPEG), plus <text> containing literal href="data:..." must not false-positive.
+		const wrappedBase64 = base64(bomb).replace(/(.{12})/gu, '$1\n');
+		const multilineSvg = strToU8(`<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><image href="data:image/jpeg;base64,${wrappedBase64}" width="8" height="8"/></svg>`);
+		expect(codes('svg', 'image/svg+xml', multilineSvg)).toEqual(['too_large']);
+		const textMentionSvg = strToU8('<svg xmlns="http://www.w3.org/2000/svg"><text> href="data:image/png;base64,AAAA"</text></svg>');
+		expect(codes('svg', 'image/svg+xml', textMentionSvg)).toEqual([]);
 
 		const gltfJson = (value: object): Uint8Array => strToU8(JSON.stringify({ asset: { version: '2.0' }, ...value }));
 		const dataTexture = (png: Uint8Array): Uint8Array => gltfJson({ images: [{ uri: `data:image/png;base64,${base64(png)}` }] });
@@ -725,6 +731,27 @@ describe('packBundle content', () => {
 		const model = strToU8(JSON.stringify({ asset: { version: '2.0' }, buffers: [{ uri: 'https://evil.example/b.bin' }] }));
 		const gltf = await rejection(packBundle(docWith('https://example.com/m.gltf', {}, 'model3d', 'model/gltf+json'), async () => model));
 		expect(gltf.code).toBe('not_self_contained');
+	});
+
+	it('checks maxEntryBytes before parsing SVG content and accepts audio/x-wav and audio/wave', async () => {
+		let getters = 0;
+		const oversizedMalformed = new Uint8Array(2048);
+		oversizedMalformed.set(strToU8('<svg><unclosed></svg>'));
+		const err = await rejection(
+			packBundle(docWith('https://example.com/big.svg', {}, 'svg', 'image/svg+xml'), async () => {
+				getters++;
+				return oversizedMalformed;
+			}, { limits: { maxEntryBytes: 64 } })
+		);
+		expect(getters).toBe(1);
+		expect([err.code, err.limit]).toEqual(['too_large', 'maxEntryBytes']);
+
+		const wavHeader = strToU8('RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x44\xac\x00\x00\x88\x58\x01\x00\x02\x00\x10\x00data\x00\x00\x00\x00');
+		for (const mime of ['audio/x-wav', 'audio/wave']) {
+			const packed = await packBundle(docWith('https://example.com/a.wav', {}, 'audio', mime), async () => wavHeader);
+			const unpacked = await unpackBundle(packed);
+			expect([...unpacked.files.keys()][0]!.endsWith('.wav')).toBe(true);
+		}
 	});
 });
 

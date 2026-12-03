@@ -8,7 +8,15 @@ const REQUIRED: readonly (keyof StoryboardMeta)[] = ['cutNumber', 'action', 'dia
 const KNOWN: readonly string[] = [...REQUIRED, 'shotSize', 'cameraAngle', 'cameraMove', 'reuse', 'ux'];
 
 function sameValue(a: unknown, b: unknown): boolean {
-	return JSON.stringify(a) === JSON.stringify(b);
+	if (Object.is(a, b)) return true;
+	if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+	if (Array.isArray(a) || Array.isArray(b)) {
+		return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => sameValue(item, b[index]));
+	}
+	const keysA = Object.keys(a as Record<string, unknown>);
+	const keysB = Object.keys(b as Record<string, unknown>);
+	if (keysA.length !== keysB.length) return false;
+	return keysA.every((key) => Object.hasOwn(b, key) && sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]));
 }
 
 /**
@@ -38,7 +46,7 @@ export function updateStoryboardMeta(store: DocumentStore, sceneId: string, patc
 		if (value === undefined) {
 			if ((REQUIRED as readonly string[]).includes(key)) throw new CommandError('invalid', `storyboard.${key} is required`);
 			delete next[key];
-		} else if (key === 'ux' && typeof value === 'object' && value !== null) {
+		} else if (key === 'ux' && typeof value === 'object' && value !== null && !Array.isArray(value)) {
 			// Only the three documented UX fields; the scene schema would silently drop others.
 			const extra = Object.keys(value).filter((name) => name !== 'stage' && name !== 'emotion' && name !== 'touchpoint');
 			if (extra.length > 0) throw new CommandError('invalid', `storyboard.ux has no field "${extra[0]}"`);

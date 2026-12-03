@@ -123,10 +123,17 @@ export function cutNumberAssignments(doc: CFDocument, options: RenumberOptions =
 		let next: string;
 		if (previous === null && !used.has('1')) next = '1';
 		else {
-			const base = previous === null ? '1' : baseNumber(previous);
+			const rawBase = previous === null ? '1' : baseNumber(previous);
 			let suffix = 0;
-			while (used.has(`${base}${letters(suffix)}`)) suffix++;
-			next = `${base}${letters(suffix)}`;
+			let candidate = '';
+			for (;;) {
+				const sfx = letters(suffix);
+				const base = rawBase.slice(0, Math.max(0, 32 - sfx.length));
+				candidate = `${base}${sfx}`;
+				if (!used.has(candidate)) break;
+				suffix++;
+			}
+			next = candidate;
 		}
 		used.add(next);
 		previous = next;

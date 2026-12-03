@@ -280,13 +280,13 @@ export function explainSvgClassification(xml: string): SvgClassification {
 		const shape = name !== 'svg' && name !== 'pattern' && name !== 'marker' && name !== 'mask' && name !== 'filter';
 		for (const attribute of element.attributes) {
 			if (TEXTURE_PROPERTIES.has(attribute.name)) reasons.add(attribute.name);
-			else if (STROKE_DEFAULTS[attribute.name] !== undefined && attribute.value.trim() !== STROKE_DEFAULTS[attribute.name]) reasons.add(`${attribute.name}: ${attribute.value.trim()}`);
+			else if (Object.hasOwn(STROKE_DEFAULTS, attribute.name) && attribute.value.trim() !== STROKE_DEFAULTS[attribute.name]) reasons.add(`${attribute.name}: ${attribute.value.trim()}`);
 			else if (PAINTS.has(attribute.name) && /currentcolor|inherit|url\([^)]*\)\s*\S/iu.test(attribute.value)) reasons.add(`${attribute.name}: ${attribute.value.trim()}`);
 			else if (shape && GEOMETRY.has(attribute.name) && !PLAIN_NUMBER.test(attribute.value)) reasons.add(`${attribute.name} with units`);
 			else if (attribute.name === 'style') {
 				for (const declaration of parseCssDeclarations(attribute.value).declarations) {
 					if (TEXTURE_PROPERTIES.has(declaration.property)) reasons.add(declaration.property);
-					else if (STROKE_DEFAULTS[declaration.property] !== undefined && declaration.value !== STROKE_DEFAULTS[declaration.property]) {
+					else if (Object.hasOwn(STROKE_DEFAULTS, declaration.property) && declaration.value !== STROKE_DEFAULTS[declaration.property]) {
 						reasons.add(`${declaration.property}: ${declaration.value}`);
 					}
 					// Pixi reads stop colours and gradient stops from attributes only.

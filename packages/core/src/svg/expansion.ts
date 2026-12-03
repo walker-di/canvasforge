@@ -124,32 +124,50 @@ export function checkSvgExpansion(root: XmlElement, limits: Readonly<SvgLimits>)
 		});
 	};
 
+	const refsCache = new Map<XmlElement, Reference[]>();
+	const referencesOfCached = (element: XmlElement): Reference[] => {
+		let cached = refsCache.get(element);
+		if (!cached) {
+			cached = referencesOf(element);
+			refsCache.set(element, cached);
+		}
+		return cached;
+	};
+
 	const maxChain = limits.maxDepth * 16;
 	const sizes = new Map<XmlElement, number>();
-	const active = new Set<XmlElement>();
+	const active = new Map<XmlElement, number>();
 	const tooMany = (): SvgSanitizeError =>
 		new SvgSanitizeError('too_many_elements', `the SVG draws more than ${limit} elements once its references (<use>, patterns, markers, ...) are expanded`);
-	const size = (element: XmlElement, depth: number): number => {
+	const size = (element: XmlElement, depth: number): readonly [number, number] => {
 		const known = sizes.get(element);
-		if (known !== undefined) return known;
-		if (active.has(element)) return 0;
+		if (known !== undefined) return [known, Number.POSITIVE_INFINITY];
+		const activeDepth = active.get(element);
+		if (activeDepth !== undefined) return [0, activeDepth];
 		if (depth > maxChain) throw new SvgSanitizeError('too_deep', `the SVG's references are nested more than ${maxChain} levels deep`);
-		active.add(element);
+		active.set(element, depth);
 		let total = 1;
+		let minDep = Number.POSITIVE_INFINITY;
 		for (const child of element.children) {
 			if (child.kind !== 'element') continue;
-			total += size(child, depth + 1);
+			const [sub, subMin] = size(child, depth + 1);
+			if (subMin < minDep) minDep = subMin;
+			total += sub;
 			if (total > limit) throw tooMany();
 		}
-		for (const reference of referencesOf(element)) {
+		for (const reference of referencesOfCached(element)) {
 			const target = byId.get(reference.id);
 			if (!target) continue;
-			total += timesDrawn(reference.property, element) * size(target, depth + 1);
+			const [sub, subMin] = size(target, depth + 1);
+			if (subMin < minDep) minDep = subMin;
+			total += timesDrawn(reference.property, element) * sub;
 			if (total > limit) throw tooMany();
 		}
 		active.delete(element);
-		sizes.set(element, total);
-		return total;
+		// Only memoize when no reference bypassed an ancestor still open above `element` on the stack;
+		// otherwise the partial cycle-broken count would undercount later non-cyclic callers.
+		if (minDep >= depth) sizes.set(element, total);
+		return [total, minDep];
 	};
 	size(root, 0);
 }

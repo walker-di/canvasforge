@@ -125,7 +125,7 @@ export function normalizeSvgColor(value: string): string | null {
 		}
 		return null;
 	}
-	const named = NAMED_COLORS[text];
+	const named = Object.hasOwn(NAMED_COLORS, text) ? NAMED_COLORS[text] : undefined;
 	if (named !== undefined) return named;
 	const rgb = functionArgs(text, ['rgb', 'rgba']);
 	if (rgb) {
