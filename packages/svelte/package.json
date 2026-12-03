@@ -1,6 +1,6 @@
 {
   "name": "@canvasforge/svelte",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Svelte 5 bindings for CanvasForge: Stage, SceneStrip, PlaybackBar, panels, the Board, Ekonte and Animatic storyboard views and a Studio shell.",
   "keywords": [
     "canvasforge",
