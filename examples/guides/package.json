@@ -22,6 +22,7 @@
     "@canvasforge/storyboard": "workspace:*",
     "@canvasforge/svelte": "workspace:*",
     "@canvasforge/video": "workspace:*",
+    "@canvasforge/webmcp": "workspace:*",
     "@hono/node-server": "^2.1.11",
     "mediabunny": "^1.61.4",
     "pixi.js": "^8.23.0",

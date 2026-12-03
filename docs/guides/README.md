@@ -22,6 +22,7 @@ The **CanvasForge Studio** is the example editor built from these packages. It i
 | [Storyboard views](./storyboard.md) | Cuts, storyboard notes, shot lists, Board / Ekonte / Animatic |
 | [Templates and variables](./templates-and-variables.md) | Text, image and colour variables, preview, strict apply |
 | [Framework bindings](./framework-bindings.md) | `@canvasforge/svelte` (full Studio UI) and `@canvasforge/react` (stage and hooks) |
+| [WebMCP](./webmcp.md) | W3C WebMCP (`document.modelContext` / `navigator.modelContext`) toolset (52 built-in tools), filtering, confirmation and custom tools |
 | [Security model](./security.md) | What is treated as hostile and where it is checked |
 | [Migrating from Konva](./migrating-from-konva.md) | Concept mapping and honest gaps |
 | [Migrating from Fabric.js](./migrating-from-fabric.md) | Concept mapping and honest gaps |
@@ -42,6 +43,7 @@ Every code sample in the guides is quoted from a compiled file under [`examples/
 | `@canvasforge/svelte` / `@canvasforge/react` | UI bindings |
 | `@canvasforge/exporter-svg` / `-pdf` / `-hyperframes` | SVG, PDF and HyperFrames export |
 | `@canvasforge/storyboard` | Headless storyboard helpers |
+| `@canvasforge/webmcp` | W3C WebMCP (`document.modelContext` / `navigator.modelContext`) toolset (52 tools) and registration helpers |
 | `@canvasforge/render-server` | Server rendering in Node and a Docker image |
 
 The [implementation plan](https://github.com/walker-di/canvasforge/blob/main/docs/implementation-plan.md) lists what is done and what is coming.

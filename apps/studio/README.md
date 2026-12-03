@@ -21,6 +21,15 @@ A quiet synthetic music bed plays under all six cuts. All media is synthetic and
 
 Everything the Studio offers works on it: select, move, crop (select a picture and press Enter), group, mask; edit text inline; change transitions, the camera and template values in the Inspector and the Templates panel; drag clips and keyframes in the timeline; Space plays (the browser starts the audio on that press).
 
+## WebMCP support
+
+In WebMCP-capable browsers (over `https:` or `localhost` when `document.modelContext` or `navigator.modelContext` is exposed), the Studio lazily loads [`@canvasforge/webmcp`](../../packages/webmcp/README.md) and registers:
+
+- all 52 built-in `canvasforge_*` tools for inspecting, editing, animating, storyboarding and exporting the open project;
+- `canvasforge_get_studio_view` and `canvasforge_set_studio_view` to read or switch between `design`, `board`, `ekonte` and `animatic` views.
+
+When neither `document.modelContext` nor `navigator.modelContext` is present, `@canvasforge/webmcp` is never imported or bundled into the active session. Registrations clean up automatically via `AbortSignal` / `dispose()` when a session resets or a `.cfz` bundle replaces the project.
+
 ## Your project stays in this browser
 
 - **Autosave**: after each change (debounced) the document and the bytes of the files you added (pictures, SVG, video, audio, 3D models, imported bundles) are saved in this browser's IndexedDB (`src/lib/persistence.ts`, database `canvasforge-studio`); the showcase's own media are never stored, the page supplies them. Nothing is uploaded. A reload restores the project (one saved by an older Studio is migrated to the current schema first); the header says when it was saved, and says so plainly when it was not (storage full, a file that could not be read), and warns when the browser's storage is over 80 % full.

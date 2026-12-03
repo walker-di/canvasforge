@@ -26,7 +26,8 @@
 		"docs/guides/security.md",
 		"docs/guides/migrating-from-konva.md",
 		"docs/guides/migrating-from-fabric.md",
-		"docs/guides/self-hosting-render-server.md"
+		"docs/guides/self-hosting-render-server.md",
+		"docs/guides/webmcp.md"
 	],
 	"hostedBaseUrl": "https://walker-di.github.io/canvasforge/docs/",
 	"navigationLinks": {
