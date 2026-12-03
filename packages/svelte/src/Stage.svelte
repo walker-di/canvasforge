@@ -49,12 +49,13 @@ the canvas.
 	$effect(() => {
 		const target = host;
 		if (!target) return;
-		editor.mount(target);
-		overlay = editor.overlay;
+		const current = editor;
+		current.mount(target);
+		overlay = current.overlay;
 		return () => {
 			overlay = null;
 			// The editor may already be destroyed (unmount is safe then) or mounted elsewhere.
-			if (editor.canvas.parentElement === target) editor.unmount();
+			if (current.canvas.parentElement === target) current.unmount();
 		};
 	});
 

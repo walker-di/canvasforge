@@ -28,7 +28,7 @@ Strings come from `messages`; colours from the `--cf-*` custom properties.
 	import { applyCutNumbers, ekonteRows, formatTimecode, type TimingMode } from '@canvasforge/storyboard';
 	import { tick, untrack } from 'svelte';
 	import { formatMessage, resolveMessages, type MessageOverrides } from './messages.js';
-	import { createScenePictures } from './scene-pictures.js';
+	import { createScenePictures, type ScenePictures } from './scene-pictures.js';
 	import { cameraSummary, transitionLabel } from './storyboard-labels.js';
 
 	interface Props {
@@ -68,18 +68,34 @@ Strings come from `messages`; colours from the `--cf-*` custom properties.
 	/** Bumped when a picture is ready, so the cards read the cache again. */
 	let pictureVersion = $state(0);
 
-	// The editor and the picture width are read once: a view is made for one editor.
-	const cache = untrack(() => createScenePictures(editor, { width: pictureWidth, onchange: () => pictureVersion++ }));
-	$effect(() => () => cache.destroy());
+	let cache: ScenePictures | undefined = $state.raw(undefined);
+	$effect.pre(() => {
+		void editor;
+		untrack(() => {
+			announcement = '';
+			dragIndex = null;
+			dropIndex = null;
+		});
+	});
+	$effect(() => {
+		const target = editor;
+		const width = pictureWidth;
+		const next = createScenePictures(target, { width, onchange: () => pictureVersion++ });
+		cache = next;
+		return () => {
+			next.destroy();
+			if (cache === next) cache = undefined;
+		};
+	});
 	$effect(() => {
 		// Template preview values are drawn into the pictures: redraw when they change.
 		void $editor.templatePreview;
-		if (pictures) cache.update(doc, rows.map((row) => row.picture));
+		if (pictures) cache?.update(doc, rows.map((row) => row.picture));
 	});
 
 	function picture(sceneId: string): { url: string | null; failed: boolean } | undefined {
 		void pictureVersion;
-		return pictures ? cache.get(sceneId) : undefined;
+		return pictures ? cache?.get(sceneId) : undefined;
 	}
 
 	// Follow the active scene unless the user is moving focus inside the grid.

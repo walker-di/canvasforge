@@ -58,7 +58,8 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 	}
 
 	let { editor: editorProp, messages, headingLevel = 3, open = $bindable(true), height = 220 }: Props = $props();
-	const editor = untrack(() => editorProp) ?? useEditor();
+	const contextEditor = untrack(() => editorProp) === undefined ? useEditor() : undefined;
+	const editor = $derived(editorProp ?? contextEditor!);
 
 	const ROW_H = 28;
 	const RULER_H = 26;
@@ -850,6 +851,26 @@ virtualised (only the visible ones are in the DOM). Keys are described by
 	// Ruler --------------------------------------------------------------------
 
 	let scrubbing: number | null = null;
+
+	let previousEditor = untrack(() => editor);
+	$effect.pre(() => {
+		const nextEditor = editor;
+		if (nextEditor === previousEditor) return;
+		previousEditor = nextEditor;
+		untrack(() => {
+			cancelPointer();
+			scrubbing = null;
+			expanded = new Set();
+			previousRows = [];
+			selectedRefs = [];
+			clipSelected = null;
+			audioSelected = null;
+			current = null;
+			easingRefs = null;
+			cameraEasingAt = null;
+			status = '';
+		});
+	});
 
 	function rulerMs(event: PointerEvent): number {
 		const box = (event.currentTarget as HTMLElement).getBoundingClientRect();

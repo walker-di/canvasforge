@@ -20,6 +20,7 @@ the dialog closes.
 	import { onDestroy, tick } from 'svelte';
 	import { formatMessage, type Messages } from './messages.js';
 	import { errorText } from './import-errors.js';
+	import { downloadBlob } from './download.js';
 
 	interface Props {
 		editor: Editor;
@@ -110,22 +111,6 @@ the dialog closes.
 		}
 	}
 
-	function download(blob: Blob, name: string): void {
-		const url = URL.createObjectURL(blob);
-		const link = window.document.createElement('a');
-		link.href = url;
-		link.download = name;
-		link.rel = 'noopener';
-		link.style.display = 'none';
-		window.document.body.appendChild(link);
-		try {
-			link.click();
-		} finally {
-			link.remove();
-			setTimeout(() => URL.revokeObjectURL(url), 0);
-		}
-	}
-
 	async function start(): Promise<void> {
 		if (!canStart) return;
 		const chosen = format;
@@ -163,7 +148,7 @@ the dialog closes.
 			});
 			if (unmounted) return;
 			if (blob) {
-				download(blob, name);
+				downloadBlob(blob, name);
 				status = formatMessage(m.exportVideoDone, { name });
 			} else status = formatMessage(m.exportVideoSaved, { name });
 		} catch (error) {

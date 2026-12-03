@@ -25,7 +25,7 @@ the schema's length limits as `maxlength`. The active scene's row has
 	import { untrack } from 'svelte';
 	import { SvelteMap } from 'svelte/reactivity';
 	import { formatMessage, resolveMessages, type MessageOverrides } from './messages.js';
-	import { createScenePictures } from './scene-pictures.js';
+	import { createScenePictures, type ScenePictures } from './scene-pictures.js';
 	import { cameraSummary, transitionLabel } from './storyboard-labels.js';
 
 	interface Props {
@@ -69,18 +69,33 @@ the schema's length limits as `maxlength`. The active scene's row has
 	let status = $state('');
 	let pictureVersion = $state(0);
 
-	// The editor and the picture width are read once: a view is made for one editor.
-	const cache = untrack(() => createScenePictures(editor, { width: pictureWidth, onchange: () => pictureVersion++ }));
-	$effect(() => () => cache.destroy());
+	let cache: ScenePictures | undefined = $state.raw(undefined);
+	$effect.pre(() => {
+		void editor;
+		untrack(() => {
+			invalid.clear();
+			status = '';
+		});
+	});
+	$effect(() => {
+		const target = editor;
+		const width = pictureWidth;
+		const next = createScenePictures(target, { width, onchange: () => pictureVersion++ });
+		cache = next;
+		return () => {
+			next.destroy();
+			if (cache === next) cache = undefined;
+		};
+	});
 	$effect(() => {
 		// Template preview values are drawn into the pictures: redraw when they change.
 		void $editor.templatePreview;
-		if (pictures) cache.update(doc, rows.map((row) => row.picture));
+		if (pictures) cache?.update(doc, rows.map((row) => row.picture));
 	});
 
 	function picture(sceneId: string): { url: string | null; failed: boolean } | undefined {
 		void pictureVersion;
-		return pictures ? cache.get(sceneId) : undefined;
+		return pictures ? cache?.get(sceneId) : undefined;
 	}
 
 	function label(field: string, row: EkonteRow): string {

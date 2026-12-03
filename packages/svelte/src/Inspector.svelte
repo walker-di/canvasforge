@@ -165,7 +165,8 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	}
 
 	const { editor: editorProp, messages, headingLevel = 3 }: Props = $props();
-	const editor = untrack(() => editorProp) ?? useEditor();
+	const contextEditor = untrack(() => editorProp) === undefined ? useEditor() : undefined;
+	const editor = $derived(editorProp ?? contextEditor!);
 
 	const m = $derived(resolveMessages(messages));
 	const level = $derived(Math.min(6, Math.max(1, Math.round(headingLevel) || 3)));
@@ -183,8 +184,9 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	const textEditing = $derived($editor.textEditing);
 	const nodes = $derived(inspectedNodes(document, selection));
 	const selectionKey = $derived(selection.join(','));
-	/** Fields are mounted afresh for another selection or scene, so a draft or an invalid entry never carries over. */
-	const viewKey = $derived(`${sceneId}|${selectionKey}`);
+	let editorEpoch = $state(0);
+	/** Fields are mounted afresh for another editor, selection or scene, so a draft or an invalid entry never carries over. */
+	const viewKey = $derived(`${editorEpoch}|${sceneId}|${selectionKey}`);
 	const single = $derived(nodes.length === 1 ? nodes[0] : undefined);
 	/** Locked node ids of the document (one walk per document, shared by every field). */
 	const lockedIds = $derived(lockedNodeIds(document));
@@ -591,6 +593,16 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	/** The phase and preset of the next effect Add effect makes (CF-307); back to In / Fade for another selection. */
 	let newEffectPhase: EffectRef['phase'] = $state('in');
 	let newEffectPreset: EffectRef['preset'] = $state('fade');
+
+	// Drop invalid entries and stale status when the inspected editor changes.
+	$effect.pre(() => {
+		void editor;
+		untrack(() => {
+			editorEpoch++;
+			status = '';
+			cameraPresetChoice = '';
+		});
+	});
 
 	// Drop invalid entries of the dash and matrix fields when the inspected selection changes.
 	$effect.pre(() => {

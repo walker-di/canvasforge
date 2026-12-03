@@ -62,7 +62,8 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	}
 
 	const { editor: editorProp, messages, headingLevel = 3 }: Props = $props();
-	const editor = untrack(() => editorProp) ?? useEditor();
+	const contextEditor = untrack(() => editorProp) === undefined ? useEditor() : undefined;
+	const editor = $derived(editorProp ?? contextEditor!);
 
 	const m = $derived(resolveMessages(messages));
 	const level = $derived(Math.min(6, Math.max(1, Math.round(headingLevel) || 3)));
@@ -102,6 +103,23 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	let root: HTMLElement | undefined = $state();
 	let uploadFor: string | null = null;
 	let fileInput: HTMLInputElement | undefined = $state();
+	let editorGeneration = 0;
+
+	$effect.pre(() => {
+		void editor;
+		untrack(() => {
+			editorGeneration++;
+			status = '';
+			newName = '';
+			newType = 'text';
+			newNameTouched = false;
+			renaming = null;
+			renameValue = '';
+			confirmRemove = null;
+			drafts = {};
+			uploadFor = null;
+		});
+	});
 
 	function errorText(error: unknown): string {
 		return formatMessage(m.editFailed, { error: error instanceof Error ? error.message : String(error) });
@@ -253,11 +271,13 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		const name = uploadFor;
 		uploadFor = null;
 		if (!file || name === null) return;
+		const target = editor;
+		const gen = editorGeneration;
 		try {
-			await editor.setImageVariableFile(name, file);
-			status = '';
+			await target.setImageVariableFile(name, file);
+			if (gen === editorGeneration) status = '';
 		} catch (error) {
-			status = insertErrorText(error, m);
+			if (gen === editorGeneration) status = insertErrorText(error, m);
 		}
 	}
 

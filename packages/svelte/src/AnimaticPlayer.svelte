@@ -27,7 +27,6 @@ announced when the cut changes.
 <script lang="ts">
 	import { formatTimecode as formatClock, type Editor } from '@canvasforge/editor';
 	import { animaticCaptions, formatTimecode, listCuts, type TimingMode } from '@canvasforge/storyboard';
-	import { untrack } from 'svelte';
 	import { formatMessage, resolveMessages, type MessageOverrides } from './messages.js';
 	import Stage from './Stage.svelte';
 	import { isTypingTarget } from './storyboard-labels.js';
@@ -71,7 +70,7 @@ announced when the cut changes.
 
 	// Show the output (scene cameras, no selection handles) while the player is mounted.
 	$effect(() => {
-		const target = untrack(() => editor);
+		const target = editor;
 		const previous = target.getState().stageView;
 		target.camera.setView('camera');
 		return () => {
@@ -86,7 +85,7 @@ announced when the cut changes.
 	// Play the output as an export draws it: with no template preview on, every variable shows its default
 	// (`{}`), not its `{{name}}` placeholder, like the Board and Ekonte pictures. A preview already on is kept.
 	$effect(() => {
-		const target = untrack(() => editor);
+		const target = editor;
 		if (target.getState().templatePreview !== null) return;
 		target.setTemplatePreview({});
 		const ours = target.getState().templatePreview;

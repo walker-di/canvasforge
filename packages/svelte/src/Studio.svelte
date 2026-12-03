@@ -98,6 +98,7 @@ to undo/redo (always with `history: 'external'`).
 	import type { TimingMode } from '@canvasforge/storyboard';
 	import { formatMessage, resolveMessages, type MessageOverrides, type Messages } from './messages.js';
 	import { errorText, svgImportErrorText } from './import-errors.js';
+	import { downloadBlob } from './download.js';
 	import ElementsPanel from './ElementsPanel.svelte';
 	import Inspector from './Inspector.svelte';
 	import SvgColors from './SvgColors.svelte';
@@ -672,22 +673,6 @@ to undo/redo (always with `history: 'external'`).
 		return stem || 'canvasforge';
 	}
 
-	function download(blob: Blob, name: string): void {
-		const url = URL.createObjectURL(blob);
-		const link = window.document.createElement('a');
-		link.href = url;
-		link.download = name;
-		link.rel = 'noopener';
-		link.style.display = 'none';
-		window.document.body.appendChild(link);
-		try {
-			link.click();
-		} finally {
-			link.remove();
-			setTimeout(() => URL.revokeObjectURL(url), 0);
-		}
-	}
-
 	async function exportPng(): Promise<void> {
 		const current = editor;
 		if (!current || exporting) return;
@@ -698,7 +683,7 @@ to undo/redo (always with `history: 'external'`).
 			const sceneId = before.document.scenes[before.activeSceneIndex]?.id;
 			const name = `${fileStem()}-scene-${before.activeSceneIndex + 1}.png`;
 			const blob = await current.export.png(sceneId === undefined ? {} : { sceneId });
-			download(blob, name);
+			downloadBlob(blob, name);
 			status = '';
 		} catch (error) {
 			status = formatMessage(m.exportFailed, { error: errorText(error) });
@@ -720,7 +705,7 @@ to undo/redo (always with `history: 'external'`).
 			const sceneId = exported.scenes[before.activeSceneIndex]?.id;
 			const name = `${fileStem()}-scene-${before.activeSceneIndex + 1}.svg`;
 			const { svg, warnings } = await current.export.svg(sceneId === undefined ? {} : { sceneId });
-			download(new Blob([svg], { type: 'image/svg+xml' }), name);
+			downloadBlob(new Blob([svg], { type: 'image/svg+xml' }), name);
 			// A malformed path draws nothing in the editor either: not a difference to report.
 			const differing = [...new Set(warnings.filter((warning) => warning.reason !== 'path_invalid').map(({ nodeId }) => nodeId))];
 			const names = differing.map((nodeId) => {
@@ -756,7 +741,7 @@ to undo/redo (always with `history: 'external'`).
 					if (done < total) status = formatMessage(m.exportPdfProgress, { page: done + 1, total });
 				}
 			});
-			download(blob, name);
+			downloadBlob(blob, name);
 			const differing = [...new Set(warnings.filter((warning) => !PDF_SAME_LOOK.has(warning.reason)).map(({ nodeId }) => nodeId))];
 			const names = differing.map((nodeId) => {
 				const node = findNode(exported, nodeId)?.node;
@@ -813,7 +798,7 @@ to undo/redo (always with `history: 'external'`).
 					else if (phase === 'zip') status = m.exportHyperframesZipping;
 				}
 			});
-			download(blob, name);
+			downloadBlob(blob, name);
 			status = formatMessage(m.exportHyperframesDone, { name });
 		} catch (error) {
 			status = controller.signal.aborted ? m.exportHyperframesCancelled : hyperframesErrorText(error);
@@ -830,7 +815,7 @@ to undo/redo (always with `history: 'external'`).
 
 	function exportJson(): void {
 		if (!editor) return;
-		download(new Blob([editor.export.json()], { type: 'application/json' }), `${fileStem()}.json`);
+		downloadBlob(new Blob([editor.export.json()], { type: 'application/json' }), `${fileStem()}.json`);
 	}
 
 	/** Whether keyboard shortcuts must leave this event to the focused control. */

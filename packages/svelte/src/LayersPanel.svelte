@@ -59,7 +59,8 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	}
 
 	const { editor: editorProp, messages, headingLevel = 3 }: Props = $props();
-	const editor = untrack(() => editorProp) ?? useEditor();
+	const contextEditor = untrack(() => editorProp) === undefined ? useEditor() : undefined;
+	const editor = $derived(editorProp ?? contextEditor!);
 
 	const m = $derived(resolveMessages(messages));
 	const headingTag = $derived(`h${Math.min(6, Math.max(1, Math.round(headingLevel) || 3))}`);
@@ -174,6 +175,20 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	// The tab stop follows the stage selection when focus is elsewhere; groups around a node selected
 	// on the stage open, and the row scrolls into view.
 	let followed: readonly string[] = [];
+	$effect.pre(() => {
+		void editor;
+		untrack(() => {
+			collapsed = new Set();
+			previousRows = [];
+			current = null;
+			renaming = null;
+			renameDraft = '';
+			dragId = null;
+			dropAt = null;
+			status = '';
+			followed = [];
+		});
+	});
 	$effect(() => {
 		const ids = selection;
 		const doc = document;

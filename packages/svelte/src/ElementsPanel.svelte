@@ -52,7 +52,8 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	}
 
 	const { editor: editorProp, messages, defaults, headingLevel = 3 }: Props = $props();
-	const editor = untrack(() => editorProp) ?? useEditor();
+	const contextEditor = untrack(() => editorProp) === undefined ? useEditor() : undefined;
+	const editor = $derived(editorProp ?? contextEditor!);
 
 	const m = $derived(resolveMessages(messages));
 	const playing = $derived($editor.playing);
@@ -62,6 +63,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	// another edit, another scene) makes it stale, so it is hidden instead of misleading.
 	let statusFor: { document: unknown; sceneId: string } | undefined = $state.raw();
 	const shownStatus = $derived(statusFor && statusFor.document === $editor.document && statusFor.sceneId === $editor.activeSceneId ? status : '');
+	let editorGeneration = 0;
 
 	function setStatus(text: string): void {
 		const state = editor.getState();
@@ -69,6 +71,15 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		statusFor = { document: state.document, sceneId: state.activeSceneId };
 	}
 	let busy = $state(false);
+	$effect.pre(() => {
+		void editor;
+		untrack(() => {
+			editorGeneration++;
+			status = '';
+			statusFor = undefined;
+			busy = false;
+		});
+	});
 	let imageInput: HTMLInputElement | undefined = $state();
 	let svgInput: HTMLInputElement | undefined = $state();
 	let videoInput: HTMLInputElement | undefined = $state();
@@ -110,17 +121,20 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		const file = input.files?.[0];
 		input.value = '';
 		if (!file) return;
+		const target = editor;
+		const gen = editorGeneration;
 		busy = true;
 		try {
-			const { nodeId, warnings } = await editor.insertModel3dFile(file);
-			const inserted = formatMessage(m.insertedElement, { name: findNode(editor.getState().document, nodeId)?.node.name || m.nodeTypes.model3d });
+			const { nodeId, warnings } = await target.insertModel3dFile(file);
+			if (gen !== editorGeneration) return;
+			const inserted = formatMessage(m.insertedElement, { name: findNode(target.getState().document, nodeId)?.node.name || m.nodeTypes.model3d });
 			// Import warnings (many triangles, downscaled textures) follow the inserted status.
 			const warned = model3dWarningsText(warnings, m);
 			setStatus(warned ? `${inserted} ${warned}` : inserted);
 		} catch (error) {
-			setStatus(model3dInsertErrorText(error, m, MAX_MODEL3D_FILE_BYTES));
+			if (gen === editorGeneration) setStatus(model3dInsertErrorText(error, m, MAX_MODEL3D_FILE_BYTES));
 		} finally {
-			busy = false;
+			if (gen === editorGeneration) busy = false;
 		}
 	}
 
@@ -129,14 +143,16 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		const file = input.files?.[0];
 		input.value = '';
 		if (!file) return;
+		const target = editor;
+		const gen = editorGeneration;
 		busy = true;
 		try {
-			const { nodeId } = await editor.insertImage(file);
-			setStatus(formatMessage(m.insertedElement, { name: findNode(editor.getState().document, nodeId)?.node.name || m.nodeTypes.image }));
+			const { nodeId } = await target.insertImage(file);
+			if (gen === editorGeneration) setStatus(formatMessage(m.insertedElement, { name: findNode(target.getState().document, nodeId)?.node.name || m.nodeTypes.image }));
 		} catch (error) {
-			setStatus(insertErrorText(error, m));
+			if (gen === editorGeneration) setStatus(insertErrorText(error, m));
 		} finally {
-			busy = false;
+			if (gen === editorGeneration) busy = false;
 		}
 	}
 
@@ -148,14 +164,16 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		const file = input.files?.[0];
 		input.value = '';
 		if (!file) return;
+		const target = editor;
+		const gen = editorGeneration;
 		busy = true;
 		try {
-			const { nodeId } = await editor.insertVideo(file);
-			setStatus(formatMessage(m.insertedElement, { name: findNode(editor.getState().document, nodeId)?.node.name || m.nodeTypes.video }));
+			const { nodeId } = await target.insertVideo(file);
+			if (gen === editorGeneration) setStatus(formatMessage(m.insertedElement, { name: findNode(target.getState().document, nodeId)?.node.name || m.nodeTypes.video }));
 		} catch (error) {
-			setStatus(videoInsertErrorText(error, m, editor.videoLimits));
+			if (gen === editorGeneration) setStatus(videoInsertErrorText(error, m, target.videoLimits));
 		} finally {
-			busy = false;
+			if (gen === editorGeneration) busy = false;
 		}
 	}
 
@@ -167,15 +185,18 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		const file = input.files?.[0];
 		input.value = '';
 		if (!file) return;
+		const target = editor;
+		const gen = editorGeneration;
 		busy = true;
 		try {
-			const { nodeId } = await editor.insertAudio(file);
-			const name = nodeId === null ? undefined : findNode(editor.getState().document, nodeId)?.node.name;
+			const { nodeId } = await target.insertAudio(file);
+			if (gen !== editorGeneration) return;
+			const name = nodeId === null ? undefined : findNode(target.getState().document, nodeId)?.node.name;
 			setStatus(formatMessage(m.insertedElement, { name: name || m.nodeTypes.audio }));
 		} catch (error) {
-			setStatus(audioInsertErrorText(error, m, editor.audioLimits));
+			if (gen === editorGeneration) setStatus(audioInsertErrorText(error, m, target.audioLimits));
 		} finally {
-			busy = false;
+			if (gen === editorGeneration) busy = false;
 		}
 	}
 
@@ -184,15 +205,18 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		const file = input.files?.[0];
 		input.value = '';
 		if (!file) return;
+		const target = editor;
+		const gen = editorGeneration;
 		busy = true;
 		try {
-			const result = await editor.importSvg(file);
-			const name = findNode(editor.getState().document, result.nodeId)?.node.name || m.nodeTypes.svg;
+			const result = await target.importSvg(file);
+			if (gen !== editorGeneration) return;
+			const name = findNode(target.getState().document, result.nodeId)?.node.name || m.nodeTypes.svg;
 			setStatus(formatMessage(result.warnings.some((warning) => warning.code === 'sanitized') ? m.importedSvgCleaned : m.importedSvg, { name }));
 		} catch (error) {
-			setStatus(svgImportErrorText(error, m));
+			if (gen === editorGeneration) setStatus(svgImportErrorText(error, m));
 		} finally {
-			busy = false;
+			if (gen === editorGeneration) busy = false;
 		}
 	}
 </script>
