@@ -1,6 +1,9 @@
 // Temporary perf probe (branch only): stills and the 10 s 1080p30 MP4 against the container, then its perf log lines.
 import { execFileSync } from 'node:child_process';
 import { it, expect } from 'vitest';
+import { decodeDataUrl, packBundle } from '@canvasforge/core';
+import { nodeFixtures } from '../../../packages/exporter-hyperframes/test/node-assets.js';
+import { firstMs, onlyScenes, scaledDocument } from '../scenes.js';
 import { still1080Bundle, video1080Bundle } from '../server/bundles.js';
 
 const url = process.env.CF_RENDER_URL!;
@@ -22,14 +25,31 @@ async function job(bundle: Uint8Array, output: unknown): Promise<number> {
 	return performance.now() - s;
 }
 it('probe', async () => {
+	const label = process.env.PROBE_LABEL ?? '';
+	if (process.env.PROBE_SCENES === '1') {
+		const fixture = nodeFixtures().find((candidate) => candidate.name === 'studio')!;
+		const load = (id: string): Promise<Uint8Array> => {
+			const asset = fixture.document.assets[id]!;
+			const inline = asset.src.startsWith('data:') ? decodeDataUrl(asset.src) : undefined;
+			return inline ? Promise.resolve(inline.bytes) : fixture.assets.loadBytes(asset);
+		};
+		for (const scene of fixture.document.scenes) {
+			const doc = firstMs(scaledDocument({ ...onlyScenes(fixture.document, [scene.id]), fps: 30 }), 1000);
+			const bundle = await packBundle(doc, (asset) => load(asset.id));
+			const ms = await job(bundle, { kind: 'video', format: 'mp4', quality: 'standard' });
+			console.log(`PROBE ${label} scene ${scene.id} 1s-1080p30 ms ${Math.round(ms)}`);
+		}
+		expect(1).toBe(1);
+		return;
+	}
 	const still = (await still1080Bundle()).bundle;
 	const times: number[] = [];
 	for (let i = 0; i < 6; i++) times.push(Math.round(await job(still, { kind: 'image', format: 'png', sceneId: 'cover' })));
-	console.log(`PROBE still http ms ${JSON.stringify(times)} warm median ${times.slice(1).sort((a, b) => a - b)[2]}`);
+	console.log(`PROBE ${label} still http ms ${JSON.stringify(times)} warm median ${times.slice(1).sort((a, b) => a - b)[2]}`);
 	if (process.env.PROBE_VIDEO !== '0') {
 		const video = (await video1080Bundle()).bundle;
 		const ms = await job(video, { kind: 'video', format: 'mp4', quality: 'standard' });
-		console.log(`PROBE video ms ${Math.round(ms)} factor ${(ms / 10000).toFixed(2)}x`);
+		console.log(`PROBE ${label} video ms ${Math.round(ms)} factor ${(ms / 10000).toFixed(2)}x`);
 	}
 	const logs = execFileSync('docker', ['logs', 'cf-render'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 	expect(logs).toBeDefined();
