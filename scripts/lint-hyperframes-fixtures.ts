@@ -2,7 +2,7 @@
  * `bun run lint:hyperframes` (CF-401, CF-402): export the HyperFrames fixtures (a 2D document, one
  * with audio and video, and the Studio demo; see packages/exporter-hyperframes/test/node-assets.ts)
  * as mode 1 projects, and the mode 2 fixtures (the editable supported-subset document, the media
- * fixture and the Studio demo with a stub `rasterize`) as editable HTML + GSAP projects, into a
+ * fixture and the Studio demo with a stub `rasterize`) as editable HTML + Web Animations projects, into a
  * scratch folder and run the pinned HyperFrames CLI (`hyperframes lint --json`, the exporter
  * package's devDependency, never a download) on each. Fails when any project has a lint error;
  * warnings and info findings are printed.
@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createFixedMeasurer } from '../packages/core/src/index.ts';
-import { exportFrameSourceProject, exportGsapProject, HYPERFRAMES_VERSION, type HyperFramesProject } from '../packages/exporter-hyperframes/src/index.ts';
+import { exportFrameSourceProject, exportEditableProject, HYPERFRAMES_VERSION, type HyperFramesProject } from '../packages/exporter-hyperframes/src/index.ts';
 import { editableFixtures, nodeFixtures, stubRasterizer } from '../packages/exporter-hyperframes/test/node-assets.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -60,8 +60,8 @@ if (import.meta.main) {
 		const runs: { name: string; project: () => Promise<HyperFramesProject> }[] = [
 			...nodeFixtures().map((fixture) => ({ name: fixture.name, project: () => exportFrameSourceProject(fixture.document, { assets: fixture.assets }) })),
 			...editableFixtures().map((fixture) => ({
-				name: `gsap-${fixture.name}`,
-				project: () => exportGsapProject(fixture.document, { assets: fixture.assets, measurer: createFixedMeasurer(), rasterize: stubRasterizer })
+				name: `editable-${fixture.name}`,
+				project: () => exportEditableProject(fixture.document, { assets: fixture.assets, measurer: createFixedMeasurer(), rasterize: stubRasterizer })
 			}))
 		];
 		for (const fixture of runs) {

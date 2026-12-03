@@ -1,5 +1,6 @@
-// Mode 2 (CF-402): the editable composition — the document as positioned DOM with one paused GSAP
-// timeline. Pure (no DOM, no clock): it writes text. The maths follow the renderer (core
+// Mode 2 (CF-402): the editable composition — the document as positioned DOM animated by Web
+// Animations (one paused `element.animate()` per element and property, seeked by HyperFrames).
+// Pure (no DOM, no clock): it writes text. The maths follow the renderer (core
 // resolveNodeState, localMatrix, placeImage, transitionUniforms / transition3dGeometry, cameraTransform).
 import {
 	EFFECT_PHASE_PRESETS,
@@ -38,6 +39,7 @@ import {
 	sha256Hex,
 	type Animatable,
 	type CFDocument,
+	type Easing,
 	type EffectRef,
 	type Filter,
 	type Keyframe,
@@ -60,11 +62,12 @@ import {
 } from '@canvasforge/core';
 import type { AudioElementSpec } from '../audio.js';
 import { compositionId } from '../html.js';
-import { EaseRegistry, GSAP_CDN_URL, GSAP_CUSTOM_EASE_URL } from './ease.js';
-import { IdAllocator, cssColor, eventSec, fontFamilyCss, hexAlpha, html, num, sec, vars } from './format.js';
-import { GSAP_BLUR_SIGMA_PER_STRENGTH, GSAP_DROP_SHADOW_SIGMA_BASE_PX, GSAP_DROP_SHADOW_SIGMA_PER_BLUR, contentBounds, normalizedBox, worldMatrix } from './geometry.js';
+import { LINEAR, sampledEasing } from './ease.js';
+import { IdAllocator, cssColor, eventMs, eventSec, fontFamilyCss, hexAlpha, html, num, sec } from './format.js';
+import { EDITABLE_BLUR_SIGMA_PER_STRENGTH, EDITABLE_DROP_SHADOW_SIGMA_BASE_PX, EDITABLE_DROP_SHADOW_SIGMA_PER_BLUR, contentBounds, normalizedBox, worldMatrix } from './geometry.js';
 import { sniffImage } from './image-info.js';
-import { contentAnimated, gsapTransitionSupported, keyframeTimes, maskSupport, sceneNodes, sceneParents, subtreeHasBlend, transformAnimated, translateOnly, type MaskSupport } from './support.js';
+import { Tracks } from './tracks.js';
+import { contentAnimated, editableTransitionSupported, keyframeTimes, maskSupport, sceneNodes, sceneParents, subtreeHasBlend, transformAnimated, translateOnly, type MaskSupport } from './support.js';
 
 /** One raster image of a node drawn from rasters: node-local `box`, shown over document ms `[startMs, endMs)` (`null` = always, a static raster). */
 export interface RasterImage {
@@ -74,8 +77,8 @@ export interface RasterImage {
 	readonly endMs: number | null;
 }
 
-/** Inputs of {@link buildGsapComposition}. */
-export interface GsapBuildInput {
+/** Inputs of {@link buildEditableComposition}. */
+export interface EditableBuildInput {
 	/** The validated document, template resolved, asset `src` rewritten (exporter `prepareDocument`). */
 	readonly doc: CFDocument;
 	readonly fps: number;
@@ -89,23 +92,25 @@ export interface GsapBuildInput {
 	readonly audio: readonly AudioElementSpec[];
 }
 
-/** Result of {@link buildGsapComposition}. */
-export interface GsapBuildResult {
+/** Result of {@link buildEditableComposition}. */
+export interface EditableBuildResult {
 	readonly html: string;
 	/** Project files the composition references (asset files and rasters), plus files it wrote (recoloured SVGs). */
 	readonly usedPaths: ReadonlySet<string>;
 	readonly extraFiles: ReadonlyMap<string, Uint8Array>;
 }
 
-/** Key of a node's rasters in {@link GsapBuildInput.rasters}. */
+/** Key of a node's rasters in {@link EditableBuildInput.rasters}. */
 export function rasterKey(sceneId: string, nodeId: string): string {
 	return `${sceneId}\u0000${nodeId}`;
 }
 
 /** PixiJS's default stroke `miterLimit`. */
 const MITER_LIMIT = 10;
-/** Samples of the `bounce` in-effect's custom ease (multiples of 6, so its three kinks are exact). */
-const BOUNCE_SAMPLES = 96;
+/** Samples of the `bounce` in-effect's `linear()` easing (multiples of 6, so its three kinks are exact). */
+const BOUNCE_SAMPLES = 192;
+/** Most `linear()` samples of one half-wave of a loop effect. */
+const WAVE_MAX_SAMPLES = 128;
 /** Most time samples of a filtered group's moving content (see `filterContentBounds`). */
 const FILTER_BOUNDS_SAMPLES = 2000;
 
@@ -116,20 +121,6 @@ const BLEND_CSS: Readonly<Record<NonNullable<Node['blendMode']>, string>> = {
 	add: 'plus-lighter',
 	overlay: 'overlay'
 };
-
-/** A timeline call before rendering. Values are JS source text. */
-interface TweenRecord {
-	selector: string;
-	method: 'fromTo' | 'set';
-	/** Seconds. */
-	at: number;
-	from: Record<string, string>;
-	to: Record<string, string>;
-	duration: number;
-	ease: string;
-	repeat: number;
-	yoyo: boolean;
-}
 
 /** A visibility window in document ms (`[start, end)`). */
 interface Span {
@@ -173,7 +164,7 @@ interface ChainElement {
 	rotate?: 'base' | EffectPart;
 	scale?: 'base' | EffectPart;
 	opacity?: 'base' | EffectPart;
-	/** A skew element (no GSAP transform): `static` matrix or CSS variables tweened by GSAP. */
+	/** A skew element: a `static` matrix, or CSS variables animated by Web Animations. */
 	skew?: 'static' | 'vars';
 }
 
@@ -209,16 +200,19 @@ function effectKinds(effect: EffectRef, node: Node): EffectPart | null {
 	return part;
 }
 
+/** The custom properties (and `opacity`) of an animated chain element. */
+type ChainProperty = '--cf-x' | '--cf-y' | '--cf-r' | '--cf-s' | '--cf-sx' | '--cf-sy' | 'opacity';
+
 function animatableKeyframes(value: Animatable<number>): readonly Keyframe<number>[] | null {
 	return isAnimated(value) && value.keyframes.length > 1 ? value.keyframes : null;
 }
 
-/** Builds one composition; see {@link buildGsapComposition}. */
+/** Builds one composition; see {@link buildEditableComposition}. */
 class Composition {
 	readonly ids = new IdAllocator();
-	readonly eases = new EaseRegistry();
-	readonly records: TweenRecord[] = [];
-	readonly sets: string[] = [];
+	readonly tracks = new Tracks();
+	/** Custom properties animated by Web Animations (registered `<number>`s, so they interpolate), with `inherits`. */
+	readonly registered = new Map<string, boolean>();
 	readonly defs: string[] = [];
 	readonly css: string[] = [];
 	readonly stageVars: string[] = [];
@@ -230,7 +224,7 @@ class Composition {
 	readonly outWidth: number;
 	readonly outHeight: number;
 
-	constructor(private readonly input: GsapBuildInput) {
+	constructor(private readonly input: EditableBuildInput) {
 		const doc = input.doc;
 		this.outWidth = doc.width;
 		this.outHeight = doc.height;
@@ -252,70 +246,52 @@ class Composition {
 		});
 	}
 
-	// ------------------------------------------------------------ timeline
+	// ------------------------------------------------------------ animation tracks
 
-	private tween(record: Omit<TweenRecord, 'repeat' | 'yoyo' | 'ease' | 'duration' | 'from'> & Partial<Pick<TweenRecord, 'repeat' | 'yoyo' | 'ease' | 'duration' | 'from'>>): void {
-		this.records.push({ from: {}, duration: 0, ease: 'none', repeat: 0, yoyo: false, ...record });
+	/** Register an animated custom property (`inherits` for the transition progress the scenes read from the stage). */
+	register(name: string, inherits = false): void {
+		if (!this.registered.has(name)) this.registered.set(name, inherits);
 	}
 
-	/** `tl.set(selector, { visibility }, t)` at an event time (see `eventSec`). */
-	private visibility(selector: string, visible: boolean, ms: number): void {
-		this.tween({ selector, method: 'set', at: eventSec(ms), to: { visibility: JSON.stringify(visible ? 'inherit' : 'hidden') } });
+	/** A visibility change of element `id` at an event time (see `eventMs`); `initiallyVisible` is its state at time 0. */
+	private visibility(id: string, visible: boolean, ms: number, initiallyVisible: boolean): void {
+		this.tracks.set(id, 'visibility', eventMs(ms), visible ? 'inherit' : 'hidden', initiallyVisible ? 'inherit' : 'hidden');
 	}
 
 	/**
-	 * Tweens of one keyframed value on `selector`: one `fromTo` per segment
-	 * between keyframes with the earlier keyframe's easing (core `sample`),
-	 * placed at scene start + `atMs`. `map` turns a value into JS text.
+	 * Segments of one keyframed value on element `id`: one per pair of
+	 * keyframes with the earlier keyframe's easing (core `sample`), placed at
+	 * scene start + `atMs`; equal times are a jump. `map` turns a value into
+	 * the track's value.
 	 */
-	private keyframes(selector: string, property: string, frames: readonly Keyframe<number>[], sceneStartMs: number, map: (value: number) => string = (value) => num(value, 6)): void {
+	private keyframes(id: string, property: string, frames: readonly Keyframe<number>[], sceneStartMs: number, initial: number, map: (value: number) => number = (value) => value): void {
 		for (let i = 0; i + 1 < frames.length; i++) {
 			const from = frames[i] as Keyframe<number>;
 			const to = frames[i + 1] as Keyframe<number>;
-			const at = (sceneStartMs + from.atMs) / 1000;
-			const duration = (to.atMs - from.atMs) / 1000;
-			if (!(duration > 0)) {
-				this.tween({ selector, method: 'set', at: eventSec(sceneStartMs + to.atMs), to: { [property]: map(to.value) } });
+			if (!(to.atMs > from.atMs)) {
+				this.tracks.set(id, property, eventMs(sceneStartMs + to.atMs), map(to.value), initial);
 				continue;
 			}
-			this.tween({ selector, method: 'fromTo', at, from: { [property]: map(from.value) }, to: { [property]: map(to.value) }, duration, ease: this.eases.name(from.easing) });
+			this.tracks.tween(id, property, sceneStartMs + from.atMs, sceneStartMs + to.atMs, map(from.value), map(to.value), from.easing, initial);
 		}
 	}
 
-	/** The timeline script lines: merged calls, `immediateRender: false` on every `fromTo` but the earliest per target. */
-	timelineLines(): string[] {
-		// Merge calls that share target, method, time, duration, ease and repeat (x and y keyframed together, …).
-		const merged: TweenRecord[] = [];
-		const index = new Map<string, TweenRecord>();
-		for (const record of this.records) {
-			const key = [record.selector, record.method, record.at, record.duration, record.ease, record.repeat, record.yoyo].join('|');
-			const existing = index.get(key);
-			if (existing && Object.keys(record.to).every((name) => !(name in existing.to))) {
-				Object.assign(existing.from, record.from);
-				Object.assign(existing.to, record.to);
-				continue;
-			}
-			const copy = { ...record, from: { ...record.from }, to: { ...record.to } };
-			index.set(key, copy);
-			merged.push(copy);
-		}
-		const earliest = new Map<string, TweenRecord>();
-		for (const record of merged) {
-			if (record.method !== 'fromTo') continue;
-			const first = earliest.get(record.selector);
-			if (!first || record.at < first.at) earliest.set(record.selector, record);
-		}
-		const object = (entries: Record<string, string>): string => `{ ${Object.entries(entries).map(([key, value]) => `${/^[A-Za-z_$][\w$]*$/u.test(key) ? key : JSON.stringify(key)}: ${value}`).join(', ')} }`;
-		return merged.map((record) => {
-			const target = JSON.stringify(`#${record.selector}`);
-			const at = num(record.at, 6);
-			if (record.method === 'set') return `tl.set(${target}, ${object(record.to)}, ${at});`;
-			const to: Record<string, string> = { ...record.to, duration: num(record.duration, 6), ease: JSON.stringify(record.ease) };
-			if (record.repeat > 0) to.repeat = String(record.repeat);
-			if (record.yoyo) to.yoyo = 'true';
-			if (earliest.get(record.selector) !== record) to.immediateRender = 'false';
-			return `tl.fromTo(${target}, ${object(record.from)}, ${object(to)}, ${at});`;
-		});
+	/**
+	 * A segment of a loop effect's value over scene-local `[a, cut]`, part of
+	 * the monotonic piece `[a, b]` (`cut <= b`): its end values are the
+	 * values at `a` and `b`, its `linear()` easing samples `value` (core's own
+	 * formula) over `[a, cut]`, densely enough that the polyline stays within
+	 * about 1e-4 of the curve's change.
+	 */
+	private wave(id: string, property: string, timing: SceneTiming, a: number, b: number, cut: number, value: (localMs: number) => number, initial: number): void {
+		if (!(cut > a)) return;
+		const from = value(a);
+		const to = value(b);
+		const change = to - from;
+		if (!(Math.abs(change) > 1e-9)) return;
+		const samples = Math.min(WAVE_MAX_SAMPLES, Math.max(16, Math.ceil(Math.PI * Math.sqrt(Math.abs(change) / 0.0016))));
+		const easing = sampledEasing((u) => (value(a + (cut - a) * u) - from) / change, samples);
+		this.tracks.segment(id, property, timing.startMs + a, timing.startMs + cut, from, to, easing, initial);
 	}
 
 	// ------------------------------------------------------------ text
@@ -376,33 +352,72 @@ class Composition {
 	}
 
 	/**
-	 * The SVG `<filter>` of a node's filters (chroma keys excluded; a node
-	 * with one is drawn from rasters), referenced by CSS `filter: url(#…)`
-	 * on the node's content box. Exact matrices for colour filters,
-	 * `feGaussianBlur` and `feDropShadow` calibrated like exporter-svg. An
-	 * animated blur strength is tweened on `stdDeviation`.
+	 * The CSS `filter` of a node's content box (chroma keys excluded; a node
+	 * with one is drawn from rasters): SVG `<filter>`s referenced by
+	 * `url(#…)`, with exact matrices for colour filters, `feGaussianBlur` and
+	 * `feDropShadow` calibrated like exporter-svg. A blur whose strength is
+	 * keyframed is a CSS `blur()` of a registered custom property
+	 * (`--cf-b<index>`, the Gaussian's standard deviation in px) animated by
+	 * Web Animations, between the SVG filters of the filters before and after
+	 * it (Web Animations cannot animate an SVG attribute such as
+	 * `stdDeviation`). `contentId` / `vars` are then the content box's id and
+	 * initial custom properties.
 	 */
-	private filter(node: Node, filters: readonly Filter[], timing: SceneTiming): string | undefined {
-		const id = this.ids.id('f', node.id);
-		const primitives: string[] = [];
+	private filter(node: Node, filters: readonly Filter[], timing: SceneTiming): { value: string; contentId?: string; vars?: string } | undefined {
+		const sigma = (value: number): number => Math.max(0, value) * EDITABLE_BLUR_SIGMA_PER_STRENGTH;
+		// The region every SVG filter of the chain covers: the content bounds plus the spread of all filters.
 		let pad = 0;
+		for (const filter of filters) {
+			if (isNeutralFilter(filter) || filter.type === 'chroma_key') continue;
+			if (filter.type === 'blur') {
+				let max = sigma(sampleNumber(filter.strength, 0));
+				for (const frame of animatableKeyframes(filter.strength) ?? []) max = Math.max(max, sigma(frame.value));
+				pad += 3 * max;
+			} else if (filter.type === 'drop_shadow') {
+				const spread = filter.blur > 0 ? filter.blur * EDITABLE_DROP_SHADOW_SIGMA_PER_BLUR + EDITABLE_DROP_SHADOW_SIGMA_BASE_PX : 0;
+				pad += 3 * spread + Math.max(Math.abs(filter.offsetX), Math.abs(filter.offsetY));
+			}
+		}
+		let region: string | undefined;
+		const regionAttributes = (): string => {
+			if (region === undefined) {
+				const box = this.filterContentBounds(node, timing.scene.durationMs);
+				const margin = pad + 4 + 0.05 * Math.max(box.width, box.height);
+				region = `filterUnits="userSpaceOnUse" x="${num(box.x - margin)}" y="${num(box.y - margin)}" width="${num(box.width + 2 * margin)}" height="${num(box.height + 2 * margin)}" color-interpolation-filters="sRGB"`;
+			}
+			return region;
+		};
+		const parts: string[] = [];
+		const vars: string[] = [];
+		let contentId: string | undefined;
+		let primitives: string[] = [];
 		let previous = 'SourceGraphic';
+		const flush = (): void => {
+			if (primitives.length === 0) return;
+			const id = this.ids.id('f', node.id);
+			this.defs.push(`<filter id="${id}" ${regionAttributes()}>${primitives.join('')}</filter>`);
+			parts.push(`url(#${id})`);
+			primitives = [];
+			previous = 'SourceGraphic';
+		};
 		filters.forEach((filter, index) => {
 			if (isNeutralFilter(filter) || filter.type === 'chroma_key') return;
 			const result = `r${index}`;
 			switch (filter.type) {
 				case 'blur': {
 					const frames = animatableKeyframes(filter.strength);
-					const sigma = (value: number): number => Math.max(0, value) * GSAP_BLUR_SIGMA_PER_STRENGTH;
 					const initial = sigma(sampleNumber(filter.strength, 0));
-					let max = initial;
-					const primitiveId = `${id}-${index}`;
 					if (frames) {
-						for (const frame of frames) max = Math.max(max, sigma(frame.value));
-						this.keyframes(primitiveId, 'attr', frames, timing.startMs, (value) => `{ stdDeviation: ${num(sigma(value), 4)} }`);
+						flush();
+						contentId ??= this.ids.id('c', node.id);
+						const variable = `--cf-b${index}`;
+						this.register(variable);
+						vars.push(`${variable}:${num(initial, 6)}`);
+						this.keyframes(contentId, variable, frames, timing.startMs, initial, sigma);
+						parts.push(`blur(calc(var(${variable}) * 1px))`);
+						return;
 					}
-					pad += 3 * max;
-					primitives.push(`<feGaussianBlur id="${primitiveId}" in="${previous}" stdDeviation="${num(initial)}" result="${result}"></feGaussianBlur>`);
+					primitives.push(`<feGaussianBlur in="${previous}" stdDeviation="${num(initial)}" result="${result}"></feGaussianBlur>`);
 					break;
 				}
 				case 'color':
@@ -413,23 +428,18 @@ class Composition {
 				}
 				case 'drop_shadow': {
 					const { hex, alpha } = hexAlpha(filter.color);
-					const sigma = filter.blur > 0 ? filter.blur * GSAP_DROP_SHADOW_SIGMA_PER_BLUR + GSAP_DROP_SHADOW_SIGMA_BASE_PX : 0;
-					pad += 3 * sigma + Math.max(Math.abs(filter.offsetX), Math.abs(filter.offsetY));
+					const spread = filter.blur > 0 ? filter.blur * EDITABLE_DROP_SHADOW_SIGMA_PER_BLUR + EDITABLE_DROP_SHADOW_SIGMA_BASE_PX : 0;
 					primitives.push(
-						`<feDropShadow in="${previous}" dx="${num(filter.offsetX)}" dy="${num(filter.offsetY)}" stdDeviation="${num(sigma)}" flood-color="${hex}" flood-opacity="${num(Math.min(1, Math.max(0, filter.alpha * alpha)))}" result="${result}"></feDropShadow>`
+						`<feDropShadow in="${previous}" dx="${num(filter.offsetX)}" dy="${num(filter.offsetY)}" stdDeviation="${num(spread)}" flood-color="${hex}" flood-opacity="${num(Math.min(1, Math.max(0, filter.alpha * alpha)))}" result="${result}"></feDropShadow>`
 					);
 					break;
 				}
 			}
 			previous = result;
 		});
-		if (primitives.length === 0) return undefined;
-		const box = this.filterContentBounds(node, timing.scene.durationMs);
-		const margin = pad + 4 + 0.05 * Math.max(box.width, box.height);
-		this.defs.push(
-			`<filter id="${id}" filterUnits="userSpaceOnUse" x="${num(box.x - margin)}" y="${num(box.y - margin)}" width="${num(box.width + 2 * margin)}" height="${num(box.height + 2 * margin)}" color-interpolation-filters="sRGB">${primitives.join('')}</filter>`
-		);
-		return `url(#${id})`;
+		flush();
+		if (parts.length === 0) return undefined;
+		return { value: parts.join(' '), ...(contentId ? { contentId, vars: vars.join(';') } : {}) };
 	}
 
 	/**
@@ -532,7 +542,7 @@ class Composition {
 						const id = this.ids.id('ch', node.id);
 						const at = reveal(run.start + offset);
 						const hidden = at > timing.startMs || at === Infinity;
-						if (hidden && at !== Infinity) this.visibility(id, true, at);
+						if (hidden && at !== Infinity) this.visibility(id, true, at, false);
 						glyphs += `<span class="cf-run" id="${id}" style="left:${num(x)}px;top:${num(top)}px;${font}${hidden ? ';visibility:hidden' : ''}">${html(segment.replace(/[\t\n\f\r]/gu, ' '))}</span>`;
 					}
 				}
@@ -549,7 +559,8 @@ class Composition {
 	/**
 	 * A run's background or underline / strike bar. With a typewriter it
 	 * follows core `truncateLayout`: hidden until the run's first grapheme
-	 * shows, then `width x kept / total` graphemes wide (a `tl.set` per grapheme).
+	 * shows, then `width x kept / total` graphemes wide (a jump of its
+	 * `visibility` and `width` tracks per grapheme).
 	 */
 	private textBar(node: TextNode, run: TextLayout['lines'][number]['runs'][number], reveal: ((end: number) => number) | null, timing: SceneTiming, top: number, height: number, background: string): string {
 		const style = (width: number, hidden: boolean): string => `left:${num(run.x)}px;top:${num(top)}px;width:${num(width)}px;height:${num(height)}px;background:${background}${hidden ? ';visibility:hidden' : ''}`;
@@ -567,9 +578,13 @@ class Composition {
 			if (step.at <= timing.startMs) {
 				initial = step.width;
 				shown = true;
-				continue;
 			}
-			this.tween({ selector: id, method: 'set', at: eventSec(step.at), to: { visibility: JSON.stringify('inherit'), width: JSON.stringify(`${num(step.width)}px`) } });
+		}
+		for (const step of steps) {
+			if (step.at === Infinity) break;
+			if (step.at <= timing.startMs) continue;
+			this.visibility(id, true, step.at, shown);
+			this.tracks.set(id, 'width', eventMs(step.at), `${num(step.width)}px`, `${num(initial)}px`);
 		}
 		return `<div class="cf-fill" id="${id}" style="${style(initial, !shown)}"></div>`;
 	}
@@ -759,7 +774,7 @@ class Composition {
 			}
 		}
 		const filter = rasters ? undefined : this.filter(node, node.filters ?? [], timing);
-		const contentBox = `<div class="cf-c" style="left:${num(-pivotX)}px;top:${num(-pivotY)}px;width:${num(Math.max(0, size.width))}px;height:${num(Math.max(0, size.height))}px${filter ? `;filter:${filter}` : ''}">${content}</div>`;
+		const contentBox = `<div class="cf-c"${filter?.contentId ? ` id="${filter.contentId}"` : ''} style="${filter?.vars ? `${filter.vars};` : ''}left:${num(-pivotX)}px;top:${num(-pivotY)}px;width:${num(Math.max(0, size.width))}px;height:${num(Math.max(0, size.height))}px${filter ? `;filter:${filter.value}` : ''}">${content}</div>`;
 
 		// Transform chain (outermost first) around the content.
 		const chain = this.chain(node, timing);
@@ -781,9 +796,9 @@ class Composition {
 		const hiddenAtStart = span.start > parent.start;
 		if (hiddenAtStart) {
 			outerStyle.push('visibility:hidden');
-			this.visibility(outerId, true, span.start);
+			this.visibility(outerId, true, span.start, false);
 		}
-		if (span.end < parent.end) this.visibility(outerId, false, span.end);
+		if (span.end < parent.end) this.visibility(outerId, false, span.end, !hiddenAtStart);
 		if (outerStyle.length > 0) markup = injectStyle(markup, outerStyle.join(';'));
 		return markup;
 	}
@@ -811,9 +826,12 @@ class Composition {
 	 * The transform chain of a node, outermost first. A node without
 	 * animation is one element with its exact CSS `matrix()` (core
 	 * `localMatrix` without the pivot, which the content box carries). An
-	 * animated node gets GSAP-driven elements packed in the renderer's
-	 * order: position, effect offsets, effect rotations, effect scales, the
-	 * node's rotation, its skew (CSS variables), its scale.
+	 * animated node gets elements packed in the renderer's order: position,
+	 * effect offsets, effect rotations, effect scales, the node's rotation,
+	 * its skew, its scale. Each element's transform is `translate() rotate()
+	 * scale()` of registered custom properties (`--cf-x`, `--cf-y`, `--cf-r`,
+	 * `--cf-sx` / `--cf-sy` or an effect's uniform `--cf-s`; skew
+	 * `--cf-kx` / `--cf-ky`) and its `opacity`, animated by Web Animations.
 	 */
 	private chain(node: Node, timing: SceneTiming): { id: string; style: string }[] {
 		const t = node.transform;
@@ -836,7 +854,7 @@ class Composition {
 			return [{ id: this.ids.id('n', node.id), style: style.join(';') }];
 		}
 		const hasSkew = [t.skewX, t.skewY].some((value) => isAnimated(value) || value !== 0);
-		// Pack the stages into as few elements as GSAP's own order (translate, rotate, scale) allows.
+		// Pack the stages into as few elements as the order of one CSS transform (translate, rotate, scale) allows.
 		type Slot = 'translate' | 'rotate' | 'scale' | 'opacity';
 		const order: Record<Exclude<Slot, 'opacity'>, number> = { translate: 0, rotate: 1, scale: 2 };
 		const elements: ChainElement[] = [];
@@ -878,10 +896,12 @@ class Composition {
 					const r = Math.PI / 180;
 					out.push({ id: element.id, style: `transform:matrix(${num(Math.cos(ky * r), 6)}, ${num(Math.sin(ky * r), 6)}, ${num(Math.sin(kx * r), 6)}, ${num(Math.cos(kx * r), 6)}, 0, 0)` });
 				} else {
+					this.register('--cf-kx');
+					this.register('--cf-ky');
 					const frameX = animatableKeyframes(t.skewX);
 					const frameY = animatableKeyframes(t.skewY);
-					if (frameX) this.keyframes(element.id, '--cf-kx', frameX, start);
-					if (frameY) this.keyframes(element.id, '--cf-ky', frameY, start);
+					if (frameX) this.keyframes(element.id, '--cf-kx', frameX, start, kx);
+					if (frameY) this.keyframes(element.id, '--cf-ky', frameY, start, ky);
 					out.push({
 						id: element.id,
 						style: `--cf-kx:${num(kx, 6)};--cf-ky:${num(ky, 6)};transform:matrix(cos(var(--cf-ky) * 1deg), sin(var(--cf-ky) * 1deg), sin(var(--cf-kx) * 1deg), cos(var(--cf-kx) * 1deg), 0, 0)`
@@ -889,137 +909,164 @@ class Composition {
 				}
 				continue;
 			}
-			const initial: Record<string, string | number> = {};
-			const writers = new Set<EffectPart>();
+			const initial: Partial<Record<ChainProperty, number>> = {};
 			for (const slot of ['translate', 'rotate', 'scale', 'opacity'] as const) {
 				const writer = element[slot];
 				if (writer === undefined) continue;
 				if (writer !== 'base') {
-					writers.add(writer);
+					Object.assign(initial, this.effectTracks(element.id, writer, slot, node, timing));
 					continue;
 				}
 				switch (slot) {
 					case 'translate':
-						initial.x = sampleNumber(t.x, 0);
-						initial.y = sampleNumber(t.y, 0);
-						this.keyframeProperty(element.id, 'x', t.x, start);
-						this.keyframeProperty(element.id, 'y', t.y, start);
+						initial['--cf-x'] = this.keyframeProperty(element.id, '--cf-x', t.x, start);
+						initial['--cf-y'] = this.keyframeProperty(element.id, '--cf-y', t.y, start);
 						break;
 					case 'rotate':
-						initial.rotation = sampleNumber(t.rotation, 0);
-						this.keyframeProperty(element.id, 'rotation', t.rotation, start);
+						initial['--cf-r'] = this.keyframeProperty(element.id, '--cf-r', t.rotation, start);
 						break;
 					case 'scale':
-						initial.scaleX = sampleNumber(t.scaleX, 0);
-						initial.scaleY = sampleNumber(t.scaleY, 0);
-						this.keyframeProperty(element.id, 'scaleX', t.scaleX, start);
-						this.keyframeProperty(element.id, 'scaleY', t.scaleY, start);
+						initial['--cf-sx'] = this.keyframeProperty(element.id, '--cf-sx', t.scaleX, start);
+						initial['--cf-sy'] = this.keyframeProperty(element.id, '--cf-sy', t.scaleY, start);
 						break;
 					case 'opacity':
-						initial.opacity = opacity0;
-						this.keyframeProperty(element.id, 'opacity', node.opacity, start, true);
+						initial.opacity = this.keyframeProperty(element.id, 'opacity', node.opacity, start, true);
 						break;
 				}
 			}
-			for (const writer of writers) Object.assign(initial, this.effectTweens(element.id, writer, node, timing));
-			initial.transformOrigin = '0px 0px';
-			this.sets.push(`gsap.set(${JSON.stringify(`#${element.id}`)}, ${vars(initial)});`);
-			out.push({ id: element.id, style: '' });
+			out.push({ id: element.id, style: this.chainStyle(initial) });
 		}
 		return out;
 	}
 
-	private keyframeProperty(selector: string, property: string, value: Animatable<number>, sceneStartMs: number, clamp = false): void {
+	/** Inline style of an animated chain element: its custom properties, the transform that reads them, its opacity. */
+	private chainStyle(initial: Partial<Record<ChainProperty, number>>): string {
+		const style: string[] = [];
+		const transform: string[] = [];
+		const value = (name: ChainProperty): string => num(initial[name] as number, 6);
+		for (const name of ['--cf-x', '--cf-y', '--cf-r', '--cf-s', '--cf-sx', '--cf-sy'] as const) {
+			if (initial[name] === undefined) continue;
+			this.register(name);
+			style.push(`${name}:${value(name)}`);
+		}
+		if (initial['--cf-x'] !== undefined) transform.push('translate(calc(var(--cf-x) * 1px), calc(var(--cf-y) * 1px))');
+		if (initial['--cf-r'] !== undefined) transform.push('rotate(calc(var(--cf-r) * 1deg))');
+		if (initial['--cf-s'] !== undefined) transform.push('scale(var(--cf-s))');
+		if (initial['--cf-sx'] !== undefined) transform.push('scale(var(--cf-sx), var(--cf-sy))');
+		if (transform.length > 0) style.push(`transform:${transform.join(' ')}`);
+		if (initial.opacity !== undefined) style.push(`opacity:${value('opacity')}`);
+		return style.join(';');
+	}
+
+	/** Track of one keyframed transform value (when keyframed); returns its value at scene time 0. */
+	private keyframeProperty(id: string, property: ChainProperty, value: Animatable<number>, sceneStartMs: number, clamp = false): number {
+		const map = clamp ? (v: number): number => Math.min(1, Math.max(0, v)) : (v: number): number => v;
+		const initial = map(sampleNumber(value, 0));
 		const frames = animatableKeyframes(value);
-		if (frames) this.keyframes(selector, property, frames, sceneStartMs, clamp ? (v) => num(Math.min(1, Math.max(0, v)), 6) : undefined);
+		if (frames) this.keyframes(id, property, frames, sceneStartMs, initial, map);
+		return initial;
 	}
 
 	/**
-	 * Tweens of one preset effect on its element (core `evalEffects`, CF-307),
-	 * returning its initial values (the effect at scene time 0). `in` / `out`
-	 * effects ease with `power1.out` (core uses `ease_out`), `bounce` with a
-	 * sampled custom ease of its curve; loops repeat a finite number of times
-	 * to cover the node's window (`fade`, `orbit` x: a `sine.inOut` yoyo;
-	 * `float`, `pulse`, `orbit` y: a `sine.out` quarter, then a
-	 * `sine.inOut` yoyo between the extremes; `spin`: a linear sawtooth).
+	 * Tracks of one preset effect on its element (core `evalEffects`,
+	 * CF-307) for one slot, returning the slot's values at scene time 0.
+	 * `in` / `out` effects ease with core's `ease_out` (an exact
+	 * `cubic-bezier()`), `bounce` with a `linear()` of its curve; loops are
+	 * written up to the end of the node's window: `spin` as a linear sawtooth,
+	 * the waves (`fade`, `float`, `pulse`, `orbit`) as one segment per
+	 * monotonic quarter or half period whose `linear()` easing samples core's
+	 * sine.
 	 */
-	private effectTweens(selector: string, part: EffectPart, node: Node, timing: SceneTiming): Record<string, number> {
+	private effectTracks(id: string, part: EffectPart, slot: 'translate' | 'rotate' | 'scale' | 'opacity', node: Node, timing: SceneTiming): Partial<Record<ChainProperty, number>> {
 		const effect = part.effect;
 		const scene = timing.scene;
 		const clip = node.clip;
 		const windowStart = clip?.startMs ?? 0;
 		const windowEnd = clip ? clip.startMs + clip.durationMs : scene.durationMs;
 		const solo = { ...node, effects: [effect] } as Node;
-		const values = (localMs: number): Record<string, number> => {
+		const properties: ChainProperty[] = slot === 'translate' ? ['--cf-x', '--cf-y'] : slot === 'rotate' ? ['--cf-r'] : slot === 'scale' ? ['--cf-s'] : ['opacity'];
+		const read = (property: ChainProperty, localMs: number): number => {
 			const delta = evalEffects(solo, localMs, scene.durationMs);
-			const out: Record<string, number> = {};
-			if (part.translate) {
-				out.x = delta.dx;
-				out.y = delta.dy;
+			switch (property) {
+				case '--cf-x':
+					return delta.dx;
+				case '--cf-y':
+					return delta.dy;
+				case '--cf-r':
+					return delta.rotationAdd;
+				case '--cf-s':
+					return delta.scaleMul;
+				default:
+					return delta.opacityMul;
 			}
-			if (part.rotate) out.rotation = delta.rotationAdd;
-			if (part.scale) out.scale = delta.scaleMul;
-			if (part.opacity) out.opacity = delta.opacityMul;
-			return out;
 		};
-		const text = (record: Record<string, number>): Record<string, string> => Object.fromEntries(Object.entries(record).map(([key, value]) => [key, num(value, 6)]));
-		const at = (localMs: number): number => (timing.startMs + localMs) / 1000;
+		const initial: Partial<Record<ChainProperty, number>> = {};
+		for (const property of properties) {
+			initial[property] = read(property, 0);
+			this.tracks.declare(id, property, initial[property] as number);
+		}
+		const doc = (localMs: number): number => timing.startMs + localMs;
 		const delay = effect.delayMs ?? 0;
 		const amount = effectAmount(effect);
 		if (effect.phase === 'in' || effect.phase === 'out') {
 			const duration = effect.durationMs ?? 500;
 			const start = effect.phase === 'in' ? windowStart + delay : windowEnd - delay - duration;
-			const from = values(effect.phase === 'in' ? start - 1 : start);
-			const to = values(effect.phase === 'in' ? Math.max(start, start + duration) : windowEnd - delay);
-			if (!(duration > 0)) {
-				this.tween({ selector, method: 'set', at: eventSec(timing.startMs + (effect.phase === 'in' ? start : windowEnd - delay)), to: text(to) });
-			} else if (effect.preset === 'bounce') {
-				// dy = -amount (1 - p)² |cos 3πp|: one tween from -amount to 0 along a sampled custom ease.
-				const ease = this.eases.sampled((p) => 1 - (1 - p) * (1 - p) * Math.abs(Math.cos(3 * Math.PI * p)), BOUNCE_SAMPLES);
-				this.tween({ selector, method: 'fromTo', at: at(start), from: { y: num(-amount, 6) }, to: { y: '0' }, duration: duration / 1000, ease });
-			} else {
-				this.tween({ selector, method: 'fromTo', at: at(start), from: text(values(start)), to: text(to), duration: duration / 1000, ease: 'power1.out' });
+			const end = effect.phase === 'in' ? start + duration : windowEnd - delay;
+			for (const property of properties) {
+				const init = initial[property] as number;
+				if (!(duration > 0)) {
+					this.tracks.set(id, property, eventMs(doc(effect.phase === 'in' ? start : end)), read(property, end), init);
+				} else if (effect.preset === 'bounce') {
+					// dy = -amount (1 - p)² |cos 3πp|: one segment from -amount to 0 along a sampled `linear()`.
+					if (property !== '--cf-y') continue;
+					const easing = sampledEasing((p) => 1 - (1 - p) * (1 - p) * Math.abs(Math.cos(3 * Math.PI * p)), BOUNCE_SAMPLES);
+					this.tracks.segment(id, property, doc(start), doc(end), -amount, 0, easing, init);
+				} else {
+					const from = read(property, start);
+					const to = read(property, end);
+					if (from !== to || from !== init) this.tracks.tween(id, property, doc(start), doc(end), from, to, 'ease_out', init);
+				}
 			}
-			void from;
-			return values(0);
+			return initial;
 		}
 		// Loops: phase 0 until windowStart + delay, then periodic to the window end.
 		const period = effect.durationMs ?? 2000;
 		const start = windowStart + delay;
-		const span = Math.min(windowEnd, scene.durationMs) - start;
-		if (!(period > 0) || !(span > 0)) return values(0);
+		const stop = Math.min(windowEnd, scene.durationMs);
+		if (!(period > 0) || !(stop > start)) return initial;
 		const half = period / 2;
 		const quarter = period / 4;
-		const yoyo = (property: string, from: number, to: number, startMs: number, coverMs: number): void => {
-			const repeat = Math.max(0, Math.ceil(coverMs / half) - 1);
-			this.tween({ selector, method: 'fromTo', at: at(startMs), from: { [property]: num(from, 6) }, to: { [property]: num(to, 6) }, duration: half / 1000, ease: 'sine.inOut', repeat, yoyo: true });
-		};
-		const wave = (property: string, base: number): void => {
-			// base + amount sin(2πu): a sine.out quarter up, then a yoyo between the extremes.
-			this.tween({ selector, method: 'fromTo', at: at(start), from: { [property]: num(base, 6) }, to: { [property]: num(base + amount, 6) }, duration: quarter / 1000, ease: 'sine.out' });
-			if (span > quarter) yoyo(property, base + amount, base - amount, start + quarter, span - quarter);
+		/** Monotonic pieces of a wave from `first` (scene ms), `step` apart, cut at the window end. */
+		const pieces = (property: ChainProperty, first: number, step: number): void => {
+			const value = (localMs: number): number => read(property, localMs);
+			if (first > start) this.wave(id, property, timing, start, first, Math.min(first, stop), value, initial[property] as number);
+			for (let a = first; a < stop; a += step) this.wave(id, property, timing, a, a + step, Math.min(a + step, stop), value, initial[property] as number);
 		};
 		switch (effect.preset) {
-			case 'spin': {
-				const repeat = Math.max(0, Math.ceil(span / period) - 1);
-				this.tween({ selector, method: 'fromTo', at: at(start), from: { rotation: '0' }, to: { rotation: num(amount, 6) }, duration: period / 1000, ease: 'none', repeat });
+			case 'spin':
+				// A linear sawtooth: 0 to amount over each period, then back to 0.
+				for (let a = start; a < stop; a += period) {
+					const b = Math.min(a + period, stop);
+					this.tracks.segment(id, '--cf-r', doc(a), doc(b), 0, (amount * (b - a)) / period, LINEAR, initial['--cf-r'] as number);
+				}
 				break;
-			}
 			case 'fade':
-				yoyo('opacity', 1, 1 - amount, start, span);
+				// 1 - amount (0.5 - 0.5 cos 2πu): extremes every half period.
+				pieces('opacity', start, half);
 				break;
 			case 'float':
-				wave('y', 0);
+				// amount sin 2πu: a quarter up, then extreme to extreme every half period.
+				pieces('--cf-y', start + quarter, half);
 				break;
 			case 'pulse':
-				wave('scale', 1);
+				pieces('--cf-s', start + quarter, half);
 				break;
 			case 'orbit':
-				yoyo('x', 0, -2 * amount, start, span);
-				wave('y', 0);
+				pieces('--cf-x', start, half);
+				pieces('--cf-y', start + quarter, half);
 				break;
 		}
-		return values(0);
+		return initial;
 	}
 
 	// ------------------------------------------------------------ scenes
@@ -1036,7 +1083,7 @@ class Composition {
 		const transition = timing.transition;
 		if (transition) {
 			const p = `var(--cf-t${timing.index})`;
-			const kind = gsapTransitionSupported(transition) ? transition.kind : 'crossfade';
+			const kind = editableTransitionSupported(transition) ? transition.kind : 'crossfade';
 			const soft = TRANSITION_SOFT_EDGE_PX;
 			switch (kind) {
 				case 'crossfade':
@@ -1085,7 +1132,7 @@ class Composition {
 		const outgoing = next?.transition;
 		if (next && outgoing) {
 			const p = `var(--cf-t${next.index})`;
-			const kind = gsapTransitionSupported(outgoing) ? outgoing.kind : 'crossfade';
+			const kind = editableTransitionSupported(outgoing) ? outgoing.kind : 'crossfade';
 			switch (kind) {
 				case 'slide': {
 					const direction = (outgoing as { direction: string }).direction;
@@ -1127,15 +1174,23 @@ class Composition {
 		const rect = scene.camera?.rect;
 		if (rect && isAnimated(rect) && rect.keyframes.length > 1) {
 			const frames = rect.keyframes;
-			for (let i = 0; i + 1 < frames.length; i++) {
-				const from = frames[i] as Keyframe<NormRect>;
-				const to = frames[i + 1] as Keyframe<NormRect>;
-				const values = (r: NormRect): Record<string, string> => ({ '--cf-cx': num(r.x, 6), '--cf-cy': num(r.y, 6), '--cf-cw': num(r.w, 6), '--cf-ch': num(r.h, 6) });
-				const duration = (to.atMs - from.atMs) / 1000;
-				if (!(duration > 0)) this.tween({ selector: id, method: 'set', at: eventSec(timing.startMs + to.atMs), to: values(to.value) });
-				else this.tween({ selector: id, method: 'fromTo', at: (timing.startMs + from.atMs) / 1000, from: values(from.value), to: values(to.value), duration, ease: this.eases.name(from.easing) });
-			}
 			const r0 = sampleNormRect(rect, 0);
+			const components = [
+				['--cf-cx', 'x'],
+				['--cf-cy', 'y'],
+				['--cf-cw', 'w'],
+				['--cf-ch', 'h']
+			] as const;
+			for (const [variable, key] of components) {
+				this.register(variable);
+				this.keyframes(
+					id,
+					variable,
+					frames.map((frame) => ({ atMs: frame.atMs, value: frame.value[key], ...(frame.easing !== undefined ? { easing: frame.easing } : {}) })),
+					timing.startMs,
+					r0[key]
+				);
+			}
 			const W = this.outWidth;
 			const H = this.outHeight;
 			return `--cf-cx:${num(r0.x, 6)};--cf-cy:${num(r0.y, 6)};--cf-cw:${num(r0.w, 6)};--cf-ch:${num(r0.h, 6)};transform:translate(calc(var(--cf-cx) * ${num(-W)}px / var(--cf-cw)), calc(var(--cf-cy) * ${num(-H)}px / var(--cf-ch))) scale(calc(${num(W / sw, 6)} / var(--cf-cw)), calc(${num(H / sh, 6)} / var(--cf-ch)))`;
@@ -1158,11 +1213,12 @@ class Composition {
 				const variable = `--cf-t${timing.index}`;
 				this.stageVars.push(`${variable}: 0`);
 				const start = timing.startMs - timing.transitionMs;
-				this.tween({ selector: 'cf-stage', method: 'fromTo', at: start / 1000, from: { [variable]: '0' }, to: { [variable]: '1' }, duration: timing.transitionMs / 1000, ease: this.eases.name(transitionEasing(timing.transition)) });
+				this.register(variable, true);
+				this.tracks.tween('cf-stage', variable, start, start + timing.transitionMs, 0, 1, transitionEasing(timing.transition) as Easing | undefined, 0);
 			}
 			const visibleAtStart = timing.visibleStartMs <= 0;
-			if (!visibleAtStart) this.visibility(sceneId, true, timing.visibleStartMs);
-			if (next) this.visibility(sceneId, false, timing.endMs);
+			if (!visibleAtStart) this.visibility(sceneId, true, timing.visibleStartMs, false);
+			if (next) this.visibility(sceneId, false, timing.endMs, visibleAtStart);
 			const zIndex = stacking?.[timing.index];
 			const inStyle = [transition.inStyle, visibleAtStart ? '' : 'visibility:hidden', zIndex === undefined ? '' : `z-index:${zIndex}`].filter(Boolean).join(';');
 			let content: string;
@@ -1428,13 +1484,17 @@ export function videoPasses(node: VideoNode, window: Span, assetDurationMs: numb
 
 /**
  * Write the editable composition (`index.html`) of a prepared document:
- * scenes as stacked containers shown and hidden by the timeline, nodes as
- * positioned DOM (see the package README for the mapping), one paused
- * GSAP timeline registered as `window.__timelines["cf-<docId>"]`, the
- * `<audio>` elements of mode 1, `@font-face` rules for the document's
- * font files. The same input always gives the same text.
+ * scenes as stacked containers shown and hidden by their `visibility`
+ * tracks, nodes as positioned DOM (see the package README for the mapping),
+ * the animated values as Web Animations created paused by an inline script
+ * (one `element.animate()` per element and property over the whole
+ * document, `fill: "both"`; HyperFrames' Web Animations adapter seeks them,
+ * so the root carries `data-no-timeline`: nothing registers in `window.__timelines`), the
+ * `<audio>` elements of mode 1, `@font-face` rules for the document's font
+ * files and `@property` rules for the animated custom properties. No
+ * third-party script. The same input always gives the same text.
  */
-export async function buildGsapComposition(input: GsapBuildInput): Promise<GsapBuildResult> {
+export async function buildEditableComposition(input: EditableBuildInput): Promise<EditableBuildResult> {
 	const doc = input.doc;
 	const composition = new Composition(input);
 	const scenes = await composition.scenes();
@@ -1454,27 +1514,23 @@ export async function buildGsapComposition(input: GsapBuildInput): Promise<GsapB
 	for (const spec of input.audio) composition.usedPaths.add(spec.src);
 	const audio = input.audio.map((spec) => audioTag(spec)).join('\n');
 	const background = cssColor(doc.background);
-	const timeline = composition.timelineLines();
-	const customEase = composition.eases.usesCustomEase;
 	const script = [
-		'      // CanvasForge mode 2 (editable): one paused GSAP timeline, seeked by HyperFrames.',
-		'      gsap.config({ force3D: false });',
-		...(customEase ? ['      gsap.registerPlugin(CustomEase);', ...composition.eases.definitions().map((line) => `      ${line}`)] : []),
-		...composition.sets.map((line) => `      ${line}`),
-		'      const tl = gsap.timeline({ paused: true });',
-		...timeline.map((line) => `      ${line}`),
-		`      window.__timelines[${JSON.stringify(id)}] = tl;`
+		'      // CanvasForge mode 2 (editable): Web Animations, created paused. HyperFrames seeks every',
+		'      // animation of the page (document.getAnimations(), currentTime = document ms) for each frame.',
+		...composition.tracks.script(totalDurationMs(doc)).map((line) => `      ${line}`)
 	].join('\n');
+	const properties = [...composition.registered].map(
+		([name, inherits]) => `      @property ${name} { syntax: "<number>"; inherits: ${inherits ? 'true' : 'false'}; initial-value: 0; }`
+	);
 	const page = `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=${W}, height=${H}" />
-    <meta name="generator" content="CanvasForge exporter-hyperframes (mode 2, editable GSAP)" />
+    <meta name="generator" content="CanvasForge exporter-hyperframes (mode 2, editable HTML + Web Animations)" />
     <title>${html(doc.title)}</title>
-    <script src="${GSAP_CDN_URL}"></script>${customEase ? `\n    <script src="${GSAP_CUSTOM_EASE_URL}"></script>` : ''}
     <style>
-${fonts.join('\n')}${fonts.length > 0 ? '\n' : ''}      html,
+${fonts.join('\n')}${fonts.length > 0 ? '\n' : ''}${properties.join('\n')}${properties.length > 0 ? '\n' : ''}      html,
       body {
         margin: 0;
         background: ${background};
@@ -1561,7 +1617,7 @@ ${fonts.join('\n')}${fonts.length > 0 ? '\n' : ''}      html,
     </style>
   </head>
   <body>
-    <div id="cf-root" data-composition-id="${html(id)}" data-start="0" data-duration="${seconds}" data-width="${W}" data-height="${H}" data-fps="${num(input.fps)}">
+    <div id="cf-root" data-composition-id="${html(id)}" data-start="0" data-duration="${seconds}" data-width="${W}" data-height="${H}" data-fps="${num(input.fps)}" data-no-timeline>
       <svg class="cf-defs" width="0" height="0" aria-hidden="true" style="position:absolute"><defs>${composition.defs.join('')}</defs></svg>
       <div id="cf-stage">
 ${scenes}

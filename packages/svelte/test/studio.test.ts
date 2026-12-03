@@ -742,12 +742,12 @@ describe('<Studio> Export HyperFrames (CF-401)', () => {
 		const calls: { mode: string; options: Record<string, unknown> }[] = [];
 		const module = {
 			exportFrameSourceProject: vi.fn(async () => new Map([['index.html', '<html></html>']])),
-			exportGsapProject: vi.fn(async (_document: unknown, options: { onProgress?: (progress: { phase: string; loaded: number; total: number }) => void }) => {
-				calls.push({ mode: 'gsap', options });
+			exportEditableProject: vi.fn(async (_document: unknown, options: { onProgress?: (progress: { phase: string; loaded: number; total: number }) => void }) => {
+				calls.push({ mode: 'editable', options });
 				options.onProgress?.({ phase: 'rasters', loaded: 1, total: 4 });
 				return new Map([['index.html', '<html></html>']]);
 			}),
-			planGsapExport: vi.fn(() => ({
+			planEditableExport: vi.fn(() => ({
 				unsupported: [{ nodeId: 'red-rect', sceneId: 'red', type: 'shape', reasons: ['chroma_key', 'mask'], animated: false }],
 				transitionFallbacks: [{ sceneId: 'blue', kind: 'glitch', fallback: 'crossfade' }],
 				blendIsolated: [{ nodeId: 'red-rect', sceneId: 'red', isolatedBy: 'group' }]
@@ -757,7 +757,7 @@ describe('<Studio> Export HyperFrames (CF-401)', () => {
 		await mountWith({ hyperframes: async () => module });
 		const downloads = captureDownloads();
 		await userEvent.click(page.getByRole('button', { name: 'Export HyperFrames' }));
-		const editable = page.getByRole('radio', { name: /Editable \(HTML \+ GSAP\)/u });
+		const editable = page.getByRole('radio', { name: /Editable \(HTML \+ Web Animations\)/u });
 		await expect.element(editable).not.toBeChecked();
 		// Each mode carries its description.
 		expect(editable.element().getAttribute('aria-describedby')).toBeTruthy();
@@ -769,7 +769,7 @@ describe('<Studio> Export HyperFrames (CF-401)', () => {
 		expect(host.ownerDocument.querySelectorAll('[data-cf-hf-blends] li')).toHaveLength(1);
 		await userEvent.click(page.getByRole('button', { name: 'Export', exact: true }));
 		await vi.waitFor(() => expect(downloads).toHaveLength(1));
-		expect(module.exportGsapProject).toHaveBeenCalledTimes(1);
+		expect(module.exportEditableProject).toHaveBeenCalledTimes(1);
 		expect(module.exportFrameSourceProject).not.toHaveBeenCalled();
 		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('HyperFrames project exported: two-scenes.zip'));
 		// Cancel closes without exporting.
@@ -784,21 +784,21 @@ describe('<Studio> Export HyperFrames (CF-401)', () => {
 		const running = new Promise<void>((resolve) => (started = resolve));
 		const module = {
 			exportFrameSourceProject: vi.fn(async () => new Map([['index.html', '<html></html>']])),
-			exportGsapProject: vi.fn(async (_document: unknown, options: { signal: AbortSignal; onProgress?: (progress: { phase: string; loaded: number; total: number }) => void }) => {
+			exportEditableProject: vi.fn(async (_document: unknown, options: { signal: AbortSignal; onProgress?: (progress: { phase: string; loaded: number; total: number }) => void }) => {
 				options.onProgress?.({ phase: 'rasters', loaded: 3, total: 391 });
 				started();
 				// A long raster phase: it ends only when aborted.
 				await new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(Object.assign(new Error('aborted'), { name: 'HyperFramesExportError', code: 'aborted' })), { once: true }));
 				return new Map();
 			}),
-			planGsapExport: vi.fn(() => ({ unsupported: [], transitionFallbacks: [], blendIsolated: [] })),
+			planEditableExport: vi.fn(() => ({ unsupported: [], transitionFallbacks: [], blendIsolated: [] })),
 			toZip: () => new Uint8Array([0x50, 0x4b, 0x05, 0x06])
 		};
 		await mountWith({ hyperframes: async () => module });
 		const downloads = captureDownloads();
 		expect(page.getByRole('button', { name: 'Cancel HyperFrames export' }).query()).toBeNull();
 		await userEvent.click(page.getByRole('button', { name: 'Export HyperFrames' }));
-		await userEvent.click(page.getByRole('radio', { name: /Editable \(HTML \+ GSAP\)/u }));
+		await userEvent.click(page.getByRole('radio', { name: /Editable \(HTML \+ Web Animations\)/u }));
 		await userEvent.click(page.getByRole('button', { name: 'Export', exact: true }));
 		await running;
 		await vi.waitFor(() => expect(documentRegion()?.textContent).toBe('Drawing elements as images… 3 of 391'));
@@ -820,7 +820,7 @@ describe('<Studio> Export HyperFrames (CF-401)', () => {
 		try {
 			await mountWith({});
 			await userEvent.click(page.getByRole('button', { name: 'Export HyperFrames' }));
-			await userEvent.click(page.getByRole('radio', { name: /Editable \(HTML \+ GSAP\)/u }));
+			await userEvent.click(page.getByRole('radio', { name: /Editable \(HTML \+ Web Animations\)/u }));
 			const dialog = page.getByRole('dialog', { name: 'Export HyperFrames project' }).element() as HTMLDialogElement;
 			await vi.waitFor(() => expect(dialog.querySelector('[data-cf-hf-plan]')?.textContent).toContain('Every element is written as HTML.'));
 			const box = dialog.getBoundingClientRect();
@@ -843,7 +843,8 @@ describe('<Studio> Export HyperFrames (CF-401)', () => {
 		expect(ptBR.exportHyperframes).toBe('Exportar HyperFrames');
 		expect(formatMessage(ptBR.exportHyperframesMissingAssets, { count: 1 })).toBe('Falha ao exportar para HyperFrames: 1 arquivo de mídia não pôde ser lido.');
 		expect(formatMessage(ja.exportHyperframesProgress, { loaded: 1, total: 3 })).toBe('HyperFrames プロジェクトを作成中… 1 / 3 ファイル');
-		expect(ja.exportHyperframesEditable).toBe('編集可能（HTML + GSAP）');
+		expect(ja.exportHyperframesEditable).toBe('編集可能（HTML + Web Animations）');
+		expect(ptBR.exportHyperframesEditable).toBe('Editável (HTML + Web Animations)');
 		expect(ptBR.exportHyperframesExact).toBe('Exato (canvas)');
 		expect(formatMessage(ptBR.exportHyperframesRasterized, { count: 2 })).toBe('2 elementos são desenhados como imagem (não editável como HTML):');
 	});

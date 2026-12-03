@@ -1,7 +1,7 @@
 /**
  * Whether a rendered frame sequence shows something and moves: a frame count alone (FFprobe's
- * `nb_read_frames`) follows the composition's declared duration, so a blank render, or a mode 2 timeline
- * whose GSAP never ran, has the right count too. These measures read small greyscale thumbnails (8-bit luma,
+ * `nb_read_frames`) follows the composition's declared duration, so a blank render, or a mode 2 project
+ * whose animations never ran, has the right count too. These measures read small greyscale thumbnails (8-bit luma,
  * one byte per pixel, frames back to back), as FFmpeg writes them with
  * `-vf scale=W:H:flags=area,format=gray -f rawvideo` or {@link thumbnail} makes them from decoded PNG frames.
  */

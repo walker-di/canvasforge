@@ -61,7 +61,7 @@ export interface IndexHtmlInput {
 /**
  * The composition root (plan section 2.9, mode 1): `#cf-root` with
  * `data-composition-id`, `data-start`, `data-duration`, `data-width`,
- * `data-height`, `data-fps` and `data-no-timeline` (no GSAP timeline: the
+ * `data-height`, `data-fps` and `data-no-timeline` (no `window.__timelines` timeline: the
  * frames come from a frame source), the `#cf-canvas` clip over the whole
  * duration, one `<audio>` per audio event, and the module script that
  * registers the canvas as a HyperFrames frame source

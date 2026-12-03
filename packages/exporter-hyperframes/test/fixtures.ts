@@ -195,7 +195,7 @@ export const EDITABLE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
 
 /**
  * Mode 2 (CF-402) fixture: only what the editable composition expresses as
- * DOM + GSAP, 4 s at 30 fps, 640 x 360. Scene `e1` (1500 ms): a gradient
+ * DOM + Web Animations, 4 s at 30 fps, 640 x 360. Scene `e1` (1500 ms): a gradient
  * bar, a rounded rect moving on a cubic-bezier keyframe track and rotating,
  * a stroked star, a blurred ellipse, a path, a cropped photo masked by an
  * ellipse, a group at half opacity with a pulsing child, Inter text with a

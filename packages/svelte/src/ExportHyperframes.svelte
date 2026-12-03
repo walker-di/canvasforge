@@ -3,7 +3,8 @@
 The Studio's "Export HyperFrames" control (CF-401, CF-402): a header button
 that opens a modal dialog with the export mode: "Exact (canvas)" (mode 1,
 the CanvasForge runtime draws every frame; the default) or "Editable (HTML
-+ GSAP)" (mode 2, positioned HTML and SVG on one GSAP timeline), each with
++ Web Animations)" (mode 2, positioned HTML and SVG animated by the
+browser's Web Animations), each with
 a description. With Editable chosen, the dialog lists what that mode draws
 as images instead of HTML (from `editor.export.planHyperframes`: 3D,
 procedural, chroma-keyed and some masked elements) and the transitions it
@@ -13,7 +14,7 @@ inside their group or layer there. Export closes the dialog and calls
 the result in its status line and shows a Cancel button while it runs. Focus returns to the header button when the dialog closes.
 -->
 <script lang="ts">
-	import type { Editor, GsapExportPlan, GsapUnsupportedReason, HyperFramesExportMode } from '@canvasforge/editor';
+	import type { Editor, EditableExportPlan, EditableUnsupportedReason, HyperFramesExportMode } from '@canvasforge/editor';
 	import { tick } from 'svelte';
 	import { formatMessage, type Messages } from './messages.js';
 
@@ -38,12 +39,12 @@ the result in its status line and shows a Cancel button while it runs. Focus ret
 	let dialog: HTMLDialogElement | undefined = $state();
 	let opener: HTMLButtonElement | undefined = $state();
 	let mode: HyperFramesExportMode = $state('frame-source');
-	let plan: GsapExportPlan | undefined = $state.raw();
+	let plan: EditableExportPlan | undefined = $state.raw();
 	let checking = $state(false);
 	/** Bumped on every open, so a plan from an earlier opening is dropped. */
 	let generation = 0;
 
-	const reasonText = (reason: GsapUnsupportedReason): string =>
+	const reasonText = (reason: EditableUnsupportedReason): string =>
 		({
 			model3d: m.exportHyperframesReasonModel3d,
 			procedural: m.exportHyperframesReasonProcedural,
@@ -102,14 +103,14 @@ the result in its status line and shows a Cancel button while it runs. Focus ret
 			</span>
 		</label>
 		<label class="cf-export-hf__mode">
-			<input type="radio" name={`${uid}-mode`} value="gsap" bind:group={mode} aria-describedby={`${uid}-editable`} data-cf-hf-mode="gsap" />
+			<input type="radio" name={`${uid}-mode`} value="editable" bind:group={mode} aria-describedby={`${uid}-editable`} data-cf-hf-mode="editable" />
 			<span class="cf-export-hf__mode-text">
 				<span class="cf-export-hf__mode-name">{m.exportHyperframesEditable}</span>
 				<span class="cf-export-hf__mode-note" id={`${uid}-editable`}>{m.exportHyperframesEditableNote}</span>
 			</span>
 		</label>
 	</fieldset>
-	{#if mode === 'gsap'}
+	{#if mode === 'editable'}
 		<div class="cf-export-hf__plan" data-cf-hf-plan="">
 			{#if checking}
 				<p class="cf-export-hf__hint">{m.exportHyperframesChecking}</p>

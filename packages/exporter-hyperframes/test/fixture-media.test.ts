@@ -9,7 +9,7 @@
 import { createFixedMeasurer } from '@canvasforge/core';
 import { ALL_FORMATS, BufferSource, Input } from 'mediabunny';
 import { describe, expect, it } from 'vitest';
-import { exportFrameSourceProject, exportGsapProject, type HyperFramesProject } from '../src/index.js';
+import { exportFrameSourceProject, exportEditableProject, type HyperFramesProject } from '../src/index.js';
 import { editableFixtures, nodeFixtures, stubRasterizer } from './node-assets.js';
 
 /** `[tag, src]` of every `<audio>` / `<video>` element with a project-relative `src`, in every HTML file. */
@@ -34,7 +34,7 @@ const runs = [
 	...nodeFixtures().map((fixture) => ({ name: `mode1-${fixture.name}`, project: () => exportFrameSourceProject(fixture.document, { assets: fixture.assets }) })),
 	...editableFixtures().map((fixture) => ({
 		name: `mode2-${fixture.name}`,
-		project: () => exportGsapProject(fixture.document, { assets: fixture.assets, measurer: createFixedMeasurer(), rasterize: stubRasterizer, rasterMaxFrames: 30 })
+		project: () => exportEditableProject(fixture.document, { assets: fixture.assets, measurer: createFixedMeasurer(), rasterize: stubRasterizer, rasterMaxFrames: 30 })
 	}))
 ];
 

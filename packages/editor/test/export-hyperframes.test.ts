@@ -169,17 +169,22 @@ function chart(id: string): ProceduralNode {
 	} as ProceduralNode;
 }
 
-describe('editor.export.hyperframes mode gsap (CF-402)', () => {
+describe('editor.export.hyperframes mode editable (CF-402)', () => {
 	it('exports the editable composition (no runtime) and keeps mode 1 the default', async () => {
 		const { editor } = await setup(loadHyperFramesModule);
 		const progress: HyperFramesExportProgress[] = [];
-		const blob = await editor.export.hyperframes({ mode: 'gsap', onProgress: (event) => progress.push(event) });
+		const blob = await editor.export.hyperframes({ mode: 'editable', onProgress: (event) => progress.push(event) });
 		const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
 		expect(Object.keys(files)).toEqual(['index.html']);
 		const html = strFromU8(files['index.html']!);
-		expect(html).toContain('window.__timelines["cf-doc"] = tl;');
-		expect(html).toContain('https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js');
+		// Web Animations created by one inline script; no third-party script, no timeline registration.
+		expect(html).toContain("element.animate(keyframes, { delay: startMs, duration: durationMs, fill: 'both', iterations: 1 }).pause();");
+		expect(html).toMatch(/<div id="cf-root" data-composition-id="cf-doc" [^>]* data-no-timeline>/u);
+		expect(html).not.toMatch(/<script [^>]*src=|gsap|__timelines/iu);
 		expect(progress.map((event) => event.phase)).toEqual(['assets', 'zip', 'done']);
+		// 'gsap' is the deprecated name of the same mode: the same project.
+		const legacy = unzipSync(new Uint8Array(await (await editor.export.hyperframes({ mode: 'gsap' })).arrayBuffer()));
+		expect(strFromU8(legacy['index.html']!)).toBe(html);
 		const exact = unzipSync(new Uint8Array(await (await editor.export.hyperframes()).arrayBuffer()));
 		expect(Object.keys(exact)).toContain('runtime/canvasforge-runtime.js');
 		await expect(editor.export.hyperframes({ mode: 'nope' as never })).rejects.toMatchObject({ code: 'invalid' });
@@ -202,7 +207,7 @@ describe('editor.export.hyperframes mode gsap (CF-402)', () => {
 		expect(plan).toEqual({ unsupported: [{ nodeId: 'bars', sceneId: 's1', type: 'procedural', reasons: ['procedural'], animated: true }], transitionFallbacks: [], blendIsolated: [] });
 		const warnings: HyperFramesExportWarning[] = [];
 		const progress: HyperFramesExportProgress[] = [];
-		const blob = await editor.export.hyperframes({ mode: 'gsap', onWarning: (warning) => warnings.push(warning), onProgress: (event) => progress.push(event) });
+		const blob = await editor.export.hyperframes({ mode: 'editable', onWarning: (warning) => warnings.push(warning), onProgress: (event) => progress.push(event) });
 		const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
 		// The fake renderer extracts the same bytes for every frame: one content-addressed PNG.
 		expect(Object.keys(files).filter((path) => path.endsWith('.png'))).toHaveLength(1);
@@ -236,7 +241,7 @@ describe('editor.export.hyperframes mode gsap (CF-402)', () => {
 	it('is unsupported with a module that has no mode 2', async () => {
 		const fake: HyperFramesModule = { exportFrameSourceProject: (async () => new Map()) as never, toZip: () => new Uint8Array() };
 		const { editor } = await setup(async () => fake);
-		await expect(editor.export.hyperframes({ mode: 'gsap' })).rejects.toMatchObject({ code: 'unsupported' });
+		await expect(editor.export.hyperframes({ mode: 'editable' })).rejects.toMatchObject({ code: 'unsupported' });
 		await expect(editor.export.planHyperframes()).rejects.toMatchObject({ code: 'unsupported' });
 	});
 
@@ -248,7 +253,7 @@ describe('editor.export.hyperframes mode gsap (CF-402)', () => {
 		const fake: HyperFramesModule = {
 			exportFrameSourceProject: (async () => new Map()) as never,
 			toZip: () => new Uint8Array(),
-			exportGsapProject: (async (input: CFDocument, options: { rasterize: (request: object) => Promise<Uint8Array> }) => {
+			exportEditableProject: (async (input: CFDocument, options: { rasterize: (request: object) => Promise<Uint8Array> }) => {
 				const rewritten = { ...input, assets: { font: { ...fontAsset, src: 'asset:assets/0000.woff2', sha256: '0000' } } };
 				await options.rasterize({ sceneId: 's1', nodeId: 'bars', localMs: 0, box: { x: 0, y: 0, width: 10, height: 10 }, mask: null, reasons: ['procedural'], doc: rewritten });
 				return new Map([['index.html', '']]);
@@ -256,7 +261,7 @@ describe('editor.export.hyperframes mode gsap (CF-402)', () => {
 		};
 		const editor = await createEditor({ document, assets: { loadBytes: async () => new Uint8Array([1]) }, fonts: { ensure: async () => {} }, renderer: factory, scheduler: manualScheduler(), media: false, hyperframes: async () => fake });
 		editors.push(editor);
-		await editor.export.hyperframes({ mode: 'gsap' });
+		await editor.export.hyperframes({ mode: 'editable' });
 		const raster = renderers[renderers.length - 1]!;
 		const set = raster.calls.filter((call) => call.kind === 'setDocument') as { doc: CFDocument }[];
 		expect(set.length).toBeGreaterThan(0);
@@ -269,6 +274,7 @@ describe('editor.export.hyperframes mode gsap (CF-402)', () => {
 		const fake: HyperFramesModule = {
 			exportFrameSourceProject: (async () => new Map()) as never,
 			toZip: () => new Uint8Array(),
+			// A module of the deprecated shape (mode 2 under its former name) still works.
 			exportGsapProject: (async (_doc: CFDocument, options: { signal: AbortSignal }) => {
 				started();
 				// Stands in for a long raster phase: ends only when aborted.
@@ -278,7 +284,7 @@ describe('editor.export.hyperframes mode gsap (CF-402)', () => {
 		};
 		const { editor } = await setup(async () => fake);
 		const controller = new AbortController();
-		const first = editor.export.hyperframes({ mode: 'gsap', signal: controller.signal });
+		const first = editor.export.hyperframes({ mode: 'editable', signal: controller.signal });
 		await running;
 		controller.abort();
 		await expect(first).rejects.toMatchObject({ code: 'aborted' });

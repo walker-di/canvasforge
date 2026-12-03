@@ -1,4 +1,4 @@
-import type { GsapUnsupportedNode } from './gsap/support.js';
+import type { EditableUnsupportedNode } from './editable/support.js';
 
 /** Machine-readable reason a HyperFrames export failed. */
 export type HyperFramesExportErrorCode =
@@ -15,7 +15,7 @@ export type HyperFramesExportErrorCode =
 	/** The export was aborted through its `signal`. */
 	| 'aborted'
 	/**
-	 * Mode 2 (`exportGsapProject`) without a `rasterize` callback: nodes the
+	 * Mode 2 (`exportEditableProject`) without a `rasterize` callback: nodes the
 	 * editable composition cannot express (see `unsupported`), or a
 	 * `rasterize` call that failed.
 	 */
@@ -32,13 +32,13 @@ export class HyperFramesExportError extends Error {
 	readonly code: HyperFramesExportErrorCode;
 	readonly families: readonly string[];
 	readonly assetIds: readonly string[];
-	/** Mode 2 `unsupported`: the nodes the composition cannot express, with their reasons (`planGsapExport`). */
-	readonly unsupported: readonly GsapUnsupportedNode[];
+	/** Mode 2 `unsupported`: the nodes the composition cannot express, with their reasons (`planEditableExport`). */
+	readonly unsupported: readonly EditableUnsupportedNode[];
 
 	constructor(
 		code: HyperFramesExportErrorCode,
 		message: string,
-		details: { families?: readonly string[]; assetIds?: readonly string[]; unsupported?: readonly GsapUnsupportedNode[]; cause?: unknown } = {}
+		details: { families?: readonly string[]; assetIds?: readonly string[]; unsupported?: readonly EditableUnsupportedNode[]; cause?: unknown } = {}
 	) {
 		super(message, details.cause === undefined ? undefined : { cause: details.cause });
 		this.name = 'HyperFramesExportError';
@@ -69,7 +69,7 @@ export type HyperFramesExportWarningCode =
 	| 'pitch_preserved'
 	/** Mode 2: `glitch` scene transitions drawn as crossfades (see `sceneIds`). */
 	| 'transition_fallback'
-	/** Mode 2: blended nodes whose blend CSS isolates in their group or layer (see `nodeIds`, `planGsapExport`'s `blendIsolated`). */
+	/** Mode 2: blended nodes whose blend CSS isolates in their group or layer (see `nodeIds`, `planEditableExport`'s `blendIsolated`). */
 	| 'blend_isolated'
 	/** Mode 2: nodes drawn from rasters (`rasterize`) instead of DOM (see `nodeIds`): not editable as HTML. */
 	| 'rasterized';

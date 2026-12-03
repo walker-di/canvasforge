@@ -1,5 +1,5 @@
-// Mode 2 (CF-402): which parts of a document the editable HTML + GSAP composition can express.
-// Pure; no DOM. The builder (build.ts) and planGsapExport share these checks.
+// Mode 2 (CF-402): which parts of a document the editable HTML + Web Animations composition can express.
+// Pure; no DOM. The builder (build.ts) and planEditableExport share these checks.
 import {
 	EFFECT_PHASE_PRESETS,
 	isAnimated,
@@ -18,11 +18,11 @@ import {
 } from '@canvasforge/core';
 
 /**
- * Why a node cannot be written as DOM + GSAP. Such a node is drawn by the
+ * Why a node cannot be written as DOM + Web Animations. Such a node is drawn by the
  * caller's `rasterize` (a PNG, or one PNG per frame when its content moves),
  * or the export fails with code `unsupported`.
  */
-export type GsapUnsupportedReason =
+export type EditableUnsupportedReason =
 	/** A 3D node: HTML has no WebGL scene. */
 	| 'model3d'
 	/** A procedural node (chart, particles, spectrum): drawn per frame by CanvasForge. */
@@ -41,17 +41,17 @@ export type GsapUnsupportedReason =
 	| 'media_size';
 
 /** A node the composition draws from rasters (or that fails the export without `rasterize`). */
-export interface GsapUnsupportedNode {
+export interface EditableUnsupportedNode {
 	readonly nodeId: string;
 	readonly sceneId: string;
 	readonly type: NodeType;
-	readonly reasons: readonly GsapUnsupportedReason[];
+	readonly reasons: readonly EditableUnsupportedReason[];
 	/** Whether its content changes over time: then it is drawn from one raster per frame, else from one PNG. */
 	readonly animated: boolean;
 }
 
-/** A scene transition drawn differently from the editor (see {@link GsapExportPlan.transitionFallbacks}). */
-export interface GsapTransitionFallback {
+/** A scene transition drawn differently from the editor (see {@link EditableExportPlan.transitionFallbacks}). */
+export interface EditableTransitionFallback {
 	readonly sceneId: string;
 	readonly kind: Transition['kind'];
 	/** What is drawn instead. */
@@ -60,21 +60,21 @@ export interface GsapTransitionFallback {
 
 /**
  * A node with a blend mode that only reaches inside an element of its
- * own (see {@link GsapExportPlan.blendIsolated}).
+ * own (see {@link EditableExportPlan.blendIsolated}).
  */
-export interface GsapBlendIsolation {
+export interface EditableBlendIsolation {
 	readonly nodeId: string;
 	readonly sceneId: string;
 	/** The group or layer whose HTML element isolates the blend (a CSS stacking context). */
 	readonly isolatedBy: string;
 }
 
-/** Result of {@link planGsapExport}. */
-export interface GsapExportPlan {
+/** Result of {@link planEditableExport}. */
+export interface EditableExportPlan {
 	/** Nodes drawn from rasters, in document order (outermost first; their descendants are not listed). */
-	readonly unsupported: readonly GsapUnsupportedNode[];
+	readonly unsupported: readonly EditableUnsupportedNode[];
 	/** `glitch` transitions: crossfades in the composition (the export reports them as warnings). */
-	readonly transitionFallbacks: readonly GsapTransitionFallback[];
+	readonly transitionFallbacks: readonly EditableTransitionFallback[];
 	/**
 	 * Blended nodes (`multiply`, `screen`, …) inside a group or layer whose
 	 * element is a CSS stacking context (a transform other than a static
@@ -85,11 +85,11 @@ export interface GsapExportPlan {
 	 * export reports them as warnings (`blend_isolated`); rasters would not
 	 * help (an image of the node blends the same way).
 	 */
-	readonly blendIsolated: readonly GsapBlendIsolation[];
+	readonly blendIsolated: readonly EditableBlendIsolation[];
 }
 
 /** Transitions the composition draws: all 2D kinds but `glitch`, and the 3D kinds. */
-export function gsapTransitionSupported(transition: Transition): boolean {
+export function editableTransitionSupported(transition: Transition): boolean {
 	if (transition.kind === 'cut') return true;
 	if (isTransition2d(transition)) return transition.kind !== 'glitch';
 	return isTransition3d(transition);
@@ -102,7 +102,7 @@ export function transformAnimated(node: Node): boolean {
 	return (node.effects ?? []).some((effect) => effect.preset !== 'fade' && effect.preset !== 'typewriter');
 }
 
-/** Whether the node's transform chain is written as GSAP-driven elements (keyframed transform or opacity, or a transform / opacity effect). */
+/** Whether the node's transform chain is written as elements driven by Web Animations (keyframed transform or opacity, or a transform / opacity effect). */
 export function chainAnimated(node: Node): boolean {
 	if (transformAnimated(node) || isAnimated(node.opacity)) return true;
 	return (node.effects ?? []).some((effect) => effect.preset !== 'typewriter' && (EFFECT_PHASE_PRESETS[effect.phase] as readonly string[]).includes(effect.preset));
@@ -244,7 +244,7 @@ export function maskMoves(scene: Scene, node: Node, parents = sceneParents(scene
 
 /**
  * The group or layer whose element isolates a blended node's blend mode in
- * CSS but not in the renderer (see {@link GsapExportPlan.blendIsolated}), or
+ * CSS but not in the renderer (see {@link EditableExportPlan.blendIsolated}), or
  * `null` when the blend reaches as far as on the stage.
  */
 export function blendIsolation(scene: Scene, node: Node, parents = sceneParents(scene), masks = sceneMasks(scene), byId = sceneNodes(scene)): string | null {
@@ -263,8 +263,8 @@ export function blendIsolation(scene: Scene, node: Node, parents = sceneParents(
 }
 
 /** Unsupported reasons of the node itself (not its descendants), in a fixed order. */
-export function nodeUnsupportedReasons(doc: CFDocument, scene: Scene, node: Node, mask: MaskSupport): GsapUnsupportedReason[] {
-	const reasons: GsapUnsupportedReason[] = [];
+export function nodeUnsupportedReasons(doc: CFDocument, scene: Scene, node: Node, mask: MaskSupport): EditableUnsupportedReason[] {
+	const reasons: EditableUnsupportedReason[] = [];
 	if (node.type === 'model3d') reasons.push('model3d');
 	if (node.type === 'procedural') reasons.push('procedural');
 	if ((node.filters ?? []).some((filter) => filter.type === 'chroma_key' && !isNeutralFilter(filter))) reasons.push('chroma_key');
@@ -299,17 +299,17 @@ export function walkDrawn(scene: Scene, visit: (node: Node, parent: Node | undef
 /**
  * What the editable composition cannot express, without exporting: the
  * nodes that need rasters (`unsupported`; with no `rasterize` callback,
- * `exportGsapProject` fails with code `unsupported` listing them) and the
+ * `exportEditableProject` fails with code `unsupported` listing them) and the
  * transitions drawn as crossfades. Hidden nodes, hidden and guide layers,
  * mask targets and audio nodes are never listed. Pure.
  */
-export function planGsapExport(doc: CFDocument): GsapExportPlan {
-	const unsupported: GsapUnsupportedNode[] = [];
-	const transitionFallbacks: GsapTransitionFallback[] = [];
-	const blendIsolated: GsapBlendIsolation[] = [];
+export function planEditableExport(doc: CFDocument): EditableExportPlan {
+	const unsupported: EditableUnsupportedNode[] = [];
+	const transitionFallbacks: EditableTransitionFallback[] = [];
+	const blendIsolated: EditableBlendIsolation[] = [];
 	for (const [index, scene] of doc.scenes.entries()) {
 		const transition = scene.transitionIn;
-		if (index > 0 && transition && !gsapTransitionSupported(transition)) transitionFallbacks.push({ sceneId: scene.id, kind: transition.kind, fallback: 'crossfade' });
+		if (index > 0 && transition && !editableTransitionSupported(transition)) transitionFallbacks.push({ sceneId: scene.id, kind: transition.kind, fallback: 'crossfade' });
 		const masks = sceneMasks(scene);
 		const parents = sceneParents(scene);
 		const byId = sceneNodes(scene);

@@ -155,7 +155,7 @@ export interface Messages {
 	exportHyperframesExact: string;
 	/** Description of mode 1. */
 	exportHyperframesExactNote: string;
-	/** Mode 2 option (HTML and SVG on a GSAP timeline). */
+	/** Mode 2 option (HTML and SVG animated by Web Animations). */
 	exportHyperframesEditable: string;
 	/** Description of mode 2. */
 	exportHyperframesEditableNote: string;
@@ -1303,8 +1303,8 @@ export const en: Messages = Object.freeze({
 	exportHyperframesMode: 'Mode',
 	exportHyperframesExact: 'Exact (canvas)',
 	exportHyperframesExactNote: 'The CanvasForge runtime draws every frame into a canvas, exactly as in the editor. The scene is not editable as HTML.',
-	exportHyperframesEditable: 'Editable (HTML + GSAP)',
-	exportHyperframesEditableNote: 'Positioned HTML and SVG animated by one GSAP timeline, which you can edit in HyperFrames. Small differences from the editor are possible.',
+	exportHyperframesEditable: 'Editable (HTML + Web Animations)',
+	exportHyperframesEditableNote: 'Positioned HTML and SVG animated by the browser’s Web Animations, which you can edit in HyperFrames. No third-party script. Small differences from the editor are possible.',
 	exportHyperframesChecking: 'Checking which elements can be written as HTML…',
 	exportHyperframesRasterized: '{count, plural, one {# element is} other {# elements are}} drawn as images (not editable as HTML):',
 	exportHyperframesReasonModel3d: '3D',
@@ -2023,8 +2023,8 @@ export const ja: Messages = Object.freeze({
 	exportHyperframesMode: 'モード',
 	exportHyperframesExact: '正確（キャンバス）',
 	exportHyperframesExactNote: 'CanvasForge のランタイムがすべてのフレームをキャンバスに描き、エディターと同じ見た目になります。HTML としては編集できません。',
-	exportHyperframesEditable: '編集可能（HTML + GSAP）',
-	exportHyperframesEditableNote: '配置済みの HTML と SVG を 1 本の GSAP タイムラインで動かします。HyperFrames で編集できます。エディターとわずかに異なる場合があります。',
+	exportHyperframesEditable: '編集可能（HTML + Web Animations）',
+	exportHyperframesEditableNote: '配置済みの HTML と SVG をブラウザーの Web Animations で動かします。HyperFrames で編集できます。外部スクリプトは使いません。エディターとわずかに異なる場合があります。',
 	exportHyperframesChecking: 'HTML として書き出せる要素を確認しています…',
 	exportHyperframesRasterized: '{count} 個の要素は画像として描かれます（HTML としては編集できません）:',
 	exportHyperframesReasonModel3d: '3D',
@@ -2743,8 +2743,8 @@ export const ptBR: Messages = Object.freeze({
 	exportHyperframesMode: 'Modo',
 	exportHyperframesExact: 'Exato (canvas)',
 	exportHyperframesExactNote: 'O runtime do CanvasForge desenha cada quadro em um canvas, exatamente como no editor. A cena não é editável como HTML.',
-	exportHyperframesEditable: 'Editável (HTML + GSAP)',
-	exportHyperframesEditableNote: 'HTML e SVG posicionados, animados por uma única linha do tempo GSAP, que você pode editar no HyperFrames. Pequenas diferenças em relação ao editor são possíveis.',
+	exportHyperframesEditable: 'Editável (HTML + Web Animations)',
+	exportHyperframesEditableNote: 'HTML e SVG posicionados, animados pelas Web Animations do navegador, que você pode editar no HyperFrames. Nenhum script de terceiros. Pequenas diferenças em relação ao editor são possíveis.',
 	exportHyperframesChecking: 'Verificando quais elementos podem ser escritos como HTML…',
 	exportHyperframesRasterized: '{count, plural, one {# elemento é desenhado} other {# elementos são desenhados}} como imagem (não editável como HTML):',
 	exportHyperframesReasonModel3d: '3D',

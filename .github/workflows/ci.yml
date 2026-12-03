@@ -127,7 +127,7 @@ jobs:
   # container), PNG / JPEG / SVG / PDF / WebM outputs and a rejected remote-URL bundle; and the FFmpeg input guard with
   # the image's real FFmpeg on synthetic MP4 / MP3 / WAV / Ogg media and the `-t` cut (test/docker/media-guard.test.ts);
   # and a whole `hyperframes render` (MP4, FFprobe frame count) of every fixture `lint:hyperframes` lints, mode 1 and
-  # mode 2 (HTML + GSAP; GSAP read from the installed `gsap` package), exported on the runner and rendered by the
+  # mode 2 (HTML + Web Animations; no third-party script), exported on the runner and rendered by the
   # image's producer in a second container of the image started with `--network none` (so nothing can be downloaded),
   # with sampled frames checked for content and motion; no render is uploaded (test/docker/hyperframes-fixtures.test.ts).
   # The client-vs-server parity suite (CF-407) is .github/workflows/parity.yml (nightly and on `parity`-labelled PRs).

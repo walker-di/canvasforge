@@ -11,13 +11,13 @@ export function num(value: number, digits = 4): string {
 	return fixed.replace(/\.?0+$/u, '');
 }
 
-/** Seconds of a time in ms, as timeline text (6 decimals: µs). */
+/** Seconds of a time in ms, as attribute text (6 decimals: µs). */
 export function sec(ms: number): string {
 	return num(ms / 1000, 6);
 }
 
 /**
- * Timeline time of an instant event (a visibility change, a raster frame
+ * Document time of an instant event (a visibility change, a raster frame
  * edge) at document ms `ms`, in seconds: half a millisecond early. Frame
  * `k` is drawn at `k / fps` s and shows the document time `frameToMs(k)`
  * (whole ms, never more than half a ms from `k / fps`), so an event at a
@@ -28,6 +28,11 @@ export function sec(ms: number): string {
  */
 export function eventSec(ms: number): number {
 	return Math.max(0, Number(((Math.ceil(ms - 1e-9) - 0.5) / 1000).toFixed(6)));
+}
+
+/** {@link eventSec} in ms (the time of an instant event on the animation tracks). */
+export function eventMs(ms: number): number {
+	return Math.max(0, Number((Math.ceil(ms - 1e-9) - 0.5).toFixed(3)));
 }
 
 /** A colour as CSS (`#rrggbb` when opaque, else `rgba()`), like core `parseHexColor`. */
@@ -87,14 +92,4 @@ export class IdAllocator {
 		this.used.add(id);
 		return id;
 	}
-}
-
-/** A JS object literal of GSAP vars (keys quoted only when needed, values JSON). */
-export function vars(entries: Readonly<Record<string, string | number | boolean>>): string {
-	const parts = Object.entries(entries).map(([key, value]) => {
-		const name = /^[A-Za-z_$][\w$]*$/u.test(key) ? key : JSON.stringify(key);
-		const text = typeof value === 'number' ? num(value, 6) : JSON.stringify(value);
-		return `${name}: ${text}`;
-	});
-	return `{ ${parts.join(', ')} }`;
 }

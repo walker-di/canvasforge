@@ -426,7 +426,7 @@ function storyboard(): Scene {
 			...card(5, 'WS', '#2b6e6b'),
 			shape('storyboard-code', 'rect', 100, 350, 640, 230, { fill: '#1d2333', cornerRadius: 16, stroke: { color: '#3446c7', width: 2 } }),
 			text('storyboard-html', '<div data-composition-id="showcase">\n  <canvas data-no-timeline></canvas>\n</div>', 130, 380, 590, 22, 400, '#bfe3df'),
-			text('storyboard-modes', 'HyperFrames: exact canvas or editable HTML + GSAP', 130, 500, 590, 24, 700, '#ffd166'),
+			text('storyboard-modes', 'HyperFrames: exact canvas or editable HTML', 130, 500, 590, 24, 700, '#ffd166'),
 			text('storyboard-end', 'Made with CanvasForge', 800, 380, 400, 44, 700, '#ffffff', { node: { effects: [{ phase: 'in', preset: 'fade', durationMs: 600, delayMs: 800 }] } }),
 			text('storyboard-repo', 'github.com/walker-di/canvasforge', 800, 500, 400, 24, 400, '#c9d1e6')
 		],

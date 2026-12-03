@@ -2,23 +2,18 @@
  * The HyperFrames fixtures of `bun run lint:hyperframes` (scripts/lint-hyperframes-fixtures.ts), exported
  * for a full `hyperframes render` (plan section 5: "`hyperframes render` succeeds on every exported fixture
  * (both modes)"): mode 1 (`exportFrameSourceProject`) of the `2d`, `media` and `studio` documents and mode 2
- * (`exportGsapProject`, the stub rasterizer) of the `editable`, `media` and `studio` ones
+ * (`exportEditableProject`, the stub rasterizer) of the `editable`, `media` and `studio` ones
  * (packages/exporter-hyperframes/test/node-assets.ts), each written into a folder of its own with the frame
  * count a render must give.
  *
- * Mode 2 projects load GSAP from the pinned jsDelivr URL. Renders point the producer at the `gsap` package
- * the exporter's tests already install (`HYPERFRAMES_GSAP_VENDOR_DIR`, the same 3.15.0 as the URL), so no
- * render downloads anything and nothing GSAP is copied into a published artefact.
+ * Neither mode loads a third-party script: mode 1 brings its own runtime bundle, mode 2 drives its motion with
+ * Web Animations that HyperFrames seeks natively, so a render needs no network and no vendored library.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createFixedMeasurer, totalDurationMs } from '@canvasforge/core';
-import { exportFrameSourceProject, exportGsapProject, GSAP_VERSION } from '@canvasforge/exporter-hyperframes';
+import { exportEditableProject, exportFrameSourceProject } from '@canvasforge/exporter-hyperframes';
 import { editableFixtures, nodeFixtures, stubRasterizer } from '../../exporter-hyperframes/test/node-assets.js';
-
-/** The `gsap` package's `dist` folder (version {@link GSAP_VERSION}), for `HYPERFRAMES_GSAP_VENDOR_DIR`. */
-export const GSAP_VENDOR_DIR = fileURLToPath(new URL('../../exporter-hyperframes/node_modules/gsap/dist', import.meta.url));
 
 /** One exported fixture project. */
 export interface ExportedFixture {
@@ -51,7 +46,7 @@ export async function exportFixtures(root: string, only?: readonly string[]): Pr
 		...editableFixtures().map((fixture) => ({
 			fixture,
 			mode: 2 as const,
-			project: () => exportGsapProject(fixture.document, { assets: fixture.assets, measurer: createFixedMeasurer(), rasterize: stubRasterizer })
+			project: () => exportEditableProject(fixture.document, { assets: fixture.assets, measurer: createFixedMeasurer(), rasterize: stubRasterizer })
 		}))
 	];
 	const out: ExportedFixture[] = [];
@@ -69,7 +64,5 @@ export async function exportFixtures(root: string, only?: readonly string[]): Pr
 		const media = Object.values(doc.assets).some((asset) => asset.kind === 'video' || asset.kind === 'audio');
 		out.push({ name, mode: run.mode, dir, fps: doc.fps, width: doc.width, height: doc.height, frames: Math.round(durationS * doc.fps), durationS, media });
 	}
-	const vendored = (JSON.parse(readFileSync(join(GSAP_VENDOR_DIR, '..', 'package.json'), 'utf8')) as { version: string }).version;
-	if (vendored !== GSAP_VERSION) throw new Error(`GSAP_VENDOR_DIR holds gsap ${vendored}, the exporter pins ${GSAP_VERSION}: bump the exporter's gsap devDependency with it`);
 	return out;
 }

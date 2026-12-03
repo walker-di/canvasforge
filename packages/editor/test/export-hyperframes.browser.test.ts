@@ -60,7 +60,7 @@ function fontDocument(): CFDocument {
 	});
 }
 
-describe('editor.export.hyperframes mode gsap with real fonts', () => {
+describe('editor.export.hyperframes mode editable with real fonts', () => {
 	it('keeps the stage font faces through the node rasterizer', async () => {
 		const editor = await createEditor({
 			document: fontDocument(),
@@ -78,7 +78,7 @@ describe('editor.export.hyperframes mode gsap with real fonts', () => {
 		expect(before.length).toBeGreaterThan(0);
 		const width = textWidth();
 
-		const blob = await editor.export.hyperframes({ mode: 'gsap' });
+		const blob = await editor.export.hyperframes({ mode: 'editable' });
 		const files = unzipSync(new Uint8Array(await blob.arrayBuffer()));
 		expect(files['index.html']).toBeDefined();
 		// The chart was drawn from rasters (one per frame of its 200 ms at 25 fps).

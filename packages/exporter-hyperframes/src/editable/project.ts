@@ -1,4 +1,4 @@
-// Mode 2 (CF-402): `exportGsapProject`, the editable HTML + GSAP HyperFrames project.
+// Mode 2 (CF-402): `exportEditableProject`, the editable HTML + Web Animations HyperFrames project.
 import {
 	FPS_VALUES,
 	encodeUtf8,
@@ -26,9 +26,9 @@ import { prepareDocument, type ExportAssetLoader } from '../document.js';
 import { HyperFramesExportError, type ExportSignal, type HyperFramesAssetProgress, type HyperFramesExportWarning } from '../errors.js';
 import { INDEX_PATH } from '../html.js';
 import { MAX_INDEX_HTML_BYTES, type HyperFramesProject } from '../project.js';
-import { buildGsapComposition, rasterKey, type RasterImage } from './build.js';
+import { buildEditableComposition, rasterKey, type RasterImage } from './build.js';
 import { rasterBox, worldMatrix } from './geometry.js';
-import { planGsapExport, sceneNodes, sceneParents, walkDrawn, type GsapExportPlan, type GsapUnsupportedNode, type GsapUnsupportedReason } from './support.js';
+import { planEditableExport, sceneNodes, sceneParents, walkDrawn, type EditableExportPlan, type EditableUnsupportedNode, type EditableUnsupportedReason } from './support.js';
 
 /**
  * The mask a raster of a masked node must include (reason `mask`): draw
@@ -36,13 +36,13 @@ import { planGsapExport, sceneNodes, sceneParents, walkDrawn, type GsapExportPla
  * in the masked node's own px at that time; clip window, effects and
  * visibility already resolved) as the node's mask.
  */
-export interface GsapRasterMask {
+export interface EditableRasterMask {
 	readonly target: ShapeNode | PathNode;
 	readonly inverse: boolean;
 }
 
-/** One raster `exportGsapProject` asks for (see {@link GsapExportOptions.rasterize}). */
-export interface GsapRasterRequest {
+/** One raster `exportEditableProject` asks for (see {@link EditableExportOptions.rasterize}). */
+export interface EditableRasterRequest {
 	readonly sceneId: string;
 	readonly nodeId: string;
 	/** Scene-local time of the frame. */
@@ -50,10 +50,10 @@ export interface GsapRasterRequest {
 	/** Node-local px the PNG must cover exactly (renderer-pixi `NodeRasterizer.rasterize`'s `box`). */
 	readonly box: Rect;
 	/** The mask to draw with the node, or `null` (the node's own mask is otherwise ignored, as by the node rasterizer). */
-	readonly mask: GsapRasterMask | null;
-	readonly reasons: readonly GsapUnsupportedReason[];
+	readonly mask: EditableRasterMask | null;
+	readonly reasons: readonly EditableUnsupportedReason[];
 	/**
-	 * The document the ids refer to: the one passed to `exportGsapProject`,
+	 * The document the ids refer to: the one passed to `exportEditableProject`,
 	 * template resolved, with its own asset sources (not the project's
 	 * `assets/…` paths), so the caller's asset loader and font registrations
 	 * apply to it unchanged.
@@ -66,15 +66,15 @@ export interface GsapRasterRequest {
  * (without its transform, opacity, blend mode, clip window and effects, with
  * its filters), and resolves with PNG bytes whose image covers `box`.
  */
-export type GsapRasterizer = (request: GsapRasterRequest) => Promise<Uint8Array>;
+export type EditableRasterizer = (request: EditableRasterRequest) => Promise<Uint8Array>;
 
-/** Progress of {@link exportGsapProject}: asset files (`phase: 'assets'`), then rasters (`'rasters'`). */
-export interface GsapExportProgress extends HyperFramesAssetProgress {
+/** Progress of {@link exportEditableProject}: asset files (`phase: 'assets'`), then rasters (`'rasters'`). */
+export interface EditableExportProgress extends HyperFramesAssetProgress {
 	readonly phase: 'assets' | 'rasters';
 }
 
-/** Options of {@link exportGsapProject}. */
-export interface GsapExportOptions {
+/** Options of {@link exportEditableProject}. */
+export interface EditableExportOptions {
 	/** Bytes of the document's assets (renderer-pixi's `AssetLoader` fits). */
 	assets: ExportAssetLoader;
 	/** `data-fps` (a render hint). Default `doc.fps`. One of 24, 25, 30, 50, 60. */
@@ -89,21 +89,21 @@ export interface GsapExportOptions {
 	 */
 	measurer?: TextMeasurer;
 	/**
-	 * Draws the nodes the composition cannot express ({@link planGsapExport}).
+	 * Draws the nodes the composition cannot express ({@link planEditableExport}).
 	 * Without it, such a document fails with code `unsupported`.
 	 */
-	rasterize?: GsapRasterizer;
+	rasterize?: EditableRasterizer;
 	/** Most raster frames of one animated node (frames are then spread evenly). Default 900. */
 	rasterMaxFrames?: number;
 	/** Aborts the export (`aborted`). */
 	signal?: ExportSignal;
-	onProgress?: (progress: GsapExportProgress) => void;
+	onProgress?: (progress: EditableExportProgress) => void;
 	/** Called for what the composition draws differently (`transition_fallback`, `rasterized`, `pitch_preserved`). */
 	onWarning?: (warning: HyperFramesExportWarning) => void;
 }
 
-/** Default of {@link GsapExportOptions.rasterMaxFrames}. */
-export const GSAP_RASTER_MAX_FRAMES = 900;
+/** Default of {@link EditableExportOptions.rasterMaxFrames}. */
+export const EDITABLE_RASTER_MAX_FRAMES = 900;
 
 function* walkAll(nodes: readonly Node[]): Generator<Node> {
 	for (const node of nodes) {
@@ -174,7 +174,7 @@ function targetVisibleAt(target: Node, parents: ReadonlyMap<string, Node | undef
  * `skewY = atan2(b, a)`, `scaleY = |(c, d)|`, `skewX = atan2(c, d)`), or
  * `null` when the target covers nothing then.
  */
-function maskAt(scene: Scene, node: Node, localMs: number, textHeight: (node: TextNode) => number): GsapRasterMask | null | 'none' {
+function maskAt(scene: Scene, node: Node, localMs: number, textHeight: (node: TextNode) => number): EditableRasterMask | null | 'none' {
 	const link = node.mask;
 	const byId = sceneNodes(scene);
 	const parents = sceneParents(scene);
@@ -232,10 +232,11 @@ function rasterFrames(spanStart: number, spanEnd: number, sceneStart: number, fp
 
 /**
  * Export a document as a HyperFrames project in mode 2 ("editable", plan
- * section 2.9): the document as positioned HTML and SVG animated by one
- * paused GSAP timeline (`window.__timelines["cf-<docId>"]`), with no
- * CanvasForge runtime. GSAP 3.15.0 is loaded from the jsDelivr CDN pinned by
- * HyperFrames 0.9.107. Nodes it cannot express (see {@link planGsapExport})
+ * section 2.9): the document as positioned HTML and SVG whose motion is Web
+ * Animations (`element.animate()`, created paused, one per element and
+ * property over the whole document), which HyperFrames 0.9.107 seeks
+ * natively for each frame; no CanvasForge runtime and no third-party
+ * script. Nodes it cannot express (see {@link planEditableExport})
  * are drawn from PNGs that `rasterize` makes (one, or one per frame when
  * their content moves); without `rasterize` such a document fails with
  * `unsupported` listing them.
@@ -245,7 +246,7 @@ function rasterFrames(spanStart: number, spanEnd: number, sceneStart: number, fp
  * rasters always give the same files.
  * @throws HyperFramesExportError (rejects) `invalid`, `missing_fonts`, `missing_asset`, `unsupported`, `measurer_required`, `too_large` or `aborted`.
  */
-export async function exportGsapProject(doc: CFDocument, options: GsapExportOptions): Promise<HyperFramesProject> {
+export async function exportEditableProject(doc: CFDocument, options: EditableExportOptions): Promise<HyperFramesProject> {
 	const fps = options.fps ?? doc.fps;
 	if (!(FPS_VALUES as readonly number[]).includes(fps)) {
 		throw new HyperFramesExportError('invalid', `fps must be one of ${FPS_VALUES.join(', ')}, got ${String(fps)}`);
@@ -253,19 +254,19 @@ export async function exportGsapProject(doc: CFDocument, options: GsapExportOpti
 	if (options.fonts !== undefined && options.fonts !== 'require' && options.fonts !== 'fallback') {
 		throw new HyperFramesExportError('invalid', `fonts must be 'require' or 'fallback', got ${JSON.stringify(options.fonts)}`);
 	}
-	const maxFrames = options.rasterMaxFrames ?? GSAP_RASTER_MAX_FRAMES;
+	const maxFrames = options.rasterMaxFrames ?? EDITABLE_RASTER_MAX_FRAMES;
 	if (!(Number.isInteger(maxFrames) && maxFrames >= 1)) throw new HyperFramesExportError('invalid', `rasterMaxFrames must be an integer >= 1, got ${String(maxFrames)}`);
 	try {
 		options.signal?.throwIfAborted();
 		const parsed = parseDocument(doc);
 		let rasterized = new Set<string>();
-		let plan: GsapExportPlan = { unsupported: [], transitionFallbacks: [], blendIsolated: [] };
+		let plan: EditableExportPlan = { unsupported: [], transitionFallbacks: [], blendIsolated: [] };
 		// The document as given (template resolved): what `rasterize` draws from, with the caller's own asset sources.
 		let source: CFDocument | undefined;
 		if (parsed.ok) {
 			const resolved = resolveTemplate(parsed.value, null);
 			source = resolved;
-			plan = planGsapExport(resolved);
+			plan = planEditableExport(resolved);
 			if (plan.unsupported.length > 0 && !options.rasterize) {
 				const list = plan.unsupported.map((node) => `${node.nodeId} (${node.reasons.join(', ')})`).join('; ');
 				throw new HyperFramesExportError('unsupported', `the editable export cannot express these nodes without a rasterize callback: ${list}`, { unsupported: plan.unsupported });
@@ -299,7 +300,7 @@ export async function exportGsapProject(doc: CFDocument, options: GsapExportOpti
 
 		// Rasters.
 		const rasters = new Map<string, RasterImage[]>();
-		const jobs: { scene: Scene; node: Node; unsupported: GsapUnsupportedNode; frames: RasterFrame[] | null }[] = [];
+		const jobs: { scene: Scene; node: Node; unsupported: EditableUnsupportedNode; frames: RasterFrame[] | null }[] = [];
 		const timeline = resolveTimeline(resolved);
 		for (const unsupported of plan.unsupported) {
 			if (!rasterized.has(`${unsupported.sceneId}\u0000${unsupported.nodeId}`)) continue;
@@ -327,7 +328,7 @@ export async function exportGsapProject(doc: CFDocument, options: GsapExportOpti
 		const draw = async (job: (typeof jobs)[number], localMs: number): Promise<RasterImage | null> => {
 			options.signal?.throwIfAborted();
 			const box = rasterBox(job.node, localMs, job.scene.durationMs, textHeight);
-			let mask: GsapRasterMask | null = null;
+			let mask: EditableRasterMask | null = null;
 			if (job.unsupported.reasons.includes('mask')) {
 				const at = maskAt(job.scene, job.node, localMs, textHeight);
 				if (at === null) return null;
@@ -369,7 +370,7 @@ export async function exportGsapProject(doc: CFDocument, options: GsapExportOpti
 
 		// The composition.
 		const audio = audioElements(prepared.document, prepared.pathOf);
-		const built = await buildGsapComposition({
+		const built = await buildEditableComposition({
 			doc: resolved,
 			fps,
 			pathOf: prepared.pathOf,

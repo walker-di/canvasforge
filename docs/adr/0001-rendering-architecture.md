@@ -103,7 +103,7 @@ Supporting decisions:
    ```
 
    We do **not** implement a custom `FrameAdapter` (`init` / `seekFrame` / `destroy`): that interface is experimental and a page has no way to register one, while frame sources are the documented hook. Audio clips and unmuted video nodes are emitted as media elements with HyperFrames timing attributes so that FFmpeg mixes them. Elements carry `class="clip"`; `data-track-index` is display-only, and paint order is set with CSS `z-index`.
-2. **Mode 2 — editable (HTML + CSS + GSAP).** The supported subset is compiled to DOM with one paused GSAP timeline registered in `window.__timelines[id]`, so the result can be edited in HyperFrames Studio, handled by agents and embedded with the HyperFrames player. Nodes outside the subset (3D, procedural, chroma key, masks other than rectangle or ellipse) become pre-rendered clips when the caller supplies a rasteriser; otherwise the export fails and lists the offending node ids.
+2. **Mode 2 — editable (HTML + CSS + GSAP).** The supported subset is compiled to DOM with one paused GSAP timeline registered in `window.__timelines[id]`, so the result can be edited in HyperFrames Studio, handled by agents (amended 2026-12-03, CF-402: the owner chose a licence-free runtime, so mode 2 animates with paused Web Animations, which HyperFrames seeks natively, and loads no GSAP) and embedded with the HyperFrames player. Nodes outside the subset (3D, procedural, chroma key, masks other than rectangle or ellipse) become pre-rendered clips when the caller supplies a rasteriser; otherwise the export fails and lists the offending node ids.
 
 **Determinism contract for the runtime:**
 

@@ -7,9 +7,8 @@
 // on stdout.
 //
 // Usage: node hyperframes-fixtures.mjs <project dir> <fps>
-// Mode 2 projects load GSAP from the pinned CDN URL; the test sets HYPERFRAMES_GSAP_VENDOR_DIR to a copy of the
-// repository's installed gsap package, so the producer reads it from disk (the container has no network, so a
-// missing copy cannot fall back to downloading it).
+// Neither mode loads a third-party script (mode 2's motion is Web Animations, which the producer seeks natively),
+// so the container needs no network and no vendored library.
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';

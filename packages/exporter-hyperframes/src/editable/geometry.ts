@@ -25,11 +25,11 @@ import {
  * 1.39 x strength. Same calibration as exporter-svg's
  * `BLUR_SIGMA_PER_STRENGTH` (measured there against the renderer).
  */
-export const GSAP_BLUR_SIGMA_PER_STRENGTH = 1.39;
+export const EDITABLE_BLUR_SIGMA_PER_STRENGTH = 1.39;
 /** Drop shadow spread per unit of `blur` (pixi-filters' Kawase blur), as exporter-svg's `DROP_SHADOW_SIGMA_PER_BLUR`. */
-export const GSAP_DROP_SHADOW_SIGMA_PER_BLUR = 1.33;
+export const EDITABLE_DROP_SHADOW_SIGMA_PER_BLUR = 1.33;
 /** Constant part of a blurred drop shadow's spread, px (exporter-svg's `DROP_SHADOW_SIGMA_BASE_PX`). */
-export const GSAP_DROP_SHADOW_SIGMA_BASE_PX = 1;
+export const EDITABLE_DROP_SHADOW_SIGMA_BASE_PX = 1;
 
 /** Text box height of a text node (its layout height when `autoHeight`). */
 export type TextHeight = (node: TextNode) => number;
@@ -80,9 +80,9 @@ export function filterPad(filters: readonly Filter[], localMs: number): number {
 	let pad = 0;
 	for (const filter of filters) {
 		if (isNeutralFilter(filter)) continue;
-		if (filter.type === 'blur') pad += 3 * Math.max(0, sampleNumber(filter.strength, localMs)) * GSAP_BLUR_SIGMA_PER_STRENGTH;
+		if (filter.type === 'blur') pad += 3 * Math.max(0, sampleNumber(filter.strength, localMs)) * EDITABLE_BLUR_SIGMA_PER_STRENGTH;
 		else if (filter.type === 'drop_shadow') {
-			pad += 3 * Math.max(0, filter.blur) * GSAP_DROP_SHADOW_SIGMA_PER_BLUR + GSAP_DROP_SHADOW_SIGMA_BASE_PX * 3 + Math.max(Math.abs(filter.offsetX), Math.abs(filter.offsetY));
+			pad += 3 * Math.max(0, filter.blur) * EDITABLE_DROP_SHADOW_SIGMA_PER_BLUR + EDITABLE_DROP_SHADOW_SIGMA_BASE_PX * 3 + Math.max(Math.abs(filter.offsetX), Math.abs(filter.offsetY));
 		}
 	}
 	return pad > 0 ? pad + 2 : 0;

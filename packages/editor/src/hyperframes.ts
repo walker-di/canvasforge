@@ -2,25 +2,43 @@
 // module. Only types are imported statically, so an editor that never exports to HyperFrames never
 // downloads the exporter or its runtime bundles (plan D17).
 import { findNode, type CFDocument, type GroupNode, type Node, type Scene } from '@canvasforge/core';
-import type { GsapRasterMask, exportFrameSourceProject, exportGsapProject, planGsapExport, toZip } from '@canvasforge/exporter-hyperframes';
+import type { EditableRasterMask, exportEditableProject, exportFrameSourceProject, planEditableExport, toZip } from '@canvasforge/exporter-hyperframes';
 
-export type { GsapBlendIsolation, GsapExportPlan, GsapTransitionFallback, GsapUnsupportedNode, GsapUnsupportedReason, HyperFramesExportWarning } from '@canvasforge/exporter-hyperframes';
+export type {
+	EditableBlendIsolation,
+	EditableExportPlan,
+	EditableTransitionFallback,
+	EditableUnsupportedNode,
+	EditableUnsupportedReason,
+	GsapBlendIsolation,
+	GsapExportPlan,
+	GsapTransitionFallback,
+	GsapUnsupportedNode,
+	GsapUnsupportedReason,
+	HyperFramesExportWarning
+} from '@canvasforge/exporter-hyperframes';
 
 /** What the editor uses of `@canvasforge/exporter-hyperframes`. */
 export interface HyperFramesModule {
 	exportFrameSourceProject: typeof exportFrameSourceProject;
 	toZip: typeof toZip;
-	/** Mode 2 (CF-402); needed by `mode: 'gsap'` only. */
-	exportGsapProject?: typeof exportGsapProject;
+	/** Mode 2 (CF-402); needed by `mode: 'editable'` only. */
+	exportEditableProject?: typeof exportEditableProject;
 	/** Mode 2 (CF-402); needed by `export.planHyperframes` only. */
-	planGsapExport?: typeof planGsapExport;
+	planEditableExport?: typeof planEditableExport;
+	/** @deprecated The former name of {@link HyperFramesModule.exportEditableProject}; used when that one is missing. */
+	exportGsapProject?: typeof exportEditableProject;
+	/** @deprecated The former name of {@link HyperFramesModule.planEditableExport}; used when that one is missing. */
+	planGsapExport?: typeof planEditableExport;
 }
 
 /** The two HyperFrames export modes (plan section 2.9). */
 export type HyperFramesExportMode =
 	/** Mode 1 (CF-401, default): "exact" — the CanvasForge runtime draws every frame into a canvas. */
 	| 'frame-source'
-	/** Mode 2 (CF-402): "editable" — positioned HTML / SVG and one GSAP timeline; unsupported nodes become PNG rasters. */
+	/** Mode 2 (CF-402): "editable" — positioned HTML / SVG animated by Web Animations; unsupported nodes become PNG rasters. */
+	| 'editable'
+	/** @deprecated The former name of `'editable'` (mode 2 no longer uses GSAP); accepted for one release. */
 	| 'gsap';
 
 /** Loads {@link HyperFramesModule}, e.g. `() => import('@canvasforge/exporter-hyperframes')` (the default). */
@@ -55,7 +73,7 @@ export const MASKED_RASTER_GROUP_ID = 'cf-hyperframes-masked-raster';
  * masked by it. Rasterising the group over the same box gives the node's
  * content clipped as on the stage.
  */
-export function maskedRasterDocument(doc: CFDocument, sceneId: string, nodeId: string, mask: GsapRasterMask): { doc: CFDocument; nodeId: string } {
+export function maskedRasterDocument(doc: CFDocument, sceneId: string, nodeId: string, mask: EditableRasterMask): { doc: CFDocument; nodeId: string } {
 	const found = findNode(doc, nodeId);
 	const scene = doc.scenes.find((candidate) => candidate.id === sceneId);
 	if (!found || !scene) return { doc, nodeId };

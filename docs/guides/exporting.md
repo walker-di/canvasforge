@@ -12,7 +12,7 @@ Every export is a projection of the same document, sampled with the same core fu
 | SVG | browser, Node, Workers | `@canvasforge/exporter-svg` `toSVG` / `toSVGDetailed`; pure and deterministic |
 | PDF | browser, Node | `@canvasforge/exporter-pdf` `toPDF`: one vector page per scene at its poster time |
 | MP4 / WebM | browser | `editor.export.video` through `@canvasforge/video` (WebCodecs and mediabunny), frame-exact, sound mixed in |
-| HyperFrames | browser, Node | `@canvasforge/exporter-hyperframes`: mode 1 (exact, a canvas frame source) or mode 2 (editable HTML + GSAP) |
+| HyperFrames | browser, Node | `@canvasforge/exporter-hyperframes`: mode 1 (exact, a canvas frame source) or mode 2 (editable HTML + Web Animations) |
 | `.cfz` | anywhere | core `packBundle` / `unpackBundle`: the document and every asset in one zip |
 | Video, stills, SVG, PDF on a server | Node 22, Docker | `@canvasforge/render-server` ([Self-hosting the render server](./self-hosting-render-server.md)) |
 
@@ -54,7 +54,7 @@ export async function exportAll(editor: Editor): Promise<Record<string, Blob | s
 - **SVG** keeps shapes, paths, text (as glyph outlines or `<text>`) and gradients as vectors. What SVG cannot express (filters, video frames, 3D, procedural nodes) is drawn by a node rasterizer or replaced by a labelled placeholder; `warnings` lists each one.
 - **PDF** pages are vector where SVG is; filters and other raster parts are drawn as images at `dpi`. Fonts without outlines (WOFF2) are listed in `skippedFonts`.
 - **Video** renders every frame at `round(k * 1000 / fps)` through the exact media mode and encodes it with WebCodecs. Sound is the whole document mixed at 48 kHz and brought to -14 LUFS (`loudness: false` keeps the mix level). The guide layers are never drawn.
-- **HyperFrames** `mode: 'frame-source'` (default) exports a project whose canvas is drawn by the CanvasForge runtime, so it matches the editor exactly; `mode: 'gsap'` exports positioned HTML and SVG animated by one GSAP timeline that can be edited by hand, with PNG rasters for what HTML cannot express.
+- **HyperFrames** `mode: 'frame-source'` (default) exports a project whose canvas is drawn by the CanvasForge runtime, so it matches the editor exactly; `mode: 'editable'` exports positioned HTML and SVG animated by paused Web Animations (one keyframe table, which HyperFrames seeks natively; no third-party script) that can be edited by hand, with PNG rasters for what HTML cannot express. `'gsap'` is a deprecated alias of `'editable'` for one release, as are `exportGsapProject` / `planGsapExport` of `exportEditableProject` / `planEditableExport`.
 
 ## Templates in exports
 

@@ -150,7 +150,7 @@ import type { Model3dBridgeApi, Model3dInfo, Model3dWarning } from '@canvasforge
 import {
 	loadHyperFramesModule,
 	maskedRasterDocument,
-	type GsapExportPlan,
+	type EditableExportPlan,
 	type HyperFramesExportMode,
 	type HyperFramesExportProgress,
 	type HyperFramesExportWarning,
@@ -550,8 +550,9 @@ export interface PdfExportOutput {
 export interface HyperFramesExportOptions {
 	/**
 	 * `'frame-source'` (default, mode 1 "exact"): the CanvasForge runtime draws
-	 * every frame. `'gsap'` (mode 2 "editable"): positioned HTML / SVG and one
-	 * GSAP timeline, no runtime; nodes it cannot express (3D, procedural,
+	 * every frame. `'editable'` (mode 2): positioned HTML / SVG animated by Web
+	 * Animations, no runtime and no third-party script; `'gsap'` is its
+	 * deprecated former name. Nodes it cannot express (3D, procedural,
 	 * chroma key, some masks: see {@link EditorExport.planHyperframes}) are
 	 * drawn by the editor's node rasterizer as PNGs (one per output frame when
 	 * their content moves).
@@ -701,8 +702,8 @@ export interface EditorExport {
 	 * (a stage drag is cancelled first); the stage and playback are not
 	 * touched. Loads the exporter on first use.
 	 * @throws (rejects) Error with `code` `'unsupported'` when the export is off or the exporter cannot be loaded;
-	 * With `mode: 'gsap'` (CF-402) the project is the editable composition
-	 * instead: `index.html` (HTML / SVG + one paused GSAP timeline) and the
+	 * With `mode: 'editable'` (CF-402) the project is the editable composition
+	 * instead: `index.html` (HTML / SVG + paused Web Animations) and the
 	 * files it references; nodes it cannot express are drawn by the editor's
 	 * node rasterizer (renderer-pixi `createNodeRasterizer`, 1 device px per
 	 * node px, video frames and 3D models included) as PNGs: one when the
@@ -713,13 +714,13 @@ export interface EditorExport {
 	 */
 	hyperframes(options?: HyperFramesExportOptions): Promise<Blob>;
 	/**
-	 * What the editable HyperFrames export (`mode: 'gsap'`) draws from rasters
+	 * What the editable HyperFrames export (`mode: 'editable'`) draws from rasters
 	 * and which transitions it draws as crossfades, for the current document
 	 * (template values as {@link HyperFramesExportOptions.variables}). Loads
 	 * the exporter on first use.
-	 * @throws (rejects) Error with `code` `'unsupported'` when the export is off or the exporter has no `planGsapExport`.
+	 * @throws (rejects) Error with `code` `'unsupported'` when the export is off or the exporter has no `planEditableExport`.
 	 */
-	planHyperframes(options?: { variables?: TemplateValues | null }): Promise<GsapExportPlan>;
+	planHyperframes(options?: { variables?: TemplateValues | null }): Promise<EditableExportPlan>;
 }
 
 /** Scene-strip commands. Each edits the document through one store transaction labelled by core. */
@@ -3094,8 +3095,10 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			const snapshot = store.get();
 			// Explicit values were checked strictly by exportValues; preview values apply leniently, as on the stage.
 			const document = values === null ? snapshot : resolveTemplate(snapshot, values);
-			const mode = opts.mode ?? 'frame-source';
-			if (mode !== 'frame-source' && mode !== 'gsap') throw Object.assign(new Error(`export.hyperframes: unknown mode ${JSON.stringify(mode)}`), { code: 'invalid' });
+			const requested = opts.mode ?? 'frame-source';
+			// 'gsap' is the deprecated name of 'editable'.
+			const mode = requested === 'gsap' ? 'editable' : requested;
+			if (mode !== 'frame-source' && mode !== 'editable') throw Object.assign(new Error(`export.hyperframes: unknown mode ${JSON.stringify(requested)}`), { code: 'invalid' });
 			// The export's own signal: aborted by the caller's signal or by destroy() (the raster phase of mode 2 can be long).
 			const controller = new AbortController();
 			const abort = (reason: unknown): void => controller.abort(reason);
@@ -3127,15 +3130,15 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 						}
 					});
 				} else {
-					const exportGsap = module.exportGsapProject;
-					if (typeof exportGsap !== 'function') throw Object.assign(new Error('export.hyperframes: the module has no exportGsapProject'), { code: 'unsupported' });
+					const exportEditable = module.exportEditableProject ?? module.exportGsapProject;
+					if (typeof exportEditable !== 'function') throw Object.assign(new Error('export.hyperframes: the module has no exportEditableProject'), { code: 'unsupported' });
 					// Unsupported nodes are drawn by a node rasterizer of the editor's own (video frames and 3D models included).
 					const media = documentHasVideo(document) ? await ensureMedia() : undefined;
 					const model3d = documentHasModel3d(document) ? await loadModel3d() : undefined;
 					assertAlive();
 					let rasterizer: NodeRasterizer | undefined;
 					try {
-						project = await exportGsap(document, {
+						project = await exportEditable(document, {
 							...common,
 							measurer,
 							onProgress(progress) {
@@ -3190,8 +3193,9 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			const document = values === null ? snapshot : resolveTemplate(snapshot, values);
 			const module = await hyperframesModule();
 			assertAlive();
-			if (typeof module.planGsapExport !== 'function') throw Object.assign(new Error('export.planHyperframes: the module has no planGsapExport'), { code: 'unsupported' });
-			return module.planGsapExport(document);
+			const plan = module.planEditableExport ?? module.planGsapExport;
+			if (typeof plan !== 'function') throw Object.assign(new Error('export.planHyperframes: the module has no planEditableExport'), { code: 'unsupported' });
+			return plan(document);
 		},
 		async canVideo(format, opts = {}) {
 			assertAlive();

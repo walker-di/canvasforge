@@ -10,7 +10,7 @@ drawn, the result and elements that look different in the PDF), Export video (CF
 a dialog with MP4 / WebM, progress and Cancel, downloading `<title>.mp4` or
 `.webm` of the whole document; see `ExportVideo`), Export HyperFrames (CF-401,
 CF-402, unless the editor's HyperFrames export is off: a dialog with the mode,
-"Exact (canvas)" or "Editable (HTML + GSAP)", listing what Editable draws as
+"Exact (canvas)" or "Editable (HTML + Web Animations)", listing what Editable draws as
 images; see `ExportHyperframes`. It downloads `<title>.zip`, a HyperFrames
 project of the whole document; the status line shows its progress and says
 why it failed), then Group, Ungroup and Delete for the stage selection, a "Crop"

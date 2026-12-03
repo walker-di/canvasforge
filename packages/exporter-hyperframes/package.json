@@ -1,13 +1,13 @@
 {
   "name": "@canvasforge/exporter-hyperframes",
   "version": "0.0.0",
-  "description": "CanvasForge HyperFrames export: an exact project that renders a document through window.__hyperframes.registerFrameSource (mode 1), or an editable HTML + GSAP composition (mode 2).",
+  "description": "CanvasForge HyperFrames export: an exact project that renders a document through window.__hyperframes.registerFrameSource (mode 1), or an editable HTML composition animated by Web Animations (mode 2).",
   "keywords": [
     "canvasforge",
     "canvas",
     "hyperframes",
     "export",
-    "gsap",
+    "web-animations",
     "video-rendering"
   ],
   "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/exporter-hyperframes#readme",
@@ -67,7 +67,6 @@
     "@hyperframes/core": "0.9.107",
     "@types/three": "0.187.0",
     "fflate": "^0.8.3",
-    "gsap": "3.15.0",
     "hyperframes": "0.9.107",
     "mediabunny": "^1.61.4",
     "pixi.js": "^8.23.0",
