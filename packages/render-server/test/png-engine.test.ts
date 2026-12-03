@@ -4,7 +4,7 @@
 // Docker job (packages/render-server/test/docker).
 import { readFile, rm } from 'node:fs/promises';
 import { afterAll, describe, expect, it } from 'vitest';
-import { renderBundle } from '../src/index.js';
+import { COMPILE_ON_CALLING_THREAD, hyperframesEngine, renderBundle, type EnginePerf } from '../src/index.js';
 import { fixtureBundle, list, tempDir } from './helpers.js';
 import { decodePng, pixel } from './png.js';
 
@@ -36,6 +36,37 @@ describe('PNG via the HyperFrames producer (RF-12)', () => {
 		// The default time of s2 is its poster frame (the bar chart grown), which differs from its first frame.
 		const poster = decodePng(new Uint8Array(await readFile((await renderBundle({ bundle, output: { kind: 'image', format: 'png', sceneId: 's2' }, workDir: dir })).path)));
 		expect(pixel(poster, 5, 5)).toEqual([0x0f, 0x76, 0x6e, 255]);
+		expect((await list(dir)).filter((name) => name.startsWith('.'))).toEqual([]);
+	});
+
+	it('reuses one warm browser across stills, compiles on the calling thread, and draws the same bytes as a cold render', { timeout: 180_000 }, async () => {
+		const dir = await tempDir();
+		dirs.push(dir);
+		const { bundle } = await fixtureBundle('2d');
+		const output = { kind: 'image', format: 'png', sceneId: 's1', atMs: 700 } as const;
+		const cold = await readFile((await renderBundle({ bundle, output, workDir: dir })).path);
+		// renderBundle's default engine set the producer's compile switch (unless the host set it first).
+		if (process.env.HF_COMPILE_WORKER_ENTRY !== COMPILE_ON_CALLING_THREAD) console.warn(`HF_COMPILE_WORKER_ENTRY is set by the host: ${process.env.HF_COMPILE_WORKER_ENTRY}`);
+		const perfs: EnginePerf[] = [];
+		const engine = hyperframesEngine({ warmBrowserMs: 60_000, onPerf: (perf) => perfs.push(perf) });
+		try {
+			for (let i = 0; i < 3; i++) {
+				const warm = await renderBundle({ bundle, output, workDir: dir, engine });
+				expect(Buffer.compare(await readFile(warm.path), cold), `warm still ${i} differs from the cold one`).toBe(0);
+			}
+			// Another size gets its own warm browser (the first is released).
+			const { bundle: small } = await fixtureBundle('2d', (doc) => ({ ...doc, width: 320, height: 180 }));
+			await renderBundle({ bundle: small, output, workDir: dir, engine });
+		} finally {
+			await engine.close?.();
+		}
+		expect(perfs.map((perf) => [perf.kind, perf.warmBrowser])).toEqual([
+			['frame', 'hit'],
+			['frame', 'hit'],
+			['frame', 'hit'],
+			['frame', 'hit']
+		]);
+		for (const perf of perfs) expect(perf.stages.captureMs).toBeGreaterThan(0);
 		expect((await list(dir)).filter((name) => name.startsWith('.'))).toEqual([]);
 	});
 });

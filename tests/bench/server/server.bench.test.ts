@@ -2,13 +2,15 @@
 // CI's stress workflow or a local `dist/server.js` (see target.ts):
 //
 // - KPI still: a 1080p PNG (the Studio demo cover at 1920 x 1080), one cold and five warm renders, timed
-//   in process with `renderBundle` (the bundle bytes to the written file: "JSON parse to final buffer")
-//   when this machine has the producer's headless shell, and end to end over HTTP (POST to downloaded
-//   output). Target < 500 ms warm, reported: one-frame renders start a fresh Chrome in the producer.
+//   in process with `renderBundle` and a warm engine (`hyperframesEngine({ warmBrowserMs })`, the bundle
+//   bytes to the written file: "JSON parse to final buffer") when this machine has the producer's headless
+//   shell, and end to end over HTTP (POST to downloaded output; the server keeps its browser warm). Target
+//   < 500 ms warm, reported, with where the time went (the server's `perf` log lines, LOG_RENDER_PERF=1).
 // - KPI video factor: the first 10 s of the Studio demo at 1920 x 1080 and 30 fps to MP4 (H.264 + AAC),
 //   render seconds over 10 s. Target < 4x real time on CPU, reported.
 // - Stress: 50 sequential jobs in one server (stills, SVG, PDF, JPEG, MP4, WebM and a cancelled render
-//   every tenth job). Hard gates: no Chrome / FFmpeg child or zombie left after any job, no temp folder
+//   every tenth job). Hard gates: no Chrome (but the server's one warm browser) / FFmpeg child or zombie left
+//   after any job and no Chrome at all once the warm browser's idle time passed, no temp folder
 //   left in the work folder, the server's JS heap after a forced GC (jobs 41-50 vs 11-20 means) at most
 //   4 % higher, and container RSS (window medians) within a loose 25 % band. External and ArrayBuffer
 //   memory after GC are recorded.
@@ -17,7 +19,7 @@ import { existsSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { renderBundle, type JobInfo } from '@canvasforge/render-server';
+import { hyperframesEngine, renderBundle, type EnginePerf, type JobInfo } from '@canvasforge/render-server';
 import { fixtureBundle, outlinable2dBundle } from '../../../packages/render-server/test/helpers.js';
 import { OUT } from '../paths.js';
 import {
@@ -36,7 +38,7 @@ import {
 import { onlyScenes } from '../scenes.js';
 import { still1080Bundle, video1080Bundle } from './bundles.js';
 import type { HeapUsage } from './inspector.js';
-import { leftovers, openTarget, settleChildren, type Memory, type Target } from './target.js';
+import { openTarget, parsePerfLines, settleChildren, type JobPerf, type Memory, type Target } from './target.js';
 
 const WARM_STILLS = 5;
 /**
@@ -109,6 +111,29 @@ async function httpJob(bundle: Uint8Array, output: unknown, intervalMs = 25): Pr
 	return { ms: performance.now() - started, job, bytes };
 }
 
+const ms = (value: number | undefined): string => (value === undefined ? '?' : `${Math.round(value)}`);
+
+/** Medians of renderBundle's steps and the producer's main stages over `perfs`, as one line. */
+function perfNote(perfs: readonly JobPerf[]): string {
+	if (perfs.length === 0) return 'no perf lines in the server log';
+	const med = (pick: (perf: JobPerf) => number | undefined): number | undefined => {
+		const values = perfs.map(pick).filter((value): value is number => value !== undefined);
+		return values.length === 0 ? undefined : median(values);
+	};
+	const steps = [...new Set(perfs.flatMap((perf) => Object.keys(perf.steps)))].map((step) => `${step} ${ms(med((perf) => perf.steps[step]))}`);
+	const stages = ['compileMs', 'videoExtractMs', 'audioProcessMs', 'captureMs', 'encodeMs', 'assembleMs'].filter((stage) => perfs.some((perf) => perf.engine?.stages[stage] !== undefined)).map((stage) => `${stage.replace(/Ms$/u, '')} ${ms(med((perf) => perf.engine?.stages[stage]))}`);
+	const workers = med((perf) => perf.engine?.workers);
+	const warm = perfs.filter((perf) => perf.engine?.warmBrowser !== undefined);
+	const hits = warm.filter((perf) => perf.engine?.warmBrowser === 'hit').length;
+	return [
+		`steps (ms, median of ${perfs.length}): ${steps.join(', ')}`,
+		stages.length > 0 ? `producer stages (ms): ${stages.join(', ')}${workers !== undefined ? `, ${workers} capture worker(s)` : ''}` : '',
+		warm.length > 0 ? `warm browser reused ${hits}/${warm.length}` : ''
+	]
+		.filter((part) => part !== '')
+		.join('; ');
+}
+
 /** The producer's headless shell cached by `hyperframes browser ensure` (needed for an in-process still). */
 function headlessShellCached(): boolean {
 	if (process.env.PRODUCER_HEADLESS_SHELL_PATH) return existsSync(process.env.PRODUCER_HEADLESS_SHELL_PATH);
@@ -126,17 +151,25 @@ describe('render-server KPI benches (CF-505)', () => {
 			const workDir = await mkdtemp(join(tmpdir(), 'cf-bench-still-'));
 			dirs.push(workDir);
 			const times: number[] = [];
+			const perfs: EnginePerf[] = [];
+			// How a long-lived host renders stills: one engine that keeps its browser warm between them.
+			const engine = hyperframesEngine({ warmBrowserMs: 60_000, onPerf: (perf) => perfs.push(perf) });
 			for (let i = 0; i <= WARM_STILLS; i++) {
 				const started = performance.now();
-				const result = await renderBundle({ bundle, output, workDir });
+				const result = await renderBundle({ bundle, output, workDir, engine });
 				times.push(performance.now() - started);
 				const png = await readFile(result.path);
 				expect(png.readUInt32BE(16), 'PNG width').toBe(1920);
 				expect(png.readUInt32BE(20), 'PNG height').toBe(1080);
 				await rm(result.path, { force: true });
 			}
+			await engine.close?.();
 			series['inProcessMs'] = times.map(Math.round);
 			const warm = median(times.slice(1));
+			const warmPerfs = perfs.slice(1);
+			notes.push(
+				`In process, warm stills (producer, medians): ${perfNote(warmPerfs.map((perf) => ({ output: 'image/png', ms: perf.elapsedMs, steps: {}, engine: perf })))}.`
+			);
 			metrics.push(
 				metric({
 					id: 'still-in-process',
@@ -154,10 +187,12 @@ describe('render-server KPI benches (CF-505)', () => {
 		}
 		const http: number[] = [];
 		const server: number[] = [];
+		const ids: string[] = [];
 		for (let i = 0; i <= WARM_STILLS; i++) {
-			const { ms, job, bytes } = await httpJob(bundle, output);
+			const { ms: elapsed, job, bytes } = await httpJob(bundle, output);
+			ids.push(job.id);
 			expect([new DataView(bytes.buffer).getUint32(16), new DataView(bytes.buffer).getUint32(20)]).toEqual([1920, 1080]);
-			http.push(ms);
+			http.push(elapsed);
 			server.push((job.seconds ?? 0) * 1000);
 		}
 		series['httpMs'] = http.map(Math.round);
@@ -174,8 +209,10 @@ describe('render-server KPI benches (CF-505)', () => {
 				note: `median of ${WARM_STILLS} after a cold ${Math.round(http[0]!)} ms; server-side job time ${median(server.slice(1)).toFixed(0)} ms (0.1 s resolution)`
 			})
 		);
+		const logged = parsePerfLines(await target.logs());
 		notes.push(
-			'Each still is a one-frame render by the HyperFrames producer, which launches a fresh chrome-headless-shell per job: the warm number is dominated by browser start and page load, not drawing. A pooled warm browser needs a producer hook HyperFrames 0.9.107 does not have.',
+			`Over HTTP, warm stills: ${perfNote(ids.slice(1).flatMap((id) => logged.get(id) ?? []))}.`,
+			'Each still is a one-frame png-sequence render by the HyperFrames producer: a fresh page loads the exported project, the CanvasForge runtime draws the frame with WebGL on SwiftShader (no GPU), and the page is captured. The engine keeps one browser warm between stills (a lease on the producer\'s browser pool) and has the producer compile on the calling thread (no worker thread per render); what is left is the page and the software-rasterised first draw.',
 			'The SVG fast path (svg-fast-path record) is the hard gate for server stills (plan 2.14).'
 		);
 		await write({ bench: 'server-still', title: 'Server 1080p still (warm)', environment: environment(), metrics, series, notes, recordedAt: new Date().toISOString() });
@@ -184,6 +221,7 @@ describe('render-server KPI benches (CF-505)', () => {
 
 	it('the video render factor of a 10 s 1080p30 clip', async () => {
 		const metrics: Metric[] = [];
+		const videoNotes: string[] = [];
 		if (!target.ffmpeg) {
 			// Only on a development machine without a working FFmpeg; the container always has one.
 			expect(target.mode).toBe('local');
@@ -195,6 +233,8 @@ describe('render-server KPI benches (CF-505)', () => {
 			const { ms, job, bytes } = await httpJob(bundle, { kind: 'video', format: 'mp4', quality: 'standard' }, 250);
 			expect(bytes.length).toBeGreaterThan(10_000);
 			const seconds = job.seconds ?? ms / 1000;
+			const perf = parsePerfLines(await target.logs()).get(job.id);
+			videoNotes.push(`Where the time went: ${perfNote(perf ? [perf] : [])}.`);
 			metrics.push(
 				metric({
 					id: 'video-factor',
@@ -213,7 +253,7 @@ describe('render-server KPI benches (CF-505)', () => {
 			title: 'Server video render factor (10 s, 1080p30)',
 			environment: environment({ clip: 'first 10 s of the Studio demo at 1920 x 1080, 30 fps, quality standard' }),
 			metrics,
-			notes: ['The GitHub runner (4 vCPU, no GPU) stands in for the Cloudflare standard-4 instance (4 vCPU) of plan D12; spike S4 measures the real instance.'],
+			notes: [...videoNotes, 'The GitHub runner (4 vCPU, no GPU) stands in for the Cloudflare standard-4 instance (4 vCPU) of plan D12; spike S4 measures the real instance.'],
 			recordedAt: new Date().toISOString()
 		});
 		console.info(`video factor: ${metrics[0]!.value === null ? metrics[0]!.note : `${metrics[0]!.value.toFixed(2)}x (${metrics[0]!.note})`}`);
@@ -287,9 +327,10 @@ describe('render-server stress (CF-505)', () => {
 		const serverFlat = flatness(serverRss, WARMUP_WINDOW, FINAL_WINDOW, RSS_TOLERANCE, 'band');
 		const windows = `jobs ${FINAL_WINDOW.from}-${FINAL_WINDOW.to} vs ${WARMUP_WINDOW.from}-${WARMUP_WINDOW.to}`;
 		const round = (value: number): number => Math.round(value * 100) / 100;
-		const final = leftovers(await target.processes());
+		// The server's warm browser (WARM_BROWSER_MS, 30 s by default) must go once its idle time has passed.
+		const final = await settleChildren(target, 60_000, { allowWarmBrowser: false });
 		const metrics: Metric[] = [
-			{ id: 'leftovers', label: 'Jobs leaving Chrome / FFmpeg children or zombies', value: problems.filter((problem) => problem.includes('left')).length, unit: '', target: '0', gate: 'hard', pass: !problems.some((problem) => problem.includes('left')) && final.length === 0 },
+			{ id: 'leftovers', label: 'Jobs leaving Chrome (beyond the warm browser) / FFmpeg children or zombies; any Chrome after the warm idle time', value: problems.filter((problem) => problem.includes('left')).length, unit: '', target: '0', gate: 'hard', pass: !problems.some((problem) => problem.includes('left')) && final.length === 0 },
 			{ id: 'temp-folders', label: 'Jobs leaving temp folders or stale outputs', value: problems.filter((problem) => problem.includes('work folder')).length, unit: '', target: '0', gate: 'hard', pass: !problems.some((problem) => problem.includes('work folder')) },
 			{
 				id: 'heap-after-gc',

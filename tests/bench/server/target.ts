@@ -20,6 +20,7 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { renderLeftovers } from '../../../packages/render-server/test/processes.js';
 import { ROOT } from '../paths.js';
 import { CONTAINER_INSPECT_PORT, GC_SCRIPT, inspectorUrl, parseHeapUsage, type HeapUsage } from './inspector.js';
 
@@ -62,20 +63,26 @@ export interface Target {
 	tmpEntries(): Promise<string[] | null>;
 	/** Whether this target has a working FFmpeg (the container always does). */
 	ffmpeg: boolean;
+	/** The server's log so far (stdout and stderr): its `perf` lines (`LOG_RENDER_PERF=1`) say where each job's time went. */
+	logs(): Promise<string>;
 	describe(): Record<string, string>;
 	close(): Promise<void>;
 }
 
-/** Render children (Chrome and helpers, FFmpeg, FFprobe) or zombies among `procs`. */
-export function leftovers(procs: readonly Proc[]): Proc[] {
-	return procs.filter((proc) => proc.state.startsWith('Z') || /chrome|headless|ffmpeg|ffprobe/iu.test(proc.comm));
+/**
+ * Render children a finished job must not leave among `procs`: FFmpeg / FFprobe, zombies, and Chrome other than
+ * the server's one warm browser (`WARM_BROWSER_MS`; `allowWarmBrowser` false counts every Chrome process).
+ * The rule is the Docker integration tests' (packages/render-server/test/processes.ts).
+ */
+export function leftovers(procs: readonly Proc[], options: { allowWarmBrowser?: boolean } = {}): Proc[] {
+	return renderLeftovers(procs, options);
 }
 
 /** Poll until no render child or zombie is left (up to `waitMs`); returns what is left. */
-export async function settleChildren(target: Target, waitMs = 10_000): Promise<Proc[]> {
+export async function settleChildren(target: Target, waitMs = 10_000, options: { allowWarmBrowser?: boolean } = {}): Promise<Proc[]> {
 	const deadline = Date.now() + waitMs;
 	for (;;) {
-		const left = leftovers(await target.processes());
+		const left = leftovers(await target.processes(), options);
 		if (left.length === 0 || Date.now() >= deadline) return left;
 		await new Promise((resolve) => setTimeout(resolve, 250));
 	}
@@ -119,6 +126,10 @@ function containerTarget(url: string, token: string, container: string, workDir:
 		async tmpEntries() {
 			const { stdout } = await run('docker', ['exec', container, 'node', '-e', `process.stdout.write(JSON.stringify(require('fs').readdirSync('/tmp')))`]);
 			return JSON.parse(stdout) as string[];
+		},
+		async logs() {
+			const { stdout, stderr } = await run('docker', ['logs', container], { maxBuffer: 64 * 1024 * 1024 });
+			return `${stdout}\n${stderr}`;
 		},
 		describe: () => ({ mode: 'container (HTTP)', container, workDir }),
 		async close() {}
@@ -223,12 +234,13 @@ export async function localTarget(options: LocalTargetOptions = {}): Promise<Tar
 		// The inspector on an ephemeral loopback port, for `heap()`; its URL is read from stderr.
 		const spawned: ChildProcess = spawn('node', ['--inspect=127.0.0.1:0', ...nodeArgs, options.script ?? join(ROOT, 'packages/render-server/dist/server.js')], {
 			// TMPDIR: Chrome's profile and the producer's scratch files land in the private folder too.
-			env: { ...process.env, TOKEN: token, PORT: String(port), HOST: '127.0.0.1', WORK_DIR: workDir, TMPDIR: tmp },
+			env: { ...process.env, TOKEN: token, PORT: String(port), HOST: '127.0.0.1', WORK_DIR: workDir, TMPDIR: tmp, LOG_RENDER_PERF: '1' },
 			stdio: ['ignore', 'pipe', 'pipe']
 		});
 		child = spawned;
 		let log = '';
 		let stderr = '';
+		// The whole log is kept (the benches read its perf lines); a few hundred jobs write well under a megabyte.
 		spawned.stdout?.on('data', (chunk: Buffer) => (log += chunk.toString()));
 		spawned.stderr?.on('data', (chunk: Buffer) => {
 			log += chunk.toString();
@@ -272,6 +284,9 @@ export async function localTarget(options: LocalTargetOptions = {}): Promise<Tar
 			async tmpEntries() {
 				return null;
 			},
+			async logs() {
+				return log;
+			},
 			describe: () => ({ mode: 'local dist/server.js', node: process.version, platform: `${process.platform} ${process.arch}`, ffmpeg: ffmpeg ? 'working' : 'not working (video and FFmpeg outputs skipped)' }),
 			close: stop
 		};
@@ -292,4 +307,26 @@ export async function openTarget(): Promise<Target> {
 		return containerTarget(url, token, container, process.env.CF_RENDER_WORK_DIR ?? '/tmp/canvasforge-render');
 	}
 	return localTarget();
+}
+
+/** One job's `perf` line of the server log (`LOG_RENDER_PERF=1`, packages/render-server/src/app.ts). */
+export interface JobPerf {
+	output: string;
+	ms: number;
+	/** Milliseconds per renderBundle step (`unpack`, `transcode`, `export`, `render`, `convert`, ...). */
+	steps: Record<string, number>;
+	engine?: { kind: string; elapsedMs: number; stages: Record<string, number>; workers?: number; totalFrames?: number; captureAvgMs?: number; warmBrowser?: string };
+}
+
+/** The `perf` lines of `log` by job id. */
+export function parsePerfLines(log: string): Map<string, JobPerf> {
+	const out = new Map<string, JobPerf>();
+	for (const match of log.matchAll(/canvasforge render ([0-9a-f-]{36}) perf (\{.*\})$/gmu)) {
+		try {
+			out.set(match[1]!, JSON.parse(match[2]!) as JobPerf);
+		} catch {
+			// a line cut by the log driver
+		}
+	}
+	return out;
 }

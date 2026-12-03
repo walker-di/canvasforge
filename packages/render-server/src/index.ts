@@ -3,5 +3,5 @@ export { renderBundle, type RenderBundleInput, type RenderOutput, type RenderPro
 export { MAX_OPTIONS_BYTES, createServer, safeEqual, type JobInfo, type JobStatus, type RenderServer, type RenderServerOptions } from './app.js';
 export { DEFAULT_RENDER_LIMITS, bundleLimits, renderLimitOf, resolveLimits, type RenderLimits } from './limits.js';
 export { RenderError, type RenderErrorCode, type RenderErrorDetails } from './errors.js';
-export { hyperframesEngine, type EngineFrameJob, type EngineVideoJob, type HyperframesEngineOptions, type RenderEngine } from './engine.js';
+export { COMPILE_ON_CALLING_THREAD, hyperframesEngine, type EngineFrameJob, type EnginePerf, type EngineVideoJob, type HyperframesEngineOptions, type RenderEngine } from './engine.js';
 export { errorDetail, ffmpegBinaries, inputFormatForMime, inputGuardArgs, parseProbe, probeMedia, stillArgs, transcodeArgs, transcodeToWebm, type FfmpegOptions, type InputFormat, type MediaProbe } from './ffmpeg.js';

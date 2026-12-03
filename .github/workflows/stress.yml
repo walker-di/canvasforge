@@ -105,7 +105,7 @@ jobs:
           TOKEN="$(openssl rand -hex 24)"
           echo "::add-mask::$TOKEN"
           echo "CF_RENDER_TOKEN=$TOKEN" >> "$GITHUB_ENV"
-          docker run -d --name cf-render -p 127.0.0.1:8080:8080 -e TOKEN="$TOKEN" canvasforge-render:ci node --inspect=127.0.0.1:9229 dist/server.js
+          docker run -d --name cf-render -p 127.0.0.1:8080:8080 -e TOKEN="$TOKEN" -e LOG_RENDER_PERF=1 canvasforge-render:ci node --inspect=127.0.0.1:9229 dist/server.js
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8080/health; then exit 0; fi
             sleep 1
