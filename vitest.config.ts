@@ -14,6 +14,7 @@ const exporterSvgSource = fileURLToPath(new URL('./packages/exporter-svg/src/ind
 const exporterPdfSource = fileURLToPath(new URL('./packages/exporter-pdf/src/index.ts', import.meta.url));
 const storyboardSource = fileURLToPath(new URL('./packages/storyboard/src/index.ts', import.meta.url));
 const reactSource = fileURLToPath(new URL('./packages/react/src/index.ts', import.meta.url));
+const webmcpSource = fileURLToPath(new URL('./packages/webmcp/src/index.ts', import.meta.url));
 // Tests run against package sources, not the (possibly stale) dist builds.
 const alias = {
 	'@canvasforge/core': coreSource,
@@ -26,7 +27,8 @@ const alias = {
 	'@canvasforge/exporter-svg': exporterSvgSource,
 	'@canvasforge/exporter-pdf': exporterPdfSource,
 	'@canvasforge/storyboard': storyboardSource,
-	'@canvasforge/react': reactSource
+	'@canvasforge/react': reactSource,
+	'@canvasforge/webmcp': webmcpSource
 };
 /**
  * Headless Chromium with software WebGL (SwiftShader), one provider per browser project. `webgpu` also
@@ -78,6 +80,7 @@ export default defineConfig({
 						'packages/exporter-pdf/test/**/*.test.ts',
 						'packages/storyboard/test/**/*.test.ts',
 						'packages/react/test/**/*.test.ts',
+						'packages/webmcp/test/**/*.test.ts',
 						'apps/studio/src/**/*.test.ts',
 						// The Node samples of docs/guides (CF-504); the render-server one runs in that project.
 						'examples/guides/test/**/*.test.ts'
@@ -293,7 +296,7 @@ export default defineConfig({
 				test: {
 					name: 'editor',
 					// examples/guides: the browser samples of docs/guides (CF-504) on the real editor.
-					include: ['packages/editor/test/**/*.browser.test.ts', 'examples/guides/test/**/*.browser.test.ts'],
+					include: ['packages/editor/test/**/*.browser.test.ts', 'packages/webmcp/test/**/*.browser.test.ts', 'examples/guides/test/**/*.browser.test.ts'],
 					testTimeout: browserTestTimeout,
 					maxWorkers: browserMaxWorkers,
 					sequence: { groupOrder: 5 },

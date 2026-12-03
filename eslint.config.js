@@ -80,7 +80,8 @@ export const DEPENDENCY_GRAPH = Object.freeze({
 	editor: { workspace: ['core', 'renderer-pixi', 'interaction', 'video', 'renderer-3d', 'exporter-hyperframes'], node: false },
 	svelte: { workspace: ['editor', 'storyboard'], node: false, externals: ['svelte'], peers: ['svelte'] },
 	react: { workspace: ['editor', 'storyboard'], node: false, externals: ['react', 'react-dom'], peers: ['react', 'react-dom'] },
-	'render-server': { workspace: ['core', 'exporter-svg', 'exporter-pdf', 'exporter-hyperframes'], node: true }
+	'render-server': { workspace: ['core', 'exporter-svg', 'exporter-pdf', 'exporter-hyperframes'], node: true },
+	webmcp: { workspace: ['core', 'editor', 'storyboard'], node: false, externals: [], forbidden: [...RENDERER_PACKAGES, ...DOM_ONLY_PACKAGES] }
 });
 
 /** npm scope shared by every workspace package. */

@@ -291,7 +291,7 @@ describe('DEPENDENCY_GRAPH', () => {
 		for (const rule of Object.values(DEPENDENCY_GRAPH)) for (const dep of rule.workspace) expect(DEPENDENCY_GRAPH[dep]).toBeDefined();
 	});
 
-	test('encodes every package from plan §2.1', () => {
+	test('encodes every package from plan §2.1 and webmcp', () => {
 		expect(Object.keys(DEPENDENCY_GRAPH).sort()).toEqual(
 			[
 				'core',
@@ -306,7 +306,8 @@ describe('DEPENDENCY_GRAPH', () => {
 				'editor',
 				'svelte',
 				'react',
-				'render-server'
+				'render-server',
+				'webmcp'
 			].sort()
 		);
 		expect(DEPENDENCY_GRAPH.core?.workspace).toEqual([]);
@@ -320,6 +321,9 @@ describe('DEPENDENCY_GRAPH', () => {
 		expect(DEPENDENCY_GRAPH.react?.externals).toEqual(['react', 'react-dom']);
 		expect(DEPENDENCY_GRAPH.react?.peers).toEqual(['react', 'react-dom']);
 		expect(DEPENDENCY_GRAPH.react?.workspace).toEqual(['editor', 'storyboard']);
+		expect(DEPENDENCY_GRAPH.webmcp?.workspace).toEqual(['core', 'editor', 'storyboard']);
+		expect(DEPENDENCY_GRAPH.webmcp?.externals).toEqual([]);
+		expect(DEPENDENCY_GRAPH.webmcp?.forbidden).toEqual(DEPENDENCY_GRAPH.core?.forbidden);
 		expect(Object.entries(DEPENDENCY_GRAPH).filter(([, r]) => r.node).map(([k]) => k)).toEqual(['render-server']);
 	});
 
@@ -337,7 +341,11 @@ describe('DEPENDENCY_GRAPH', () => {
 			const workspace = names.filter((name) => DEPENDENCY_GRAPH[name] !== undefined).sort();
 			for (const from of match[1]!.split('/').map((name) => name.trim())) planned.set(from, workspace);
 		}
-		const encoded = Object.fromEntries(Object.entries(DEPENDENCY_GRAPH).map(([name, rule]) => [name, [...rule.workspace].sort()]));
+		const encoded = Object.fromEntries(
+			Object.entries(DEPENDENCY_GRAPH)
+				.filter(([name]) => planned.has(name))
+				.map(([name, rule]) => [name, [...rule.workspace].sort()])
+		);
 		expect(encoded).toEqual(Object.fromEntries([...planned.entries()].sort(([a], [b]) => (a < b ? -1 : 1))));
 	});
 });

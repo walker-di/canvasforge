@@ -160,7 +160,7 @@ describe('every public package (bun pm pack, as the release does)', () => {
 	const out = mkdtempSync(join(tmpdir(), 'canvasforge-pack-test-'));
 	afterAll(() => rmSync(out, { recursive: true, force: true }));
 
-	test('the public packages are the thirteen under packages/, all published (none private)', () => {
+	test('the public packages are the fourteen under packages/, all published (none private)', () => {
 		expect(publicPackages().map((pkg) => pkg.name)).toEqual([
 			'@canvasforge/core',
 			'@canvasforge/editor',
@@ -174,7 +174,8 @@ describe('every public package (bun pm pack, as the release does)', () => {
 			'@canvasforge/renderer-pixi',
 			'@canvasforge/storyboard',
 			'@canvasforge/svelte',
-			'@canvasforge/video'
+			'@canvasforge/video',
+			'@canvasforge/webmcp'
 		]);
 	});
 
@@ -183,10 +184,10 @@ describe('every public package (bun pm pack, as the release does)', () => {
 		expect(report.issues).toEqual([]);
 		// The consumer project really holds the tarballs and only the third-party packages they declare.
 		const consumer = join(out, 'consumer', 'node_modules');
-		expect(readdirSync(join(consumer, '@canvasforge')).sort()).toHaveLength(13);
+		expect(readdirSync(join(consumer, '@canvasforge')).sort()).toHaveLength(14);
 		expect(existsSync(join(consumer, '@types/three'))).toBe(true);
 		expect(existsSync(join(consumer, 'vitest'))).toBe(false);
-		expect(report.packages.length).toBe(13);
+		expect(report.packages.length).toBe(14);
 		for (const pkg of report.packages) expect(pkg.files, pkg.name).toBeGreaterThan(4);
 	}, 120_000);
 });
