@@ -5,6 +5,10 @@ import { parseDocument, type Node } from '@canvasforge/core';
 import { demoDocument } from '../../../apps/studio/src/lib/demo.js';
 import {
 	EXPECTED_BENCHES,
+	FPS_FIRST_FRAME_TIMEOUT_MS,
+	FPS_MAX_WINDOW_MS,
+	FPS_MIN_FRAMES,
+	FPS_WINDOW_MS,
 	FRAME_3D_BUDGET_MS,
 	HEAP_GC_TOLERANCE,
 	HEAP_TOLERANCE,
@@ -13,15 +17,21 @@ import {
 	SERVER_STRESS_JOBS,
 	STILL_TARGET_MS,
 	STRESS_CYCLES,
+	SVG_BEST_OF,
 	SVG_GATE_MS,
+	SVG_WARMUP_ROUNDS,
+	SVG_WARM_RUNS,
 	VIDEO_FACTOR_CPU_TARGET,
+	calibrationWork,
 	failures,
+	fpsWindowDone,
 	flatness,
 	gateFailures,
 	isBenchRecord,
 	lastWindow,
 	mean,
 	median,
+	medianOfBest,
 	metric,
 	missingBenches,
 	percentile,
@@ -30,6 +40,7 @@ import {
 	softwareGl,
 	stillAlive,
 	svgPageMetric,
+	svgSchedule,
 	type BenchRecord
 } from '../results.js';
 import { BENCH_GLB_ASSET, BENCH_IMAGE_ASSET, BENCH_OBJ_ASSET, BENCH_VIDEO_ASSETS, FRAME_3D, S6, S6_NODE_KINDS, firstMs, frame3dDocument, onlyScenes, s6Document, scaledDocument, stressDocument } from '../scenes.js';
@@ -135,11 +146,60 @@ describe('SVG fast-path gate', () => {
 		expect(svgPageMetric({ bench: 'studio-demo', sceneId: 'cover', warm: warm(31), cold: 80 })).toMatchObject({ gate: 'hard', pass: true });
 	});
 
+	it('warms every page before the timed rounds and takes each page once per round, in turn', () => {
+		// Stress run 47121595175: the cover, timed first without a warm-up, fell from 72 to 42 ms over its 10 "warm" runs.
+		expect(SVG_WARMUP_ROUNDS).toBeGreaterThanOrEqual(1);
+		expect(SVG_WARM_RUNS).toBeGreaterThanOrEqual(20);
+		expect(SVG_WARM_RUNS % SVG_BEST_OF).toBe(0);
+		const runs = svgSchedule(3, 1, 2);
+		expect(runs.map((run) => run.page)).toEqual([0, 1, 2, 0, 1, 2, 0, 1, 2]);
+		expect(runs.map((run) => run.timed)).toEqual([false, false, false, true, true, true, true, true, true]);
+		const full = svgSchedule(10, SVG_WARMUP_ROUNDS, SVG_WARM_RUNS);
+		for (let page = 0; page < 10; page++) expect(full.filter((run) => run.timed && run.page === page)).toHaveLength(SVG_WARM_RUNS);
+		// No page gets two runs in a row, so a runner pause spreads over the pages.
+		expect(full.every((run, i) => i === 0 || full[i - 1]!.page !== run.page)).toBe(true);
+	});
+
+	it('gates the median of best-of-3 runs: busy-runner outliers drop out, a slower page shows in full', () => {
+		expect(SVG_BEST_OF).toBe(3);
+		expect(medianOfBest([30, 90, 31, 95, 32, 33, 30, 80], 3)).toBe(31);
+		expect(() => medianOfBest([1, 2], 3)).toThrow(/groups of 3/u);
+		expect(() => medianOfBest([1, 2, 3], 0)).toThrow(RangeError);
+		// Two of every three runs slowed by contention: the page stays at its 30 ms.
+		const busy = Array.from({ length: SVG_WARM_RUNS }, (_, i) => (i % 3 === 0 ? 30 : 30 + 40 + i));
+		expect(svgPageMetric({ bench: 'studio-demo', sceneId: 'cover', warm: busy, cold: 80 })).toMatchObject({ value: 30, pass: true, label: 'SVG page studio-demo/cover (warm: median of 10 best-of-3)' });
+		// A page that got 25 ms slower in every run fails.
+		const slower = busy.map((value) => value + 25);
+		expect(svgPageMetric({ bench: 'studio-demo', sceneId: 'cover', warm: slower, cold: 80 })).toMatchObject({ value: 55, pass: false });
+	});
+
+	it('the calibration workload is deterministic and depends on its size', () => {
+		expect(calibrationWork(1000)).toBe(calibrationWork(1000));
+		expect(calibrationWork(1000)).not.toBe(calibrationWork(1001));
+		expect(calibrationWork()).toBeGreaterThan(0);
+	});
+
 	it('records the 500-node S6 scene without gating it: a slower runner over 50 ms is not a failed job', () => {
 		const s6 = svgPageMetric({ bench: 's6-1080p', sceneId: 's6', warm: warm(52), cold: 90 });
 		expect(s6).toMatchObject({ id: 'svg-s6-1080p/s6', gate: 'report', pass: false });
 		const record: BenchRecord = { bench: 'svg-fast-path', title: 'SVG', environment: {}, metrics: [s6], recordedAt: '2026-12-02T00:00:00.000Z' };
 		expect(failures(record)).toEqual([]);
+	});
+});
+
+describe('editor FPS window', () => {
+	it('closes after the window when it holds enough frames', () => {
+		expect(fpsWindowDone(FPS_MIN_FRAMES, FPS_WINDOW_MS)).toBe(true);
+		expect(fpsWindowDone(30, FPS_WINDOW_MS - 1)).toBe(false);
+	});
+
+	it('runs on while a slow runner has drawn too few frames, up to the longest window', () => {
+		// Stress run 47121595175: two 1080p videos on SwiftShader, no frame finished in the old fixed window.
+		expect(fpsWindowDone(0, FPS_WINDOW_MS)).toBe(false);
+		expect(fpsWindowDone(FPS_MIN_FRAMES - 1, FPS_MAX_WINDOW_MS - 1)).toBe(false);
+		expect(fpsWindowDone(0, FPS_MAX_WINDOW_MS)).toBe(true);
+		expect(FPS_MAX_WINDOW_MS).toBeGreaterThan(FPS_WINDOW_MS);
+		expect(FPS_FIRST_FRAME_TIMEOUT_MS).toBeGreaterThanOrEqual(FPS_MAX_WINDOW_MS);
 	});
 });
 

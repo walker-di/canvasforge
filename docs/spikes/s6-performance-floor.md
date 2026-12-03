@@ -16,13 +16,15 @@ Status: **method and CI bench in place; reference-machine runs open.** Pass or f
 [tests/bench/editor/fps.bench.test.ts](../../tests/bench/editor/fps.bench.test.ts) runs the real editor in Chromium with `resolution: 1`, `zoom: 'fit'` in a 960 x 540 mount, and the real `requestAnimationFrame` clock:
 
 1. Wait until every asset has loaded and both video frames are drawn.
-2. Play for 1 s of warm-up.
-3. Count the playback frames the renderer finished (`renderAt` calls that resolved) over the next 5 s.
+2. Play, and wait for the first playback frame (up to 60 s). Playback hands the videos from WebCodecs decodes to `<video>` elements, and a slow CI runner can take seconds to draw the first such frames.
+3. Play for 1 s of warm-up.
+4. Count the playback frames the renderer finished (`renderAt` calls that resolved) over the next 5 s. When fewer than 3 have finished by then, the window runs on until it holds 3 or reaches 30 s.
 
-FPS is that count over the wall time. The bench also records:
+FPS is that count over the window's wall time. A variant fails only when playback is broken: no first frame in 60 s, or no frame in the 30 s window. The bench also records:
 
 - the frame interval (median and 95th percentile);
 - the main-thread time of `renderAt`;
+- the time from `play()` to the first playback frame;
 - the page's idle `requestAnimationFrame` rate, as the ceiling.
 
 Variants separate the costs: the empty stage, the 500 nodes alone, the two videos alone, and the full S6 scene. The weekly `stress.yml` workflow runs it on ubuntu-latest with SwiftShader and keeps the numbers in the `kpi-report` artefact.

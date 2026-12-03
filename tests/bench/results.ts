@@ -63,6 +63,87 @@ export const RETAINED_EDITORS_MAX = 1;
  */
 export const SVG_GATED_BUNDLES: readonly string[] = ['studio-demo'];
 /**
+ * SVG fast path: untimed rounds over every page before the timed ones, so the gate measures warm code. Without
+ * them the first page timed (the Studio demo cover) carried V8's warm-up: its 10 "warm" runs fell from 72 to
+ * 42 ms in stress run 47121595175 and from 60 to 33 ms in 47015114782.
+ */
+export const SVG_WARMUP_ROUNDS = 3;
+/**
+ * SVG fast path: timed rounds. Each round renders every page once, in turn, so a pause of the shared runner
+ * spreads over all pages instead of landing on one page's consecutive runs.
+ */
+export const SVG_WARM_RUNS = 30;
+/**
+ * SVG fast path: a page's gated value is the median of the best of each {@link SVG_BEST_OF} consecutive
+ * timed runs ({@link medianOfBest}). Contention on a shared runner only ever adds time, so the best of a
+ * few runs drops it; a slower code path is slower in every run, so it still shows in full.
+ */
+export const SVG_BEST_OF = 3;
+
+/**
+ * The median of the minima of consecutive groups of `k` values (a trailing partial group is left out):
+ * a timing statistic that ignores slow outliers from a busy machine (at most `k - 1` in a group) but moves
+ * with a change that slows every run.
+ */
+export function medianOfBest(values: readonly number[], k: number): number {
+	if (!(k >= 1) || !Number.isInteger(k)) throw new RangeError(`medianOfBest: k must be an integer >= 1, got ${k}`);
+	const best: number[] = [];
+	for (let i = 0; i + k <= values.length; i += k) best.push(Math.min(...values.slice(i, i + k)));
+	if (best.length === 0) throw new Error(`medianOfBest of ${values.length} values in groups of ${k}`);
+	return median(best);
+}
+
+/**
+ * The order of the SVG bench's runs: `warmup` untimed rounds, then `rounds` timed ones, each over page
+ * indexes `0..pages-1` in turn.
+ */
+export function svgSchedule(pages: number, warmup: number, rounds: number): { page: number; timed: boolean }[] {
+	const runs: { page: number; timed: boolean }[] = [];
+	for (let round = 0; round < warmup + rounds; round++) for (let page = 0; page < pages; page++) runs.push({ page, timed: round >= warmup });
+	return runs;
+}
+
+/**
+ * A fixed CPU workload like the SVG serialiser's (build markup strings, join them, hash the text), timed
+ * in the SVG bench beside the pages and recorded, not gated: GitHub's runners differ by about 2x, so when
+ * a page is slower, compare this number across the runs before reading it as a regression.
+ * @returns a hash of the text, so the work cannot be optimised away.
+ */
+export function calibrationWork(paths = 40_000): number {
+	const parts: string[] = [];
+	for (let i = 0; i < paths; i++) {
+		const colour = ((Math.imul(i, 2654435761) >>> 8) & 0xffffff).toString(16).padStart(6, '0');
+		parts.push(`<path d="M${i % 97} ${i % 89}L${(i * 7) % 101}.5 ${(i * 13) % 103}Z" fill="#${colour}" opacity="${((i % 10) / 10).toFixed(1)}"/>`);
+	}
+	const text = parts.join('');
+	let hash = 0x811c9dc5;
+	for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+	return hash >>> 0;
+}
+
+/** Editor FPS: the measured window after the warm-up (ms). */
+export const FPS_WINDOW_MS = 5000;
+/**
+ * Editor FPS: frames the window should hold. When fewer have finished after {@link FPS_WINDOW_MS} (a slow
+ * runner: SwiftShader draws the two 1080p videos in 300-800 ms per frame), the window runs on until it
+ * holds them or reaches {@link FPS_MAX_WINDOW_MS}; FPS stays frames over the window's wall time.
+ */
+export const FPS_MIN_FRAMES = 3;
+/** Editor FPS: the longest measured window (ms). No finished frame in it means playback stalled. */
+export const FPS_MAX_WINDOW_MS = 30_000;
+/**
+ * Editor FPS: the longest wait for the first playback frame after `play()` (ms), before the warm-up. Stress
+ * run 47121595175 finished no frame of "two 1080p videos alone" in the old fixed 1 s warm-up plus 5 s window
+ * on a slow runner. No frame in this time means playback is broken.
+ */
+export const FPS_FIRST_FRAME_TIMEOUT_MS = 60_000;
+
+/** Whether the FPS window may close: `elapsed` ms after it opened, holding `frames` finished frames. */
+export function fpsWindowDone(frames: number, elapsed: number): boolean {
+	if (elapsed >= FPS_MAX_WINDOW_MS) return true;
+	return elapsed >= FPS_WINDOW_MS && frames >= FPS_MIN_FRAMES;
+}
+/**
  * Every record a full stress workflow run writes. A bench that crashes before its end writes none, so the
  * report counts a missing expected record as a failed hard gate.
  */
@@ -188,13 +269,13 @@ export function svgPageMetric(input: { bench: string; sceneId: string; warm: rea
 	const gated = SVG_GATED_BUNDLES.includes(input.bench);
 	return metric({
 		id: `svg-${id}`,
-		label: `SVG page ${id} (warm median of ${input.warm.length})`,
-		value: median(input.warm),
+		label: `SVG page ${id} (warm: median of ${Math.floor(input.warm.length / SVG_BEST_OF)} best-of-${SVG_BEST_OF})`,
+		value: medianOfBest(input.warm, SVG_BEST_OF),
 		unit: 'ms',
 		target: `< ${SVG_GATE_MS} ms`,
 		gate: gated ? 'hard' : 'report',
 		limit: SVG_GATE_MS,
-		note: `p95 ${percentile(input.warm, 95).toFixed(1)} ms, cold ${input.cold.toFixed(1)} ms${gated ? '' : '; recorded, not gated (S6 stress scene)'}`
+		note: `median ${median(input.warm).toFixed(1)} ms, p95 ${percentile(input.warm, 95).toFixed(1)} ms of ${input.warm.length} runs, cold ${input.cold.toFixed(1)} ms${gated ? '' : '; recorded, not gated (S6 stress scene)'}`
 	});
 }
 

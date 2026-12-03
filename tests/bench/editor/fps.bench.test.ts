@@ -1,21 +1,23 @@
 // Editor FPS, spike S6 (CF-505, plan sections 1 and 2.14, RNF-01): the S6 scene (500 mixed nodes and two
 // 1080p videos on a 1920 x 1080 stage, docs/spikes/s6-performance-floor.md) played in the real editor with
 // the real requestAnimationFrame clock. FPS = playback frames the renderer finished (`renderAt` calls that
-// resolved) over the wall time of a 5 s window after a 1 s warm-up; also the median and 95th percentile
-// time of one `renderAt`. Three variants separate the costs: the 500 nodes alone, the two videos alone,
+// resolved) over the wall time of a 5 s window (longer when it holds fewer than FPS_MIN_FRAMES frames, up
+// to FPS_MAX_WINDOW_MS) that opens 1 s after the first playback frame; also the median and 95th
+// percentile time of one `renderAt` and the time from `play()` to the first finished frame. A variant
+// fails only when playback is broken (no frame within FPS_FIRST_FRAME_TIMEOUT_MS of `play()`, or none in
+// the longest window), never because the runner is slow. Three variants separate the costs: the 500 nodes alone, the two videos alone,
 // and both (the S6 scene). Recorded, not gated: CI draws with SwiftShader (software WebGL) on a shared
 // runner, not on the reference machines of RNF-01.
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { commands } from 'vitest/browser';
 import { createEditor, createMemoryAssetLoader, createRenderer, type Editor, type Renderer } from '@canvasforge/editor';
-import { FPS_TARGET, median, metric, percentile, recordJson, type BenchRecord, type Metric } from '../results.js';
+import { FPS_FIRST_FRAME_TIMEOUT_MS, FPS_MAX_WINDOW_MS, FPS_TARGET, FPS_WINDOW_MS, fpsWindowDone, median, metric, percentile, recordJson, type BenchRecord, type Metric } from '../results.js';
 import { BENCH_VIDEO_ASSETS, S6, s6Document } from '../scenes.js';
 import { benchAssets, browserInfo, installProbes } from './probes.js';
 
 declare const __CF_BENCH_OUT__: string;
 
 const WARMUP_MS = 1000;
-const WINDOW_MS = 5000;
 const CLIP = { width: S6.width, height: S6.height, frames: 30, fps: 30 };
 
 let table: Record<string, Uint8Array>;
@@ -26,7 +28,7 @@ const series: Record<string, number[]> = {};
 
 beforeAll(async () => {
 	installProbes();
-	environment = { ...browserInfo(), stage: `${S6.width} x ${S6.height} at resolution 1`, window: `${WARMUP_MS} ms warm-up, ${WINDOW_MS} ms measured` };
+	environment = { ...browserInfo(), stage: `${S6.width} x ${S6.height} at resolution 1`, window: `first playback frame, ${WARMUP_MS} ms warm-up, then ${FPS_WINDOW_MS} ms measured (up to ${FPS_MAX_WINDOW_MS} ms until it holds a few frames)` };
 	table = await benchAssets(BENCH_VIDEO_ASSETS.map((id) => ({ id, ...CLIP })));
 });
 
@@ -75,16 +77,27 @@ async function measure(name: string, label: string, nodes: number, videos: 0 | 1
 		},
 		{ timeout: 60_000, interval: 100 }
 	);
+	const played = performance.now();
 	editor.play();
+	// The first playback frame: starting playback hands the videos from WebCodecs decodes to <video>
+	// elements, which a slow runner can take seconds to draw. Only no frame at all is a failure.
+	await vi.waitFor(
+		() => {
+			expect(finishedAt.length, `${name}: no playback frame finished ${FPS_FIRST_FRAME_TIMEOUT_MS} ms after play()`).toBeGreaterThan(0);
+		},
+		{ timeout: FPS_FIRST_FRAME_TIMEOUT_MS, interval: 50 }
+	);
+	const firstFrameMs = (finishedAt[0] as number) - played;
 	await new Promise((resolve) => setTimeout(resolve, WARMUP_MS));
 	const from = performance.now();
 	const first = finishedAt.length;
-	await new Promise((resolve) => setTimeout(resolve, WINDOW_MS));
+	await new Promise((resolve) => setTimeout(resolve, FPS_WINDOW_MS));
+	while (!fpsWindowDone(finishedAt.length - first, performance.now() - from)) await new Promise((resolve) => setTimeout(resolve, 50));
 	const to = performance.now();
 	editor.pause();
 	const window = finishedAt.slice(first).filter((at) => at <= to);
 	const frameMs = durations.slice(first, first + window.length);
-	expect(window.length, `${name}: no playback frame finished in ${WINDOW_MS} ms`).toBeGreaterThan(0);
+	expect(window.length, `${name}: playback stalled: no frame finished in ${Math.round(to - from)} ms after the first one`).toBeGreaterThan(0);
 	const fps = (window.length * 1000) / (to - from);
 	// Frame interval: time between two finished playback renders (what a viewer sees). `renderAt` itself only
 	// submits GL work on the main thread; the GPU process (SwiftShader in CI) draws and presents after it.
@@ -96,9 +109,10 @@ async function measure(name: string, label: string, nodes: number, videos: 0 | 1
 		metric({ id: `${name}-fps`, label: `${label}: playback FPS`, value: fps, unit: 'FPS', target: `>= ${FPS_TARGET} (RNF-01, reference machines)`, gate: 'report', limit: FPS_TARGET, compare: 'atLeast' }),
 		metric({ id: `${name}-interval-p50`, label: `${label}: frame interval median`, value: result.p50, unit: 'ms', target: `<= ${(1000 / FPS_TARGET).toFixed(1)} ms`, gate: 'report', limit: 1000 / FPS_TARGET + 0.5, compare: 'atMost' }),
 		metric({ id: `${name}-interval-p95`, label: `${label}: frame interval 95th percentile`, value: result.p95, unit: 'ms', gate: 'report' }),
-		metric({ id: `${name}-render-cpu`, label: `${label}: renderAt main-thread median`, value: median(frameMs), unit: 'ms', gate: 'report' })
+		metric({ id: `${name}-render-cpu`, label: `${label}: renderAt main-thread median`, value: median(frameMs), unit: 'ms', gate: 'report' }),
+		metric({ id: `${name}-first-frame`, label: `${label}: play() to the first playback frame`, value: firstFrameMs, unit: 'ms', gate: 'report', note: `measured window ${Math.round(to - from)} ms` })
 	);
-	console.info(`S6 ${name}: ${fps.toFixed(1)} FPS, frame interval p50 ${result.p50.toFixed(1)} ms, p95 ${result.p95.toFixed(1)} ms, renderAt ${median(frameMs).toFixed(1)} ms (${window.length} frames)`);
+	console.info(`S6 ${name}: ${fps.toFixed(1)} FPS, frame interval p50 ${result.p50.toFixed(1)} ms, p95 ${result.p95.toFixed(1)} ms, renderAt ${median(frameMs).toFixed(1)} ms (${window.length} frames in ${Math.round(to - from)} ms; first frame ${Math.round(firstFrameMs)} ms after play())`);
 	editor.destroy();
 	editors.splice(editors.indexOf(editor), 1);
 	mount.remove();
@@ -151,7 +165,7 @@ describe('editor FPS, spike S6 (CF-505)', () => {
 			metrics,
 			series,
 			notes: [
-				'Method (docs/spikes/s6-performance-floor.md): the editor plays the S6 document with the real requestAnimationFrame clock; FPS counts renderer.renderAt calls that finished in a 5 s window after 1 s of warm-up.',
+				`Method (docs/spikes/s6-performance-floor.md): the editor plays the S6 document with the real requestAnimationFrame clock; FPS counts renderer.renderAt calls that finished in a ${FPS_WINDOW_MS} ms window (run on to at most ${FPS_MAX_WINDOW_MS} ms until it holds a few frames) that opens ${WARMUP_MS} ms after the first playback frame.`,
 				'Not a pass or fail of RNF-01: that needs an M1 Air and a mid-range Windows laptop with hardware WebGL. CI uses SwiftShader on a shared runner.'
 			],
 			recordedAt: new Date().toISOString()
