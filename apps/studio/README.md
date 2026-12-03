@@ -27,7 +27,7 @@ Everything the Studio offers works on it: select, move, crop (select a picture a
 - **Import .cfz / Export .cfz**: a project bundle (`document.json` plus `assets/`, plan D14), written by core's `packBundle` and read by its strict `unpackBundle` (`src/lib/project.ts`). A file that is not a valid bundle is refused with an alert naming the reason, its code (for example `bad_zip`, `hash_mismatch`, `not_self_contained`) and the first issues; an imported project replaces the current one and is saved at once.
 - **Reset to showcase** (asks first): opens the showcase again and deletes the saved copy (after a save in progress has finished, so it cannot come back). If the deletion fails, the alert says so and autosave stays on.
 - **A saved copy that cannot be opened** (damaged, or a file of it missing) is kept: the showcase opens with an alert, and edits are not saved until you import a .cfz or reset to the showcase.
-- **Exports**: PNG, JSON, SVG, PDF, video (MP4 / WebM) and HyperFrames, all in the browser. **Server rendering** is off here, with a link to [self-host the render server](../../packages/render-server/README.md).
+- **Exports**: PNG, JSON, SVG, PDF, video (MP4 / WebM) and HyperFrames, all in the browser. The demo is a static, browser-only site: it offers no server rendering and calls no backend (to render on a server, self-host [`@canvasforge/render-server`](../../packages/render-server/README.md)).
 
 ## The feature tour document
 

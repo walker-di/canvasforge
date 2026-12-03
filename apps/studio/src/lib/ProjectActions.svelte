@@ -3,10 +3,10 @@
 The Studio page's project controls (CF-503), shown in the `<Studio>` header:
 Import .cfz (a file picker; the page opens the bundle, and a typed bundle
 error is shown in an alert with its code and first issues), Export .cfz,
-Reset to showcase (asks first in a modal dialog, Cancel focused), the
-autosave status (a polite live region; problems as an alert) and the note
-that server rendering is off here, linking to the render server's
-self-hosting guide. English only, like the rest of the page.
+Reset to showcase (asks first in a modal dialog, Cancel focused) and the
+autosave status (a polite live region; problems as an alert). The page is a
+static, browser-only demo: every export runs in the browser and it offers no
+server rendering. English only, like the rest of the page.
 -->
 <script lang="ts">
 	import { describeBundleError, type BundleErrorReport } from './project.js';
@@ -25,9 +25,6 @@ self-hosting guide. English only, like the rest of the page.
 	}
 
 	let { onimport, onexport, onreset, status = '', statusProblem = false }: Props = $props();
-
-	/** The render server's self-hosting guide (server rendering is off on this static site). */
-	const SERVER_GUIDE_URL = 'https://github.com/walker-di/canvasforge/tree/main/packages/render-server#readme';
 
 	let input: HTMLInputElement | undefined = $state();
 	let dialog: HTMLDialogElement | undefined = $state();
@@ -76,10 +73,6 @@ self-hosting guide. English only, like the rest of the page.
 		>Export .cfz</button
 	>
 	<button type="button" class="project__button" disabled={busy !== null} onclick={() => dialog?.showModal()}>Reset to showcase</button>
-	<button type="button" class="project__button" disabled aria-describedby="studio-server-note">Render on server</button>
-	<span id="studio-server-note" class="project__note"
-		>Server rendering is off in this demo: <a href={SERVER_GUIDE_URL} rel="noopener">self-host the render server</a>.</span
-	>
 	<span class="project__status" role="status" data-studio-status="">{statusProblem ? '' : notice || status}</span>
 </div>
 {#if failure || statusProblem}
@@ -138,8 +131,7 @@ self-hosting guide. English only, like the rest of the page.
 		opacity: 0.6;
 	}
 
-	.project__button:focus-visible,
-	.project__note a:focus-visible {
+	.project__button:focus-visible {
 		outline: 3px solid var(--cf-focus);
 		outline-offset: 2px;
 	}
@@ -149,15 +141,9 @@ self-hosting guide. English only, like the rest of the page.
 		color: var(--cf-danger);
 	}
 
-	.project__note,
 	.project__status {
 		color: var(--cf-muted);
 		font-size: 0.8125rem;
-	}
-
-	.project__note a {
-		color: var(--cf-ink);
-		text-underline-offset: 3px;
 	}
 
 	.project__hidden {

@@ -2,8 +2,8 @@
  * CF-503: the Studio's project controls. Import .cfz hands the picked file to
  * the page and shows a refused bundle's typed error (sentence, code, issues)
  * in an alert; Export .cfz reports its own errors; Reset to showcase asks
- * first (Cancel focused, Escape cancels); server rendering is off with a link
- * to the self-hosting guide; autosave problems are alerts.
+ * first (Cancel focused, Escape cancels); the static demo offers no server
+ * rendering; autosave problems are alerts.
  */
 import { BundleError } from '@canvasforge/core';
 import { flushSync, mount, unmount } from 'svelte';
@@ -60,7 +60,7 @@ function pick(file: File): void {
 }
 
 describe('Studio project controls (CF-503)', () => {
-	it('names the group, opens the file picker for .cfz files and offers no server render, linking the self-hosting guide', () => {
+	it('names the group, opens the file picker for .cfz files and offers no server render (browser-only demo)', () => {
 		render();
 		expect(host.querySelector('[role="group"]')?.getAttribute('aria-label')).toBe('Project');
 		const input = host.querySelector<HTMLInputElement>('[data-studio-import]')!;
@@ -68,11 +68,8 @@ describe('Studio project controls (CF-503)', () => {
 		const click = vi.spyOn(input, 'click').mockImplementation(() => undefined);
 		button('Import .cfz').click();
 		expect(click).toHaveBeenCalledTimes(1);
-		const server = button('Render on server');
-		expect(server.disabled).toBe(true);
-		const note = document.getElementById(server.getAttribute('aria-describedby')!)!;
-		expect(note.textContent).toContain('Server rendering is off in this demo');
-		expect(note.querySelector('a')?.href).toBe('https://github.com/walker-di/canvasforge/tree/main/packages/render-server#readme');
+		expect(button('Render on server')).toBeUndefined();
+		expect(host.textContent).not.toMatch(/server/iu);
 	});
 
 	it('shows the typed error of a file that is not a bundle, with its code, and dismisses it', async () => {
