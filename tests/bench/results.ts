@@ -16,8 +16,20 @@ export const VIDEO_FACTOR_GPU_TARGET = 1.5;
 export const FPS_TARGET = 60;
 /** Mount / destroy stress: the mean JS heap of the last 10 cycles may exceed the mean of cycles 10 to 20 by at most this share. */
 export const HEAP_TOLERANCE = 0.1;
-/** Server stress: container RSS of the final window within this share (either way) of the warm-up window. */
-export const RSS_TOLERANCE = 0.1;
+/**
+ * Server stress, the hard memory gate: the server's JS heap after two forced GCs (`heapUsed`), mean of
+ * jobs 41-50 at most this share above the mean of jobs 11-20. Measured locally in the CI job mix
+ * (CF-505 follow-up): +1.9 % without video jobs, +1.3 % with the producer signal fix, +6.2 % with the
+ * leak it fixed (about 0.9 MB per MP4 job).
+ */
+export const HEAP_GC_TOLERANCE = 0.04;
+/**
+ * Server stress: container RSS, median of jobs 41-50 within this share (either way) of the median of jobs
+ * 11-20. A loose band for gross native growth only: raw RSS moves by about 40 MB either way with V8's heap
+ * headroom and the allocator (drops when V8 shrinks its heap, spikes after cancelled jobs), so the plan's
+ * +/-10 % on RSS cannot tell a leak from that noise; the heap after GC is the leak gate.
+ */
+export const RSS_TOLERANCE = 0.25;
 /** Mount / destroy cycles (plan 2.14). */
 export const STRESS_CYCLES = 100;
 /** Sequential server jobs in one container (plan 2.14). */
@@ -104,17 +116,18 @@ export interface Flatness {
 }
 
 /**
- * Whether a series stays flat: the mean of `final` against the mean of `baseline` (1-based inclusive
- * windows). `mode: 'growth'` allows any drop and at most `tolerance` growth (a heap that shrinks is not a
- * leak); `mode: 'band'` allows `tolerance` either way (plan: RSS flat within plus or minus 10 %).
+ * Whether a series stays flat: the mean (or `statistic: 'median'`) of `final` against that of `baseline`
+ * (1-based inclusive windows). `mode: 'growth'` allows any drop and at most `tolerance` growth (a heap that
+ * shrinks is not a leak); `mode: 'band'` allows `tolerance` either way.
  */
-export function flatness(series: readonly number[], baseline: Window, final: Window, tolerance: number, mode: 'growth' | 'band'): Flatness {
+export function flatness(series: readonly number[], baseline: Window, final: Window, tolerance: number, mode: 'growth' | 'band', statistic: 'mean' | 'median' = 'mean'): Flatness {
 	const slice = (window: Window): number[] => {
 		if (window.from < 1 || window.to > series.length || window.from > window.to) throw new Error(`window ${window.from}..${window.to} outside a series of ${series.length}`);
 		return series.slice(window.from - 1, window.to);
 	};
-	const base = mean(slice(baseline));
-	const last = mean(slice(final));
+	const of = statistic === 'median' ? median : mean;
+	const base = of(slice(baseline));
+	const last = of(slice(final));
 	const change = base === 0 ? (last === 0 ? 0 : Infinity) : last / base - 1;
 	const pass = mode === 'growth' ? change <= tolerance : Math.abs(change) <= tolerance;
 	return { baseline: base, final: last, change, pass };

@@ -1,11 +1,13 @@
 // The local server target of the server benches (CF-505): a failed start leaves no process or folder
-// behind, `close()` returns after the server died from a signal, and orphans reparented out of the
-// server's process tree are still seen. Stand-in server scripts, no render server or Chrome.
+// behind, `close()` returns after the server died from a signal, orphans reparented out of the
+// server's process tree are still seen, and `heap()` forces a GC in the server through its loopback
+// inspector. Stand-in server scripts, no render server or Chrome.
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { GC_SCRIPT, inspectorUrl, parseHeapUsage } from '../server/inspector.js';
 import { leftovers, localTarget, serverWorld, type Proc } from '../server/target.js';
 
 let dir: string;
@@ -44,7 +46,11 @@ beforeAll(async () => {
 			"import { spawn } from 'node:child_process';",
 			"import { writeFileSync } from 'node:fs';",
 			`writeFileSync(${JSON.stringify(pidFile('healthy'))}, String(process.pid));`,
+			'let garbage;',
 			'createServer((req, res) => {',
+			// /garbage: 32 MB reachable only through a WeakRef; /alive: whether it still is.
+			"  if (req.url === '/garbage') { garbage = new WeakRef({ bytes: new Uint8Array(32 * 1024 * 1024).fill(1) }); res.end('ok'); return; }",
+			"  if (req.url === '/alive') { res.end(String(garbage?.deref() !== undefined)); return; }",
 			"  if (req.url === '/orphan') {",
 			"    const grandchild = `require('fs').writeFileSync(${JSON.stringify(" + JSON.stringify(pidFile('orphan')) + ')}, String(process.pid)); setInterval(() => {}, 1000)`;',
 			"    const helper = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}, '--', '--user-data-dir=' + process.env.TMPDIR + '/profile'], { detached: true, stdio: 'ignore' }).unref()`;",
@@ -102,6 +108,41 @@ describe('localTarget', () => {
 		} finally {
 			await target.close();
 		}
+	});
+});
+
+describe('heap()', () => {
+	it('forces a full GC in the local server through its loopback inspector and returns its memoryUsage()', async () => {
+		const root = await mkdtemp(join(dir, 'root-'));
+		const target = await localTarget({ script: join(dir, 'healthy.mjs'), tmpRoot: root });
+		try {
+			pids.push(await readPid('healthy'));
+			await (await fetch(`${target.url}/garbage`)).text();
+			expect(await (await fetch(`${target.url}/alive`)).text()).toBe('true');
+			const heap = await target.heap();
+			expect(await (await fetch(`${target.url}/alive`)).text()).toBe('false');
+			expect(heap.heapUsed).toBeGreaterThan(0);
+			expect(heap.heapUsed).toBeLessThan(heap.heapTotal);
+			expect(heap.rss).toBeGreaterThan(heap.heapUsed);
+			// The 32 MB went with the GC.
+			expect(heap.arrayBuffers).toBeLessThan(16 * 1024 * 1024);
+		} finally {
+			await target.close();
+		}
+	});
+
+	it('reads the inspector URL only from a loopback banner and checks the client output', () => {
+		expect(inspectorUrl('Debugger listening on ws://127.0.0.1:53211/2b7f0a4e-1c9d-4a8e-9f00-0123456789ab\nFor help, see: https://nodejs.org/en/docs/inspector\n')).toBe(
+			'ws://127.0.0.1:53211/2b7f0a4e-1c9d-4a8e-9f00-0123456789ab'
+		);
+		expect(inspectorUrl('Debugger listening on ws://0.0.0.0:9229/abc')).toBeNull();
+		expect(inspectorUrl('listening on 8080')).toBeNull();
+		expect(parseHeapUsage('{"rss":5,"heapTotal":4,"heapUsed":3,"external":2,"arrayBuffers":1}').heapUsed).toBe(3);
+		expect(() => parseHeapUsage('{"rss":5,"heapTotal":4,"heapUsed":3,"external":2}')).toThrow(/arrayBuffers/u);
+		// The client refuses a non-loopback inspector.
+		const refused = spawnSync(process.execPath, ['-e', GC_SCRIPT], { env: { ...process.env, CF_INSPECT_WS: 'ws://10.0.0.1:9229/x' }, encoding: 'utf8' });
+		expect(refused.status).toBe(1);
+		expect(refused.stderr).toMatch(/not a loopback inspector/u);
 	});
 });
 

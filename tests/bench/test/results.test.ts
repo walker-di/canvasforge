@@ -5,6 +5,7 @@ import { parseDocument, type Node } from '@canvasforge/core';
 import { demoDocument } from '../../../apps/studio/src/lib/demo.js';
 import {
 	EXPECTED_BENCHES,
+	HEAP_GC_TOLERANCE,
 	HEAP_TOLERANCE,
 	RETAINED_EDITORS_MAX,
 	RSS_TOLERANCE,
@@ -35,7 +36,20 @@ const walk = (nodes: readonly Node[]): Node[] => nodes.flatMap((node) => (node.t
 
 describe('targets follow the plan and the PRD', () => {
 	it('keeps the numbers of plan 2.14 and PRD section 8', () => {
-		expect([STRESS_CYCLES, SERVER_STRESS_JOBS, SVG_GATE_MS, STILL_TARGET_MS, VIDEO_FACTOR_CPU_TARGET, HEAP_TOLERANCE, RSS_TOLERANCE]).toEqual([100, 50, 50, 500, 4, 0.1, 0.1]);
+		expect([STRESS_CYCLES, SERVER_STRESS_JOBS, SVG_GATE_MS, STILL_TARGET_MS, VIDEO_FACTOR_CPU_TARGET, HEAP_TOLERANCE]).toEqual([100, 50, 50, 500, 4, 0.1]);
+	});
+
+	it('gates the server heap after GC at 4 % and keeps RSS as a loose 25 % band (CF-505 follow-up)', () => {
+		expect([HEAP_GC_TOLERANCE, RSS_TOLERANCE]).toEqual([0.04, 0.25]);
+		// The local measurements behind 4 %: flat runs passed, the producer signal leak failed.
+		for (const [growth, pass] of [
+			[0.019, true],
+			[0.013, true],
+			[0.062, false]
+		] as const) {
+			const series = [...Array.from({ length: 20 }, () => 70), ...Array.from({ length: 30 }, () => 70 * (1 + growth))];
+			expect(flatness(series, { from: 11, to: 20 }, { from: 41, to: 50 }, HEAP_GC_TOLERANCE, 'growth').pass).toBe(pass);
+		}
 	});
 });
 
@@ -66,6 +80,14 @@ describe('statistics', () => {
 		expect(flatness(series, { from: 11, to: 20 }, { from: 41, to: 50 }, 0.2, 'band').pass).toBe(true);
 		expect(() => flatness(series, { from: 0, to: 5 }, { from: 41, to: 50 }, 0.1, 'band')).toThrow(/outside/u);
 		expect(() => flatness(series, { from: 41, to: 51 }, { from: 41, to: 50 }, 0.1, 'band')).toThrow(/outside/u);
+	});
+
+	it('flatness: median windows ignore single spikes and drops', () => {
+		// RSS sawtooth: +40 MB after cancels, -37 MB when V8 shrinks its heap; the medians stay put.
+		const series = Array.from({ length: 50 }, (_, i) => (i + 1) % 10 === 0 ? 340 : i === 44 ? 263 : 300);
+		const byMedian = flatness(series, { from: 11, to: 20 }, { from: 41, to: 50 }, 0.01, 'band', 'median');
+		expect(byMedian).toMatchObject({ baseline: 300, final: 300, change: 0, pass: true });
+		expect(flatness(series, { from: 11, to: 20 }, { from: 41, to: 50 }, 0.01, 'band').baseline).toBe(304);
 	});
 
 	it('metric: pass from a limit, null without a value or a limit', () => {

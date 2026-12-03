@@ -9,7 +9,9 @@
 //   render seconds over 10 s. Target < 4x real time on CPU, reported.
 // - Stress: 50 sequential jobs in one server (stills, SVG, PDF, JPEG, MP4, WebM and a cancelled render
 //   every tenth job). Hard gates: no Chrome / FFmpeg child or zombie left after any job, no temp folder
-//   left in the work folder, RSS of the final 10 jobs within 10 % of jobs 11 to 20.
+//   left in the work folder, the server's JS heap after a forced GC (jobs 41-50 vs 11-20 means) at most
+//   4 % higher, and container RSS (window medians) within a loose 25 % band. External and ArrayBuffer
+//   memory after GC are recorded.
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { cpus, tmpdir } from 'node:os';
@@ -19,6 +21,7 @@ import { renderBundle, type JobInfo } from '@canvasforge/render-server';
 import { fixtureBundle, outlinable2dBundle } from '../../../packages/render-server/test/helpers.js';
 import { OUT } from '../paths.js';
 import {
+	HEAP_GC_TOLERANCE,
 	RSS_TOLERANCE,
 	SERVER_STRESS_JOBS,
 	STILL_TARGET_MS,
@@ -32,11 +35,12 @@ import {
 } from '../results.js';
 import { onlyScenes } from '../scenes.js';
 import { still1080Bundle, video1080Bundle } from './bundles.js';
+import type { HeapUsage } from './inspector.js';
 import { leftovers, openTarget, settleChildren, type Memory, type Target } from './target.js';
 
 const WARM_STILLS = 5;
 /**
- * RSS windows: jobs 11-20 (after every job kind, a cancel included, ran once: the server's modules, the
+ * Memory windows: jobs 11-20 (after every job kind, a cancel included, ran once: the server's modules, the
  * producer and V8's heap grow to their working size over the first round) against the last ten jobs.
  */
 const WARMUP_WINDOW = { from: 11, to: 20 } as const;
@@ -217,7 +221,7 @@ describe('render-server KPI benches (CF-505)', () => {
 });
 
 describe('render-server stress (CF-505)', () => {
-	it(`${SERVER_STRESS_JOBS} sequential jobs leave no children, zombies or temp folders, and RSS stays flat`, async () => {
+	it(`${SERVER_STRESS_JOBS} sequential jobs leave no children, zombies or temp folders, and the heap after GC stays flat`, async () => {
 		const svgPdf = (await outlinable2dBundle()).bundle;
 		const twoD = (await fixtureBundle('2d')).bundle;
 		const shortVideo = (await fixtureBundle('2d', (doc) => ({ ...doc, scenes: doc.scenes.map((scene) => ({ ...scene, durationMs: 1000 })) }))).bundle;
@@ -239,6 +243,7 @@ describe('render-server stress (CF-505)', () => {
 		const usable = kinds.filter((kind) => target.ffmpeg || !kind.ffmpeg);
 		const cancelKind = { name: 'cancelled', bundle: target.ffmpeg ? shortVideo : twoD, output: target.ffmpeg ? { kind: 'video', format: 'webm', quality: 'draft' } : { kind: 'image', format: 'png', sceneId: 's1' }, cancel: true };
 		const memory: Memory[] = [];
+		const heaps: HeapUsage[] = [];
 		const done: string[] = [];
 		const problems: string[] = [];
 		const seconds: number[] = [];
@@ -262,27 +267,68 @@ describe('render-server stress (CF-505)', () => {
 			const entries = await target.workEntries();
 			const temps = entries.filter((entry) => entry.startsWith('.cf-render-'));
 			if (temps.length > 0 || entries.length > 1) problems.push(`job ${index} (${kind.name}): work folder holds ${entries.join(', ')}`);
+			// Two forced full GCs in the server first: the heap gate's sample, and RSS without garbage in it.
+			heaps.push(await target.heap());
 			memory.push(await target.memory());
 			const tmp = await target.tmpEntries();
 			if (tmp !== null) tmpCounts.push(tmp.length);
 			done.push(kind.name);
 		}
+		const mb = (bytes: number): number => bytes / 2 ** 20;
+		const heapUsed = heaps.map((entry) => mb(entry.heapUsed));
+		const external = heaps.map((entry) => mb(entry.external));
+		const arrayBuffers = heaps.map((entry) => mb(entry.arrayBuffers));
+		const heapFlat = flatness(heapUsed, WARMUP_WINDOW, FINAL_WINDOW, HEAP_GC_TOLERANCE, 'growth');
+		const externalFlat = flatness(external, WARMUP_WINDOW, FINAL_WINDOW, HEAP_GC_TOLERANCE, 'growth');
+		const arrayBuffersFlat = flatness(arrayBuffers, WARMUP_WINDOW, FINAL_WINDOW, HEAP_GC_TOLERANCE, 'growth');
 		const rss = memory.map((entry) => entry.rssKb / 1024);
-		const flat = flatness(rss, WARMUP_WINDOW, FINAL_WINDOW, RSS_TOLERANCE, 'band');
+		const flat = flatness(rss, WARMUP_WINDOW, FINAL_WINDOW, RSS_TOLERANCE, 'band', 'median');
 		const serverRss = memory.map((entry) => entry.serverRssKb / 1024);
+		const serverFlat = flatness(serverRss, WARMUP_WINDOW, FINAL_WINDOW, RSS_TOLERANCE, 'band');
+		const windows = `jobs ${FINAL_WINDOW.from}-${FINAL_WINDOW.to} vs ${WARMUP_WINDOW.from}-${WARMUP_WINDOW.to}`;
+		const round = (value: number): number => Math.round(value * 100) / 100;
 		const final = leftovers(await target.processes());
 		const metrics: Metric[] = [
 			{ id: 'leftovers', label: 'Jobs leaving Chrome / FFmpeg children or zombies', value: problems.filter((problem) => problem.includes('left')).length, unit: '', target: '0', gate: 'hard', pass: !problems.some((problem) => problem.includes('left')) && final.length === 0 },
 			{ id: 'temp-folders', label: 'Jobs leaving temp folders or stale outputs', value: problems.filter((problem) => problem.includes('work folder')).length, unit: '', target: '0', gate: 'hard', pass: !problems.some((problem) => problem.includes('work folder')) },
-			metric({
+			{
+				id: 'heap-after-gc',
+				label: `Server JS heap after forced GC (heapUsed), ${windows}`,
+				value: heapFlat.change * 100,
+				unit: '%',
+				target: `at most +${HEAP_GC_TOLERANCE * 100} %`,
+				gate: 'hard',
+				pass: heapFlat.pass,
+				note: `window means ${heapFlat.baseline.toFixed(2)} MB -> ${heapFlat.final.toFixed(2)} MB`
+			},
+			{
+				id: 'external-after-gc',
+				label: `Server external memory after forced GC, ${windows}`,
+				value: externalFlat.change * 100,
+				unit: '%',
+				gate: 'report',
+				pass: null,
+				note: `window means ${externalFlat.baseline.toFixed(2)} MB -> ${externalFlat.final.toFixed(2)} MB`
+			},
+			{
+				id: 'array-buffers-after-gc',
+				label: `Server ArrayBuffer memory after forced GC, ${windows}`,
+				value: arrayBuffersFlat.change * 100,
+				unit: '%',
+				gate: 'report',
+				pass: null,
+				note: `window means ${arrayBuffersFlat.baseline.toFixed(2)} MB -> ${arrayBuffersFlat.final.toFixed(2)} MB`
+			},
+			{
 				id: 'rss',
-				label: `RSS, jobs ${FINAL_WINDOW.from}-${FINAL_WINDOW.to} vs ${WARMUP_WINDOW.from}-${WARMUP_WINDOW.to}`,
+				label: `RSS (window medians), ${windows}`,
 				value: flat.change * 100,
 				unit: '%',
-				target: `within +/-${RSS_TOLERANCE * 100} %`,
+				target: `within +/-${RSS_TOLERANCE * 100} % (loose band; the heap after GC is the leak gate)`,
 				gate: 'hard',
-				note: `${flat.baseline.toFixed(1)} MB -> ${flat.final.toFixed(1)} MB (server process ${serverRss[WARMUP_WINDOW.to - 1]!.toFixed(1)} -> ${serverRss[serverRss.length - 1]!.toFixed(1)} MB)`
-			}),
+				pass: flat.pass,
+				note: `window medians ${flat.baseline.toFixed(1)} MB -> ${flat.final.toFixed(1)} MB; server process window means ${serverFlat.baseline.toFixed(1)} -> ${serverFlat.final.toFixed(1)} MB (${(serverFlat.change * 100).toFixed(1)} %)`
+			},
 			...(tmpCounts.length > 0
 				? [
 						metric({
@@ -299,18 +345,17 @@ describe('render-server stress (CF-505)', () => {
 				: []),
 			metric({ id: 'job-seconds', label: 'Median job time (end to end)', value: median(seconds), unit: 's', gate: 'report' })
 		];
-		const rssIndex = metrics.findIndex((entry) => entry.id === 'rss');
-		metrics[rssIndex] = { ...metrics[rssIndex]!, pass: flat.pass };
 		const cgroup = memory.map((entry) => entry.cgroupAnonKb).filter((value): value is number => value !== undefined);
 		await write({
 			bench: 'server-stress',
 			title: `Render-server stress (${SERVER_STRESS_JOBS} sequential jobs)`,
 			environment: environment({ jobs: done.join(' ') }),
 			metrics,
-			series: { rssMb: rss.map((value) => Math.round(value * 10) / 10), serverRssMb: serverRss.map((value) => Math.round(value * 10) / 10), ...(cgroup.length > 0 ? { cgroupAnonMb: cgroup.map((value) => Math.round(value / 102.4) / 10) } : {}), ...(tmpCounts.length > 0 ? { tmpEntries: tmpCounts } : {}), jobSeconds: seconds.map((value) => Math.round(value * 10) / 10) },
+			series: { heapUsedMb: heapUsed.map(round), externalMb: external.map(round), arrayBuffersMb: arrayBuffers.map(round), rssMb: rss.map((value) => Math.round(value * 10) / 10), serverRssMb: serverRss.map((value) => Math.round(value * 10) / 10), ...(cgroup.length > 0 ? { cgroupAnonMb: cgroup.map((value) => Math.round(value / 102.4) / 10) } : {}), ...(tmpCounts.length > 0 ? { tmpEntries: tmpCounts } : {}), jobSeconds: seconds.map((value) => Math.round(value * 10) / 10) },
 			notes: [
 				'After every job: the process table is polled up to 10 s for Chrome, chrome-headless-shell, FFmpeg or FFprobe processes and zombies; the work folder may hold only the last output (the server keeps one finished job).',
-				'RSS is the sum of VmRSS over every process in the container (locally: the server process and its descendants), sampled after the children are gone.',
+				`Heap gate: after every job the bench forces two full GCs in the server through its Node inspector on a loopback port (CDP HeapProfiler.collectGarbage; in the container the port is not published) and reads process.memoryUsage(). The mean heapUsed of ${windows} may grow at most ${HEAP_GC_TOLERANCE * 100} % (locally +1.3 to +1.9 % flat; +6.2 % with the 0.9 MB per MP4 job producer signal leak fixed in CF-505's follow-up). External and ArrayBuffer memory are recorded.`,
+				`RSS is the sum of VmRSS over every process in the container (locally: the server process and its descendants), sampled after the children are gone and after the forced GC. It moves by about 40 MB either way with V8's heap headroom and the allocator, so it only has a loose +/-${RSS_TOLERANCE * 100} % band on window medians; compare window statistics, not single samples.`,
 				target.mode === 'local'
 					? 'Local mode: the process checks see the server, its descendants, and orphans reparented out of its tree when their command line names the server\'s private work / TMPDIR folder or they were seen below the server before. An orphaned helper whose command line names neither and that was never sampled under the server is not seen; only the container mode (all of /proc) rules that out.'
 					: 'Container mode: the process checks read every process in the container from /proc, orphans included.',
@@ -318,10 +363,13 @@ describe('render-server stress (CF-505)', () => {
 			],
 			recordedAt: new Date().toISOString()
 		});
-		console.info(`stress: ${done.length} jobs, RSS ${flat.baseline.toFixed(1)} -> ${flat.final.toFixed(1)} MB (${(flat.change * 100).toFixed(1)} %), problems: ${problems.length === 0 ? 'none' : problems.join('; ')}`);
+		console.info(
+			`stress: ${done.length} jobs, heap after GC ${heapFlat.baseline.toFixed(2)} -> ${heapFlat.final.toFixed(2)} MB (${(heapFlat.change * 100).toFixed(1)} %), external ${externalFlat.baseline.toFixed(2)} -> ${externalFlat.final.toFixed(2)} MB, arrayBuffers ${arrayBuffersFlat.baseline.toFixed(2)} -> ${arrayBuffersFlat.final.toFixed(2)} MB, RSS medians ${flat.baseline.toFixed(1)} -> ${flat.final.toFixed(1)} MB (${(flat.change * 100).toFixed(1)} %), problems: ${problems.length === 0 ? 'none' : problems.join('; ')}`
+		);
 		expect(problems).toEqual([]);
 		expect(final).toEqual([]);
 		if (tmpCounts.length > 0) expect(tmpCounts[tmpCounts.length - 1], `/tmp entries: ${tmpCounts.join(' ')}`).toBeLessThanOrEqual(tmpCounts[WARMUP_WINDOW.to - 1]!);
-		expect(flat.pass, `RSS ${flat.baseline.toFixed(1)} -> ${flat.final.toFixed(1)} MB`).toBe(true);
+		expect(heapFlat.pass, `heap after GC ${heapFlat.baseline.toFixed(2)} -> ${heapFlat.final.toFixed(2)} MB: ${heapUsed.map((value) => value.toFixed(1)).join(' ')}`).toBe(true);
+		expect(flat.pass, `RSS medians ${flat.baseline.toFixed(1)} -> ${flat.final.toFixed(1)} MB`).toBe(true);
 	});
 });

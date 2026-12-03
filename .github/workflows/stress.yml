@@ -6,7 +6,9 @@
 #   (< 50 ms per Studio demo page: hard gate; the 500-node S6 scene recorded).
 # - server: the render-server image (same Dockerfile and layer cache as ci.yml): warm 1080p still in process
 #   and over HTTP and the 10 s 1080p30 video render factor (recorded), and 50 sequential jobs in one
-#   container (no Chrome / FFmpeg children or zombies, no temp folders, RSS flat within 10 %: hard gate).
+#   container (no Chrome / FFmpeg children or zombies, no temp folders, the server's JS heap after a forced
+#   GC at most 4 % higher in jobs 41-50 than in jobs 11-20, RSS window medians within a loose 25 %: hard
+#   gates; external and ArrayBuffer memory recorded).
 # - report: every record merged into kpi.json and kpi.md (artefact `kpi-report`) and the job summary; a
 #   missing record counts as a failed hard gate.
 name: stress
@@ -94,12 +96,16 @@ jobs:
           load: true
           cache-from: type=gha,scope=render-server
           cache-to: type=gha,mode=max,scope=render-server
+      # The bench forces GCs in the server and reads its heap through the Node inspector (tests/bench/server/inspector.ts),
+      # so this run overrides the image's command (tini stays the entrypoint) with the inspector bound to the
+      # container's own loopback. Only 8080 is published: the inspector is reachable only from inside the container
+      # (`docker exec`). The image's default command has no inspector.
       - name: Start the container
         run: |
           TOKEN="$(openssl rand -hex 24)"
           echo "::add-mask::$TOKEN"
           echo "CF_RENDER_TOKEN=$TOKEN" >> "$GITHUB_ENV"
-          docker run -d --name cf-render -p 8080:8080 -e TOKEN="$TOKEN" canvasforge-render:ci
+          docker run -d --name cf-render -p 127.0.0.1:8080:8080 -e TOKEN="$TOKEN" canvasforge-render:ci node --inspect=127.0.0.1:9229 dist/server.js
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8080/health; then exit 0; fi
             sleep 1

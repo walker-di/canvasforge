@@ -9,6 +9,10 @@
  * FFmpeg process orphaned by a kill (reparented to launchd / init, out of the server's process tree) is
  * still found through its command line, which names that folder (Chrome's profile, FFmpeg's paths), or
  * because it was seen below the server before. The container mode reads the whole container's /proc.
+ *
+ * Both run the server with the Node inspector on a loopback port so `heap()` can force a GC in it and
+ * read its JS heap (inspector.ts): in the container `node --inspect=127.0.0.1:9229 dist/server.js`,
+ * started by the stress workflow without publishing that port; locally `--inspect=127.0.0.1:0`.
  */
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -17,6 +21,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { ROOT } from '../paths.js';
+import { CONTAINER_INSPECT_PORT, GC_SCRIPT, inspectorUrl, parseHeapUsage, type HeapUsage } from './inspector.js';
 
 const run = promisify(execFile);
 
@@ -49,6 +54,8 @@ export interface Target {
 	/** The process table (container) or the server and its descendants (local). */
 	processes(): Promise<Proc[]>;
 	memory(): Promise<Memory>;
+	/** The server's `process.memoryUsage()` after two forced full GCs (through its loopback inspector). */
+	heap(): Promise<HeapUsage>;
 	/** Entries of the server's work folder. */
 	workEntries(): Promise<string[]>;
 	/** Entries of the system temp folder (`/tmp` in the container), where Chrome and the producer keep their own files; `null` locally (shared with every other process). */
@@ -96,6 +103,14 @@ function containerTarget(url: string, token: string, container: string, workDir:
 			const { procs, anon } = await snapshot();
 			const server = procs.find((proc) => proc.comm === 'node' && proc.ppid === 1) ?? procs.find((proc) => proc.comm === 'node');
 			return { rssKb: procs.reduce((sum, proc) => sum + proc.rssKb, 0), serverRssKb: server?.rssKb ?? 0, ...(anon !== null ? { cgroupAnonKb: anon } : {}) };
+		},
+		async heap() {
+			try {
+				const { stdout } = await run('docker', ['exec', container, 'node', '-e', GC_SCRIPT], { maxBuffer: 1024 * 1024 });
+				return parseHeapUsage(stdout);
+			} catch (error) {
+				throw new Error(`cannot read the server's heap through its inspector: start the container with \`node --inspect=127.0.0.1:${CONTAINER_INSPECT_PORT} dist/server.js\` (port not published): ${String(error)}`);
+			}
 		},
 		async workEntries() {
 			const { stdout } = await run('docker', ['exec', container, 'node', '-e', `const fs=require('fs');let e=[];try{e=fs.readdirSync(${JSON.stringify(workDir)})}catch{}process.stdout.write(JSON.stringify(e))`]);
@@ -205,15 +220,21 @@ export async function localTarget(options: LocalTargetOptions = {}): Promise<Tar
 		const port = 18_000 + Math.floor(Math.random() * 2000);
 		// `CF_BENCH_SERVER_NODE_ARGS`: extra Node flags for the local server (e.g. `--expose-gc --import <probe>` when hunting a leak).
 		const nodeArgs = (process.env.CF_BENCH_SERVER_NODE_ARGS ?? '').split(' ').filter((arg) => arg !== '');
-		const spawned: ChildProcess = spawn('node', [...nodeArgs, options.script ?? join(ROOT, 'packages/render-server/dist/server.js')], {
+		// The inspector on an ephemeral loopback port, for `heap()`; its URL is read from stderr.
+		const spawned: ChildProcess = spawn('node', ['--inspect=127.0.0.1:0', ...nodeArgs, options.script ?? join(ROOT, 'packages/render-server/dist/server.js')], {
 			// TMPDIR: Chrome's profile and the producer's scratch files land in the private folder too.
 			env: { ...process.env, TOKEN: token, PORT: String(port), HOST: '127.0.0.1', WORK_DIR: workDir, TMPDIR: tmp },
 			stdio: ['ignore', 'pipe', 'pipe']
 		});
 		child = spawned;
 		let log = '';
+		let stderr = '';
 		spawned.stdout?.on('data', (chunk: Buffer) => (log += chunk.toString()));
-		spawned.stderr?.on('data', (chunk: Buffer) => (log += chunk.toString()));
+		spawned.stderr?.on('data', (chunk: Buffer) => {
+			log += chunk.toString();
+			// Only the start (the inspector's banner) is needed.
+			if (stderr.length < 64 * 1024) stderr += chunk.toString();
+		});
 		const url = `http://127.0.0.1:${port}`;
 		const deadline = Date.now() + (options.healthTimeoutMs ?? 30_000);
 		for (;;) {
@@ -238,6 +259,12 @@ export async function localTarget(options: LocalTargetOptions = {}): Promise<Tar
 			async memory() {
 				const procs = await world();
 				return { rssKb: procs.reduce((sum, proc) => sum + proc.rssKb, 0), serverRssKb: procs.find((proc) => proc.pid === pid)?.rssKb ?? 0 };
+			},
+			async heap() {
+				const ws = inspectorUrl(stderr);
+				if (ws === null) throw new Error(`the local server printed no inspector URL: ${stderr.slice(0, 2000)}`);
+				const { stdout } = await run('node', ['-e', GC_SCRIPT], { env: { ...process.env, CF_INSPECT_WS: ws }, maxBuffer: 1024 * 1024 });
+				return parseHeapUsage(stdout);
 			},
 			async workEntries() {
 				return readdir(workDir).catch(() => []);

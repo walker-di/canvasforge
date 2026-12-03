@@ -73,15 +73,32 @@ export function hyperframesEngine(options: HyperframesEngineOptions = {}): Rende
 	const producerConfig = (hf: Producer) => (options.chromePath ? { producerConfig: hf.resolveConfig({ chromePath: options.chromePath }) } : {});
 	const run = async (hf: Producer, job: ReturnType<Producer['createRenderJob']>, projectDir: string, outputPath: string, signal: AbortSignal, onProgress?: (fraction: number) => void): Promise<void> => {
 		signal.throwIfAborted();
-		await hf.executeRenderJob(
-			job,
-			projectDir,
-			outputPath,
-			(state) => {
-				onProgress?.(Math.min(1, Math.max(0, state.progress / 100)));
-			},
-			signal
-		);
+		// The producer gets a private signal per render, aborted once the render settles. Producer 0.9.107's
+		// `encodeWhileCapturing` (H.264 MP4 with JPEG capture and several capture workers) builds
+		// `AbortSignal.any([input.abortSignal, stop.signal])` and adds an abort listener that it never
+		// removes. Node keeps such a composite signal alive while it has listeners and none of its sources
+		// has aborted; after a successful render neither source does, so every MP4 job retained the
+		// listener's closure (the render input, about 1 MB with the HyperFrames runtime script) for the life
+		// of the process. Aborting the private signal once the render settles lets Node drop the composite.
+		// Upstream, the producer should remove that listener (or abort `stop`) when the encode ends; this
+		// scope can go once a pinned producer does.
+		const scope = new AbortController();
+		const forward = (): void => scope.abort(signal.reason);
+		signal.addEventListener('abort', forward, { once: true });
+		try {
+			await hf.executeRenderJob(
+				job,
+				projectDir,
+				outputPath,
+				(state) => {
+					onProgress?.(Math.min(1, Math.max(0, state.progress / 100)));
+				},
+				scope.signal
+			);
+		} finally {
+			signal.removeEventListener('abort', forward);
+			scope.abort(new Error('render settled'));
+		}
 		if (job.status !== 'complete') throw new Error(job.error ?? `HyperFrames render ended as ${job.status}`);
 	};
 	return {

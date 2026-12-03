@@ -369,6 +369,24 @@ describe('stress.yml (CF-505)', () => {
 		for (const job of ['editor', 'server']) expect(workflow.jobs[job]!.steps.some((step) => step.uses === 'actions/upload-artifact@v4' && step.if === '${{ always() }}')).toBe(true);
 	});
 
+	test('the server container runs with the Node inspector on its own loopback only, not published, under tini', async () => {
+		const { workflow } = await load();
+		const server = workflow.jobs.server!.steps;
+		const start = server.find((step) => step.name === 'Start the container');
+		const run = (start?.run ?? '').split('\n').find((line) => line.trim().startsWith('docker run'));
+		expect(run).toBeDefined();
+		// The image's command replaced (the tini entrypoint stays) by the server with a loopback inspector for the heap gate.
+		expect(run!.trim()).toMatch(/ canvasforge-render:ci node --inspect=127\.0\.0\.1:9229 dist\/server\.js$/u);
+		expect(run).not.toMatch(/--entrypoint/u);
+		// Only the HTTP port is published, on the runner's loopback; never the inspector.
+		expect([...run!.matchAll(/ -p (\S+)/gu)].map((match) => match[1])).toEqual(['127.0.0.1:8080:8080']);
+		expect(run).not.toMatch(/9229:|-P\b|--publish-all|--network[= ]host|0\.0\.0\.0/u);
+		// The inspector is only in the bench's run, never in the image's default command.
+		const dockerfile = await readFile(join(REPO_ROOT, 'packages/render-server/Dockerfile'), 'utf8');
+		expect(dockerfile).not.toMatch(/--inspect/u);
+		expect(dockerfile).not.toMatch(/EXPOSE 9229/u);
+	});
+
 	test('the bench scripts exist and the benches are not part of test:all or the main CI', async () => {
 		const pkg = JSON.parse(await readFile(join(REPO_ROOT, 'package.json'), 'utf8')) as { scripts: Record<string, string>; workspaces: string[] };
 		for (const name of ['editor', 'svg', 'server']) expect(pkg.scripts[`bench:${name}`]).toBe(`vitest run --config tests/bench/vitest.config.ts --project bench-${name}`);
