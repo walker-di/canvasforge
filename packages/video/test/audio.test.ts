@@ -322,5 +322,8 @@ describe('AudioDecodeCache (CF-304)', () => {
 		expect(await cache.get({ id: 'junk', kind: 'audio', src: 'asset:j', mime: 'audio/wav' })).toBeNull();
 		expect(cache.peek({ id: 'junk', kind: 'audio', src: 'asset:j', mime: 'audio/wav' })).toBeNull();
 		expect(warnings).toEqual(['missing', 'img', 'junk']);
+		// Refusing an asset over maxBytes rejects in decodeAudioBlob before growing unboundedly.
+		const oneSec = wavBytes([signal(1, RATE, () => 0.1)], RATE);
+		await expect(decodeAudioBlob(new Blob([oneSec as Uint8Array<ArrayBuffer>]), RATE, 100_000)).rejects.toThrow(/larger than/u);
 	});
 });

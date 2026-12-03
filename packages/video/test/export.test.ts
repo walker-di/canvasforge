@@ -545,4 +545,69 @@ describe('exportVideo (CF-305)', () => {
 			Object.assign(globalThis, { AudioEncoder: Original });
 		}
 	});
+
+	it('aborts the target stream (never commits) when output.finalize() fails with a non-abort error', async () => {
+		const document = doc([slidingScene('a', '#2050a0', 500)]);
+		const renderer = await rendererFor(document);
+		const target = spyTarget();
+		const Original = globalThis.VideoEncoder;
+		let finalizedStarted = false;
+		class FailingFlushVideoEncoder extends Original {
+			override async flush(): Promise<void> {
+				if (finalizedStarted) throw new Error('encoder flush failed during finalize');
+				await super.flush();
+			}
+		}
+		Object.assign(globalThis, { VideoEncoder: FailingFlushVideoEncoder });
+		try {
+			await expect(
+				exportVideo(document, {
+					renderer,
+					format: 'webm',
+					fps: FPS,
+					target: target.stream,
+					limits: { streamThresholdBytes: 1 },
+					onProgress: (p) => {
+						if (p.stage === 'finalize') finalizedStarted = true;
+					}
+				})
+			).rejects.toThrow('encoder flush failed during finalize');
+			await vi.waitFor(() => expect(target.events).toEqual(['abort']));
+		} finally {
+			Object.assign(globalThis, { VideoEncoder: Original });
+		}
+	});
+
+	it('renders doc.background behind 3D transitions on a default non-transparent renderer', async () => {
+		const document = doc(
+			[
+				scene('a', [rect('ra', { width: W, height: H, fill: '#ff0000' })], { durationMs: 500 }),
+				scene('b', [rect('rb', { width: W, height: H, fill: '#0000ff' })], {
+					durationMs: 500,
+					transitionIn: { kind: 'flip3d', durationMs: 400, easing: 'linear' }
+				})
+			],
+			{ background: '#20c060' }
+		);
+		// Default renderer (transparent: false): flip3d at progress 0.5 is edge-on and exposes the document background.
+		const renderer = await rendererFor(document);
+		const decoded = await decode(await exportVideo(document, { renderer, format: 'webm', fps: FPS, audio: false }));
+		// Frame 3 is at 300 ms -> progress 0.5 of the 400 ms transition (100..500 ms).
+		const frame = decoded.frames[3] as DecodedFrame;
+		expectColor(rgbAt(frame.pixels, W, 10, 10), [0x20, 0xc0, 0x60], 24, '3D transition background');
+	});
+
+	it('exports very short audio documents without writing an empty audio track when priming exceeds duration', async () => {
+		const shortWav = wavBytes([signal(0.02, RATE, (t) => 0.3 * Math.sin(2 * Math.PI * 440 * t))], RATE);
+		const document = doc([scene('s', [rect('r', { width: W, height: H, fill: '#4080c0' })], { durationMs: 20 })], {
+			assets: { short: { id: 'short', kind: 'audio', src: 'asset:short.wav', mime: 'audio/wav', durationMs: 20 } },
+			audioTracks: [{ id: 't', name: 'Short', clips: [{ assetId: 'short', startMs: 0, trimInMs: 0, durationMs: 20, volume: 1 }] }]
+		});
+		const assets = memoryAssets({ short: shortWav });
+		const renderer = await rendererFor(document, { assets });
+		// A 1-frame (100 ms at 10 fps) or 20 ms document at 50 fps must finish cleanly without muxer errors.
+		const blob = await exportVideo(document, { renderer, assets, format: 'mp4', fps: 50 });
+		const decoded = await decode(blob);
+		expect(decoded.frames).toHaveLength(1);
+	});
 });

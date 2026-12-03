@@ -19,6 +19,15 @@ function sameAsset(a: AssetRef, b: AssetRef): boolean {
 	return a.src === b.src && a.mime === b.mime && a.sha256 === b.sha256 && a.kind === b.kind;
 }
 
+function closeBitmap(bitmap: unknown): void {
+	if (typeof ImageBitmap !== 'undefined' && bitmap instanceof ImageBitmap) bitmap.close();
+}
+
+function destroyTexture(texture: Texture): void {
+	closeBitmap(texture.source.resource);
+	texture.destroy(true);
+}
+
 /** Decode raster image bytes into an `ImageBitmap` (browser only). */
 async function decodeBitmap(bytes: Uint8Array, mime: string): Promise<ImageBitmap> {
 	return createImageBitmap(new Blob([new Uint8Array(bytes)], { type: mime }));
@@ -79,13 +88,13 @@ export class AssetCache {
 		for (const id of [...this.bytes.keys()]) if (!keep(id)) this.bytes.delete(id);
 		for (const [id, slot] of [...this.images]) {
 			if (keep(id) && slot.state === 'ready') continue;
-			if (slot.state === 'ready') slot.value.destroy(true);
+			if (slot.state === 'ready') destroyTexture(slot.value);
 			this.images.delete(id);
 		}
 		for (const [id, slot] of [...this.svgs]) if (!keep(id) || slot.state !== 'ready') this.svgs.delete(id);
 		for (const [key, entry] of [...this.rasters]) {
 			if (keep(entry.assetId) && entry.slot.state === 'ready') continue;
-			if (entry.slot.state === 'ready') entry.slot.value.destroy(true);
+			if (entry.slot.state === 'ready') destroyTexture(entry.slot.value);
 			this.rasters.delete(key);
 		}
 		this.errors.clear();
@@ -141,11 +150,11 @@ export class AssetCache {
 					const asset = this.assets[assetId];
 					if (!asset) throw new Error(`unknown asset "${assetId}"`);
 					const bitmap = await decodeBitmap(await this.loadBytes(assetId), asset.mime);
-					const texture = new Texture({ source: new ImageSource({ resource: bitmap }) });
 					if (generation !== this.generation) {
-						texture.destroy(true);
+						bitmap.close();
 						return;
 					}
+					const texture = new Texture({ source: new ImageSource({ resource: bitmap }) });
 					this.images.set(assetId, { state: 'ready', value: texture });
 				} catch (error) {
 					if (generation === this.generation) this.images.set(assetId, { state: 'error', message: this.fail(assetId, error) });
@@ -218,11 +227,11 @@ export class AssetCache {
 					const xml = this.getSvg(assetId);
 					if (xml === undefined || xml === 'error') throw new Error(this.errors.get(assetId) ?? `svg "${assetId}" unavailable`);
 					const bitmap = await rasterizeSvg(recolorSvgCached(xml, recolor), width, height);
-					const texture = new Texture({ source: new ImageSource({ resource: bitmap, resolution }) });
 					if (generation !== this.generation) {
-						texture.destroy(true);
+						bitmap.close();
 						return;
 					}
+					const texture = new Texture({ source: new ImageSource({ resource: bitmap, resolution }) });
 					this.rasters.set(key, { assetId, slot: { state: 'ready', value: texture } });
 				} catch (error) {
 					if (generation === this.generation) {
@@ -267,14 +276,14 @@ export class AssetCache {
 		let destroyed = 0;
 		for (const [id, slot] of [...this.images]) {
 			if (keep.has(id) || slot.state !== 'ready') continue;
-			slot.value.destroy(true);
+			destroyTexture(slot.value);
 			this.images.delete(id);
 			destroyed++;
 		}
 		for (const [key, entry] of [...this.rasters]) {
 			if (entry.slot.state !== 'ready') continue;
 			if (keep.has(entry.assetId) && (keepRasters === undefined || keepRasters.has(key))) continue;
-			entry.slot.value.destroy(true);
+			destroyTexture(entry.slot.value);
 			this.rasters.delete(key);
 			destroyed++;
 		}
@@ -300,8 +309,8 @@ export class AssetCache {
 	/** Destroy every texture. The cache must not be used afterwards. */
 	destroy(): void {
 		this.generation++;
-		for (const slot of this.images.values()) if (slot.state === 'ready') slot.value.destroy(true);
-		for (const entry of this.rasters.values()) if (entry.slot.state === 'ready') entry.slot.value.destroy(true);
+		for (const slot of this.images.values()) if (slot.state === 'ready') destroyTexture(slot.value);
+		for (const entry of this.rasters.values()) if (entry.slot.state === 'ready') destroyTexture(entry.slot.value);
 		this.images.clear();
 		this.rasters.clear();
 		this.svgs.clear();

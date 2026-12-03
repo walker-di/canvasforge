@@ -165,4 +165,73 @@ describe('createNodeRasterizer', () => {
 		const raster = await decode(await rasterizer.rasterize(twoTone(), 's', 'left', 0, box));
 		expectPixel(raster, 5, 5, [255, 0, 0, 255]);
 	});
+
+	it('releases model3d and video resources immediately after rasterize() before destroy()', async () => {
+		const disposedModels: string[] = [];
+		const videoPrepared: number[] = [];
+		const bridge = {
+			prepare: async () => {},
+			draw: () => {
+				const canvas = new OffscreenCanvas(4, 4);
+				canvas.getContext('2d')?.fillRect(0, 0, 4, 4);
+				return canvas.transferToImageBitmap();
+			},
+			info: () => ({ triangles: 12, clipNames: [], warnings: [] }),
+			dispose: (nodeId: string) => {
+				disposedModels.push(nodeId);
+			},
+			destroy: () => {}
+		};
+		const rasterizer = make({
+			model3d: () => bridge,
+			video: (target) => {
+				const provider = {
+					mode: 'exact' as const,
+					prepare: async (_req: unknown, document: CFDocument) => {
+						videoPrepared.push(document.scenes[0]?.layers.length ?? -1);
+					},
+					frame: () => undefined,
+					whenReady: async () => {},
+					destroy: () => {}
+				};
+				target.setVideoProvider(provider);
+				return provider;
+			}
+		});
+		const mDoc = doc([
+			scene('s', [
+				{ id: 'm', type: 'model3d', visible: true, locked: false, transform: { ...identity }, opacity: 1, width: 16, height: 16, source: { kind: 'primitive', shape: 'cube' } },
+				{ id: 'v', type: 'video', visible: true, locked: false, transform: { ...identity }, opacity: 1, width: 16, height: 16, fit: 'fill', assetId: 'vid', volume: 1, playbackRate: 1 }
+			])
+		]);
+		await rasterizer.rasterize(mDoc, 's', 'm', 0, { x: 0, y: 0, width: 16, height: 16 });
+		expect(disposedModels).toEqual(['m']);
+		await rasterizer.rasterize(mDoc, 's', 'v', 0, { x: 0, y: 0, width: 16, height: 16 });
+		expect(videoPrepared).toEqual([1, 0, 1, 0]);
+	});
+
+	it('recovers if renderer creation rejects once and caps CSS output dimensions to MAX_RASTER_SIDE', async () => {
+		let failOnce = true;
+		const rasterizer = make({
+			resolution: 2,
+			renderer: async (opts) => {
+				if (failOnce) {
+					failOnce = false;
+					throw new Error('transient gpu init failure');
+				}
+				return createRenderer(opts);
+			}
+		});
+		const d = twoTone();
+		await expect(rasterizer.rasterize(d, 's', 'left', 0, { x: 0, y: 0, width: 10, height: 10 })).rejects.toThrow('transient gpu init failure');
+		// Next call creates a fresh renderer instead of awaiting the rejected promise forever.
+		const ok = await decode(await rasterizer.rasterize(d, 's', 'left', 0, { x: 0, y: 0, width: 10, height: 10 }));
+		expectPixel(ok, 5, 5, [255, 0, 0, 255]);
+
+		// Oversized box * resolution * scale must stay within MAX_RASTER_SIDE pixels per side.
+		const scaledUrl = await rasterizer.rasterize(d, 's', 'left', 0, { x: 0, y: 0, width: 1000, height: 500 }, 3);
+		const scaled = await decode(scaledUrl);
+		expect(scaled.width).toBeLessThanOrEqual(MAX_RASTER_SIDE);
+		expect(scaled.height).toBeLessThanOrEqual(MAX_RASTER_SIDE);
+	});
 });

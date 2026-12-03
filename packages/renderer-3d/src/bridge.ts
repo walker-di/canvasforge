@@ -70,7 +70,6 @@ export function isSoftwareRasterizer(gl: WebGLRenderingContext | WebGL2Rendering
 	const software = (name: unknown): boolean => typeof name === 'string' && /swiftshader|llvmpipe|softpipe|basic render driver/iu.test(name);
 	const plain = gl.getParameter(gl.RENDERER) as unknown;
 	if (software(plain)) return true;
-	if (typeof plain === 'string' && plain !== 'WebKit WebGL') return false;
 	const debug = gl.getExtension('WEBGL_debug_renderer_info');
 	return debug ? software(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : false;
 }
@@ -311,9 +310,12 @@ export function createModel3dBridge(options: Model3dBridgeOptions): Model3dBridg
 	const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, premultipliedAlpha: true, preserveDrawingBuffer: false });
 	renderer.setPixelRatio(1);
 	renderer.setClearColor(0x000000, 0);
+	renderer.autoClear = false;
 	const requested = options.canvasSizing ?? 'auto';
 	const canvasSizing: Model3dCanvasSizing = requested === 'auto' ? (isSoftwareRasterizer(renderer.getContext()) ? 'fit' : 'shared') : requested;
 	const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 1000);
+	camera.position.set(0, 0, 1);
+	camera.lookAt(0, 0, 0);
 	const models = new Map<string, NodeModel>();
 	const originals = new WeakMap<Three.Material, MaterialOriginal>();
 	const rotation: Model3dRotation = { x: 0, y: 0, z: 0 };
@@ -361,26 +363,52 @@ export function createModel3dBridge(options: Model3dBridgeOptions): Model3dBridg
 	}
 
 	async function loadGltf(): Promise<GLTFLoader> {
-		gltfLoader ??= (async () => {
-			const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/libs/meshopt_decoder.module.js')]);
-			// Belt and braces after `checkGltfJson`: anything but data: / blob: URLs resolves to nothing.
-			const manager = new THREE.LoadingManager();
-			manager.setURLModifier((url) => (url.startsWith('data:') || url.startsWith('blob:') ? url : 'data:application/octet-stream;base64,'));
-			const loader = new GLTFLoader(manager);
-			loader.setMeshoptDecoder(MeshoptDecoder);
-			if (options.dracoPath) {
-				const { DRACOLoader } = await import('three/addons/loaders/DRACOLoader.js');
-				draco = new DRACOLoader().setDecoderPath(options.dracoPath);
-				loader.setDRACOLoader(draco);
-			}
-			if (options.basisPath) {
-				const { KTX2Loader } = await import('three/addons/loaders/KTX2Loader.js');
-				ktx2 = new KTX2Loader().setTranscoderPath(options.basisPath).detectSupport(renderer);
-				loader.setKTX2Loader(ktx2);
-			}
-			return loader;
-		})();
+		if (!gltfLoader) {
+			const pending = (async () => {
+				const [{ GLTFLoader }, { MeshoptDecoder }] = await Promise.all([import('three/addons/loaders/GLTFLoader.js'), import('three/addons/libs/meshopt_decoder.module.js')]);
+				assertAlive();
+				// Belt and braces after `checkGltfJson`: anything but data: / blob: URLs resolves to nothing.
+				const manager = new THREE.LoadingManager();
+				manager.setURLModifier((url) => (url.startsWith('data:') || url.startsWith('blob:') ? url : 'data:application/octet-stream;base64,'));
+				const loader = new GLTFLoader(manager);
+				loader.setMeshoptDecoder(MeshoptDecoder);
+				if (options.dracoPath) {
+					const { DRACOLoader } = await import('three/addons/loaders/DRACOLoader.js');
+					assertAlive();
+					draco = new DRACOLoader().setDecoderPath(options.dracoPath);
+					loader.setDRACOLoader(draco);
+				}
+				if (options.basisPath) {
+					const { KTX2Loader } = await import('three/addons/loaders/KTX2Loader.js');
+					if (destroyed) {
+						draco?.dispose();
+						draco = undefined;
+						throw new Error('3D bridge destroyed');
+					}
+					ktx2 = new KTX2Loader().setTranscoderPath(options.basisPath).detectSupport(renderer);
+					loader.setKTX2Loader(ktx2);
+				}
+				return loader;
+			})();
+			gltfLoader = pending;
+			pending.catch(() => {
+				if (gltfLoader === pending) gltfLoader = undefined;
+			});
+		}
 		return gltfLoader;
+	}
+
+	function isCanvasImageSource(image: unknown): image is CanvasImageSource {
+		if (!image || typeof image !== 'object') return false;
+		return (
+			(typeof HTMLImageElement !== 'undefined' && image instanceof HTMLImageElement) ||
+			(typeof SVGImageElement !== 'undefined' && image instanceof SVGImageElement) ||
+			(typeof HTMLVideoElement !== 'undefined' && image instanceof HTMLVideoElement) ||
+			(typeof HTMLCanvasElement !== 'undefined' && image instanceof HTMLCanvasElement) ||
+			(typeof ImageBitmap !== 'undefined' && image instanceof ImageBitmap) ||
+			(typeof OffscreenCanvas !== 'undefined' && image instanceof OffscreenCanvas) ||
+			(typeof VideoFrame !== 'undefined' && image instanceof VideoFrame)
+		);
 	}
 
 	/** Downscale textures over `maxTextureSide` (aspect kept) and report it. */
@@ -402,11 +430,12 @@ export function createModel3dBridge(options: Model3dBridgeOptions): Model3dBridg
 						compressed++;
 						continue;
 					}
+					if (!isCanvasImageSource(texture.image)) continue;
 					const scale = limits.maxTextureSide / side;
 					const target = new OffscreenCanvas(Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale)));
 					const context = target.getContext('2d');
 					if (!context) continue;
-					context.drawImage(texture.image as CanvasImageSource, 0, 0, target.width, target.height);
+					context.drawImage(texture.image, 0, 0, target.width, target.height);
 					const old = texture.image as { close?: () => void };
 					texture.image = target.transferToImageBitmap();
 					if (typeof ImageBitmap !== 'undefined' && old instanceof ImageBitmap) old.close();
@@ -459,35 +488,31 @@ export function createModel3dBridge(options: Model3dBridgeOptions): Model3dBridg
 			}
 			if (!root) throw new Model3dError('parse', 'the glTF file has no scene');
 		}
-		const triangles = countTriangles(root);
-		const warnings: Model3dWarning[] = [];
-		if (triangles === 0) {
+		try {
+			const triangles = countTriangles(root);
+			const warnings: Model3dWarning[] = [];
+			if (triangles === 0) throw new Model3dError('parse', 'the model has no triangles to draw');
+			if (triangles > limits.maxTriangles) throw new Model3dError('too_complex', `the model has ${triangles} triangles, more than the ${limits.maxTriangles} allowed`);
+			if (!finitePositions(root)) throw new Model3dError('parse', 'the model has vertex positions that are not numbers (a face may refer to a vertex the file does not have)');
+			if (triangles > limits.warnTriangles) warnings.push({ code: 'many_triangles', message: `the model has ${triangles} triangles; over ${limits.warnTriangles} drawing may be slow` });
+			limitTextures(root, warnings);
+			// Centre the model and fit it into a unit sphere, so camera distances mean the same for every model.
+			const holder = new THREE.Group();
+			holder.add(root);
+			root.updateMatrixWorld(true);
+			const sphere = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
+			const scale = sphere.radius > 0 && Number.isFinite(sphere.radius) ? 1 / sphere.radius : 1;
+			holder.scale.setScalar(scale);
+			holder.position.copy(sphere.center).multiplyScalar(-scale);
+			const materials = new Set<Three.Material>();
+			root.traverse((object) => {
+				for (const material of meshMaterials(object)) materials.add(material);
+			});
+			return { root: holder, clips, triangles, warnings, format, materials: [...materials], tinted: [...materials] };
+		} catch (error) {
 			disposeObject(root);
-			throw new Model3dError('parse', 'the model has no triangles to draw');
+			throw error;
 		}
-		if (triangles > limits.maxTriangles) {
-			disposeObject(root);
-			throw new Model3dError('too_complex', `the model has ${triangles} triangles, more than the ${limits.maxTriangles} allowed`);
-		}
-		if (!finitePositions(root)) {
-			disposeObject(root);
-			throw new Model3dError('parse', 'the model has vertex positions that are not numbers (a face may refer to a vertex the file does not have)');
-		}
-		if (triangles > limits.warnTriangles) warnings.push({ code: 'many_triangles', message: `the model has ${triangles} triangles; over ${limits.warnTriangles} drawing may be slow` });
-		limitTextures(root, warnings);
-		// Centre the model and fit it into a unit sphere, so camera distances mean the same for every model.
-		const holder = new THREE.Group();
-		holder.add(root);
-		root.updateMatrixWorld(true);
-		const sphere = new THREE.Box3().setFromObject(root).getBoundingSphere(new THREE.Sphere());
-		const scale = sphere.radius > 0 && Number.isFinite(sphere.radius) ? 1 / sphere.radius : 1;
-		holder.scale.setScalar(scale);
-		holder.position.copy(sphere.center).multiplyScalar(-scale);
-		const materials = new Set<Three.Material>();
-		root.traverse((object) => {
-			for (const material of meshMaterials(object)) materials.add(material);
-		});
-		return { root: holder, clips, triangles, warnings, format, materials: [...materials], tinted: [...materials] };
 	}
 
 	function primitiveModel(shape: Extract<Model3dNode['source'], { kind: 'primitive' }>['shape']): ParsedModel {
@@ -671,9 +696,15 @@ export function createModel3dBridge(options: Model3dBridgeOptions): Model3dBridg
 	let roomEnvironment: (new () => Three.Scene & { dispose(): void }) | undefined;
 	let roomLoad: Promise<void> | undefined;
 	function loadRoomEnvironment(): Promise<void> {
-		roomLoad ??= import('three/addons/environments/RoomEnvironment.js').then((module) => {
-			roomEnvironment = module.RoomEnvironment;
-		});
+		if (!roomLoad) {
+			const pending = import('three/addons/environments/RoomEnvironment.js').then((module) => {
+				roomEnvironment = module.RoomEnvironment;
+			});
+			roomLoad = pending;
+			pending.catch(() => {
+				if (roomLoad === pending) roomLoad = undefined;
+			});
+		}
 		return roomLoad;
 	}
 
@@ -716,13 +747,17 @@ export function createModel3dBridge(options: Model3dBridgeOptions): Model3dBridg
 			const room = node.environment === 'room' && roomEnvironment !== undefined;
 			model.scene.environment = room ? ensureEnvironment(roomEnvironment as NonNullable<typeof roomEnvironment>) : null;
 			model.lights.visible = !room;
-			camera.fov = node.camera.fov;
-			camera.aspect = node.width > 0 && node.height > 0 ? node.width / node.height : 1;
-			camera.near = Math.max(0.01, node.camera.distance / 1000);
-			camera.far = node.camera.distance + 100;
-			camera.position.set(0, 0, node.camera.distance);
-			camera.lookAt(0, 0, 0);
-			camera.updateProjectionMatrix();
+			const aspect = node.width > 0 && node.height > 0 ? node.width / node.height : 1;
+			const near = Math.max(0.01, node.camera.distance / 1000);
+			const far = node.camera.distance + 100;
+			if (camera.fov !== node.camera.fov || camera.aspect !== aspect || camera.near !== near || camera.far !== far) {
+				camera.fov = node.camera.fov;
+				camera.aspect = aspect;
+				camera.near = near;
+				camera.far = far;
+				camera.updateProjectionMatrix();
+			}
+			camera.position.z = node.camera.distance;
 			const width = Math.max(1, Math.round(size.width));
 			const height = Math.max(1, Math.round(size.height));
 			const crop = canvasSizing === 'shared' ? cropCanvas(model, width, height) : undefined;

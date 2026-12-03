@@ -155,6 +155,7 @@ class Player implements AudioPlayer {
 	/** Event ids already scheduled on `timeline`. */
 	private readonly done = new Set<string>();
 	private readonly active = new Map<string, Active>();
+	private readonly pendingDecodes = new Set<string>();
 	private driftTicks = 0;
 	private waiting = false;
 	private readonly onState = (): void => {
@@ -204,10 +205,17 @@ class Player implements AudioPlayer {
 	private applyMaster(): void {
 		if (!this.master || !this.ctx) return;
 		const value = this.mutedValue ? 0 : this.volumeValue;
-		this.master.gain.cancelScheduledValues?.(0);
-		// A short ramp avoids a click when the volume jumps.
-		this.master.gain.setValueAtTime(this.master.gain.value, this.ctx.currentTime);
-		this.master.gain.linearRampToValueAtTime(value, this.ctx.currentTime + 0.015);
+		const now = this.ctx.currentTime;
+		const gain = this.master.gain as typeof this.master.gain & { cancelAndHoldAtTime?: (time: number) => unknown };
+		if (typeof gain.cancelAndHoldAtTime === 'function') {
+			gain.cancelAndHoldAtTime(now);
+		} else {
+			const current = gain.value;
+			gain.cancelScheduledValues?.(now);
+			// A short ramp avoids a click when the volume jumps.
+			gain.setValueAtTime(current, now);
+		}
+		gain.linearRampToValueAtTime(value, now + 0.015);
 	}
 
 	/** Rate decoded audio is asked for: the context's once it exists. */
@@ -282,6 +290,7 @@ class Player implements AudioPlayer {
 				ctx.resume().catch(() => undefined);
 			}
 			if (this.timeline) this.stopAll();
+			this.rate = rate;
 			return;
 		}
 		this.waiting = false;
@@ -322,11 +331,25 @@ class Player implements AudioPlayer {
 		const signature = this.signature;
 		for (const asset of assets) {
 			if (this.cache.peek(asset, rate) !== undefined) continue;
-			void this.cache.get(asset, rate).then(() => {
-				// A buffer that arrives while playing joins at the current time.
-				if (!this.destroyed && this.timeline && this.ctx && this.signature === signature) this.topUp(this.docNow());
-			});
+			this.requestDecode(asset, rate, signature);
 		}
+	}
+
+	private requestDecode(asset: AssetRef, rate: number, signature: string, timeline?: AudioTimeline): void {
+		const decodeKey = `${assetKey(asset)}@${rate}`;
+		if (this.pendingDecodes.has(decodeKey)) return;
+		this.pendingDecodes.add(decodeKey);
+		void this.cache
+			.get(asset, rate)
+			.then(() => {
+				// A buffer that arrives while playing joins at the current time.
+				if (!this.destroyed && this.timeline && (timeline === undefined || this.timeline === timeline) && this.ctx && this.signature === signature) {
+					this.topUp(this.docNow());
+				}
+			})
+			.finally(() => {
+				this.pendingDecodes.delete(decodeKey);
+			});
 	}
 
 	private docNow(): number {
@@ -363,9 +386,7 @@ class Player implements AudioPlayer {
 			const rate = this.bufferRate();
 			const buffer = this.cache.peek(asset, rate);
 			if (buffer === undefined) {
-				void this.cache.get(asset, rate).then(() => {
-					if (!this.destroyed && this.timeline === timeline && this.signature === signature) this.topUp(this.docNow());
-				});
+				this.requestDecode(asset, rate, signature, timeline);
 				continue;
 			}
 			this.done.add(event.id);

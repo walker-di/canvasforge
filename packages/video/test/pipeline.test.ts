@@ -451,4 +451,27 @@ describe('preview mode', () => {
 		expect(nearestFrame(shown(pipeline, 'p'), 8)).toBe(3);
 		expect(FRAME_MS).toBe(100);
 	});
+
+	it('does not re-seek infinitely when paused past element.duration or while seeking during playback', async () => {
+		clock.playing = false;
+		const { pipeline } = await previewWith(['p'], 100);
+		const element = pipeline.previewElement('p') as HTMLVideoElement;
+		if (element.readyState < 2 || element.seeking) await new Promise((resolve) => element.addEventListener('seeked', resolve, { once: true }));
+		// Target past duration (800 ms): seek once to clamped duration, subsequent ticks do not re-seek.
+		const beforeEnd = pipeline.stats().previewSeeks;
+		await pipeline.prepare([request('p', videoAsset('a'), 5000)], EMPTY_DOC);
+		expect(pipeline.stats().previewSeeks).toBe(beforeEnd + 1);
+		if (element.seeking) await new Promise((resolve) => element.addEventListener('seeked', resolve, { once: true }));
+		await pipeline.prepare([request('p', videoAsset('a'), 5000)], EMPTY_DOC);
+		await pipeline.prepare([request('p', videoAsset('a'), 5000)], EMPTY_DOC);
+		expect(pipeline.stats().previewSeeks).toBe(beforeEnd + 1);
+		// While element.seeking is true during playback, small frame steps do not abort the in-flight seek.
+		clock.playing = true;
+		await pipeline.prepare([request('p', videoAsset('a'), 100)], EMPTY_DOC);
+		const afterJump = pipeline.stats().previewSeeks;
+		expect(element.seeking).toBe(true);
+		await pipeline.prepare([request('p', videoAsset('a'), 116)], EMPTY_DOC);
+		await pipeline.prepare([request('p', videoAsset('a'), 132)], EMPTY_DOC);
+		expect(pipeline.stats().previewSeeks).toBe(afterJump);
+	});
 });

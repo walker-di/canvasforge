@@ -455,4 +455,68 @@ describe('createAudioPlayer (CF-304)', () => {
 		expect(new Set(rates)).toEqual(new Set([44_100]));
 		player.destroy();
 	});
+
+	it('recovers previously refused audio through cache.peek() once cache room frees up, and clear() forgets warnings', async () => {
+		const wav = wavBytes([signal(0.375, 48_000, () => 0.2)], 48_000);
+		const warnings: string[] = [];
+		const cache = new AudioDecodeCache({
+			assets: { loadBytes: async () => wav },
+			maxBytes: 100_000,
+			onWarning: (id) => warnings.push(id)
+		});
+		const assets = { a: { ...ASSET, id: 'a', durationMs: 375 }, b: { ...ASSET, id: 'b', src: 'asset:b.wav', durationMs: 375 } };
+		const docBoth: CFDocument = { ...makeDoc([[1000, [audioNode('x'), audioNode('y', { assetId: 'b' })]]]), assets };
+		const docBOnly: CFDocument = { ...makeDoc([[1000, [audioNode('y', { assetId: 'b' })]]]), assets };
+		const fake = fakeContext();
+		const player = createAudioPlayer({
+			assets: { loadBytes: () => Promise.reject(new Error('unused')) },
+			cache,
+			createContext: () => fake.context as unknown as PlayerAudioContext
+		});
+		player.update({ doc: docBoth, timeMs: 0, playing: true });
+		await vi.waitFor(() => expect(cache.stats().refused).toBe(1));
+		expect(player.stats().activeSources).toBe(1);
+		// Updating doc drops 'a' from retain(): peek(b) must return undefined (not null) so b retries and plays.
+		player.update({ doc: docBOnly, timeMs: 100, playing: true });
+		expect(cache.peek(assets.b)).toBeUndefined();
+		await vi.waitFor(() => expect(cache.stats().assetIds).toEqual(['b']));
+		expect(player.stats().activeSources).toBe(1);
+		expect(fake.sources.at(-1)?.started).toBeDefined();
+		// clear() also resets warned state so peek() returns undefined instead of null.
+		cache.clear();
+		expect(cache.peek(assets.b)).toBeUndefined();
+		player.destroy();
+	});
+
+	it('applies master volume ramps from the current gain without resetting to 1 via cancelScheduledValues(0)', () => {
+		const doc = makeDoc([[2000, [audioNode('n')]]]);
+		const { player, fake } = setup(doc);
+		player.update({ doc, timeMs: 0, playing: true });
+		const master = fake.gains[0]!;
+		master.gain.value = 0.25;
+		player.setVolume(0.5);
+		expect(master.gain.calls).toEqual([
+			{ kind: 'cancel', value: 0, time: 10 },
+			{ kind: 'set', value: 0.25, time: 10 },
+			{ kind: 'ramp', value: 0.5, time: 10.015 }
+		]);
+		player.destroy();
+	});
+
+	it('preserves rate changes made while the AudioContext is suspended and deduplicates pending decode callbacks', async () => {
+		const doc = makeDoc([[2000, [audioNode('n')]]]);
+		const cache = fakeCache(false);
+		const { player, fake } = setup(doc, { state: 'suspended', cache });
+		player.update({ doc, timeMs: 0, playing: true, rate: 1.5 });
+		// Update multiple frames while suspended and decoding: should only request decode once.
+		for (let i = 1; i <= 5; i++) player.update({ doc, timeMs: i * 16, playing: true, rate: 2 });
+		expect(cache.gets).toBe(1);
+		cache.release();
+		await Promise.resolve();
+		await Promise.resolve();
+		fake.context.setState('running');
+		expect(fake.sources).toHaveLength(1);
+		expect(fake.sources[0]?.playbackRate.value).toBe(2);
+		player.destroy();
+	});
 });

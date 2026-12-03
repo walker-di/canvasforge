@@ -905,7 +905,9 @@ export function buildNode(node: Node, context: BuildContext, parent?: NodeEntry)
 function blendCarrier(blend: Exclude<NonNullable<Node['blendMode']>, 'normal'>): Filter {
 	if (blend === 'overlay') {
 		registerOverlayBlend();
-		return new OverlayBlend();
+		const filter = new OverlayBlend();
+		filter.resolution = 'inherit' as unknown as number;
+		return filter;
 	}
 	const filter = new AlphaFilter({ alpha: 1, resolution: 'inherit' as unknown as number });
 	filter.blendMode = BLEND[blend];
@@ -962,7 +964,7 @@ export function destroyDisplay(container: Container): void {
 	container.mask = null;
 	container.filters = null;
 	if (container instanceof Graphics) container.destroy({ context: true });
-	else if (container instanceof Text) container.destroy();
+	else if (container instanceof Text) container.destroy({ style: true });
 	else if (container instanceof Sprite) container.destroy({ texture: false });
 	else container.destroy();
 }

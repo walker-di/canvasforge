@@ -1,4 +1,5 @@
 import { sanitizeFontFamily, type TextMeasurer, type TextMetrics, type TextStyle } from '@canvasforge/core';
+import { fontGeneration } from './fonts.js';
 
 // `sanitizeFontFamily` lives in @canvasforge/core (CF-207: the SVG exporter writes the same family).
 export { sanitizeFontFamily } from '@canvasforge/core';
@@ -76,13 +77,16 @@ export function createCanvasMeasurer(): TextMeasurer {
 	if (!context) throw new Error('createCanvasMeasurer: no 2D context available');
 	const cache = new Map<string, TextMetrics>();
 	let faceCount = -1;
+	let faceEpoch = -1;
 	return {
 		measure(text: string, style: TextStyle): TextMetrics {
 			const fonts = fontSet();
 			const count = fonts?.size ?? 0;
-			if (count !== faceCount) {
+			const epoch = fontGeneration();
+			if (count !== faceCount || epoch !== faceEpoch) {
 				cache.clear();
 				faceCount = count;
+				faceEpoch = epoch;
 			}
 			const font = cssFontString(style);
 			const key = `${font}\u0000${text}`;

@@ -107,6 +107,7 @@ float glitchRandom(float step, float slice, uint salt) {
 
 vec4 readA(vec2 p, bool wrap) {
     float x = wrap ? fract(p.x) : p.x;
+    if (wrap && x >= 1.0) x = 0.0;
     if (x < 0.0 || x >= 1.0 || p.y < 0.0 || p.y >= 1.0) {
         return vec4(0.0);
     }
@@ -115,6 +116,7 @@ vec4 readA(vec2 p, bool wrap) {
 
 vec4 readB(vec2 p, bool wrap) {
     float x = wrap ? fract(p.x) : p.x;
+    if (wrap && x >= 1.0) x = 0.0;
     if (x < 0.0 || x >= 1.0 || p.y < 0.0 || p.y >= 1.0) {
         return vec4(0.0);
     }
@@ -300,7 +302,10 @@ fn glitchRandom(step: f32, slice: f32, salt: u32) -> f32 {
 }
 
 fn readA(p: vec2<f32>, wrap: bool) -> vec4<f32> {
-  let x = select(p.x, fract(p.x), wrap);
+  var x = select(p.x, fract(p.x), wrap);
+  if (wrap && x >= 1.0) {
+    x = 0.0;
+  }
   if (x < 0.0 || x >= 1.0 || p.y < 0.0 || p.y >= 1.0) {
     return vec4<f32>(0.0);
   }
@@ -308,7 +313,10 @@ fn readA(p: vec2<f32>, wrap: bool) -> vec4<f32> {
 }
 
 fn readB(p: vec2<f32>, wrap: bool) -> vec4<f32> {
-  let x = select(p.x, fract(p.x), wrap);
+  var x = select(p.x, fract(p.x), wrap);
+  if (wrap && x >= 1.0) {
+    x = 0.0;
+  }
   if (x < 0.0 || x >= 1.0 || p.y < 0.0 || p.y >= 1.0) {
     return vec4<f32>(0.0);
   }

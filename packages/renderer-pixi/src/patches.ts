@@ -60,13 +60,13 @@ function idOf(value: unknown): string | undefined {
 export function planPatches(doc: CFDocument, patches: readonly CFPatch[]): PatchPlan {
 	const plan: PatchPlan = { full: false, scenes: [], layers: [], nodes: [] };
 	let scenesStructural = false;
-	const layersStructural = new Set<unknown>();
+	const layersStructural = new Set<string>();
 	const childrenStructural = new Set<string>();
 	for (const patch of patches) {
 		const path = patch.path;
 		if (path[0] !== 'scenes') continue;
 		if (path.length === 1 || (path.length === 2 && (isStructural(patch) || path[1] === 'length'))) scenesStructural = true;
-		if (path.length === 4 && path[2] === 'layers' && (isStructural(patch) || path[3] === 'length')) layersStructural.add(path[1]);
+		if (path.length === 4 && path[2] === 'layers' && (isStructural(patch) || path[3] === 'length')) layersStructural.add(String(path[1]));
 		if (path.length === 6 && path[4] === 'children' && (isStructural(patch) || path[5] === 'length')) {
 			childrenStructural.add(`${String(path[1])}/${String(path[3])}`);
 		}
@@ -110,12 +110,12 @@ export function planPatches(doc: CFDocument, patches: readonly CFPatch[]): Patch
 		if (path.length === 4) {
 			const id = idOf(patch.value);
 			if (patch.op === 'replace') {
-				if (id !== undefined && !layersStructural.has(sceneKey)) layers.add(id);
+				if (id !== undefined && !layersStructural.has(String(sceneKey))) layers.add(id);
 				else scenes.add(scene.id);
 			}
 			continue;
 		}
-		if (layersStructural.has(sceneKey)) {
+		if (layersStructural.has(String(sceneKey))) {
 			scenes.add(scene.id);
 			continue;
 		}

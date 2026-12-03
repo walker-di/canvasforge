@@ -518,5 +518,139 @@ describe('image export', () => {
 		await renderer.renderAt(0);
 		await expect(renderer.extract({ scale: -1 })).rejects.toThrow('invalid extract scale -1');
 		await expect(renderer.extract({ scale: Number.NaN })).rejects.toThrow('invalid extract scale NaN');
+		await expect(renderer.extract({ format: 'toString' as never })).rejects.toThrow('unsupported format "toString"');
+		await expect(renderer.extract({ format: 'gif' as never })).rejects.toThrow('unsupported format "gif"');
+	});
+
+	it('does not cache superseded font loads or dispose retired loaders when setDocument races prepare()', async () => {
+		const calls: string[] = [];
+		let releaseFirst: (() => void) | undefined;
+		const fonts = {
+			ensure: vi.fn(async (requests: readonly { family: string }[]) => {
+				calls.push(requests.map((r) => r.family).join(','));
+				if (calls.length === 1) {
+					await new Promise<void>((resolve) => {
+						releaseFirst = resolve;
+					});
+				}
+			}),
+			dispose: vi.fn()
+		};
+		const renderer = await makeRenderer({ fonts });
+		const d1 = doc([scene('s', [text('t1', 'Hi', { base: { fontFamily: 'RaceFont', fontSize: 18, fontWeight: 400, italic: false, fill: '#ffffff', letterSpacing: 0 } })])]);
+		const d2 = doc([scene('s', [text('t2', 'Yo', { base: { fontFamily: 'RaceFont', fontSize: 18, fontWeight: 400, italic: false, fill: '#ffffff', letterSpacing: 0 } })])]);
+		renderer.setDocument(d1);
+		const p1 = renderer.renderAt(0);
+		await vi.waitFor(() => expect(calls).toEqual(['RaceFont']));
+		// Supersede doc1 while its font load is still pending, then let the first load resolve.
+		renderer.setDocument(d2);
+		releaseFirst?.();
+		await p1;
+		// Because doc2 bumped version before load1 resolved, load1 must NOT mark RaceFont ensured for doc2.
+		await renderer.renderAt(0);
+		expect(calls).toEqual(['RaceFont', 'RaceFont']);
+	});
+
+	it('closes ImageBitmaps on asset release, sync, stale-generation decode, and destroy', async () => {
+		const closeSpy = vi.spyOn(ImageBitmap.prototype, 'close');
+		try {
+			const png = await solidPng([255, 0, 0, 255], 4);
+			let releaseSlow: ((bytes: Uint8Array) => void) | undefined;
+			let slow = true;
+			const assets = {
+				loadBytes: vi.fn(async (asset: { id: string }) => {
+					if (asset.id === 'slow' && slow) {
+						return await new Promise<Uint8Array>((resolve) => {
+							releaseSlow = resolve;
+						});
+					}
+					return png;
+				})
+			};
+			const renderer = await makeRenderer({ assets });
+			const dImg = doc([scene('s', [imageNode('img', 'fast')])], { assets: { fast: imageAsset('fast') } });
+			renderer.setDocument(dImg);
+			await renderer.renderAt(0);
+			expect(renderer.stats().texturesLive).toBeGreaterThan(0);
+
+			// Switching documents drops the old ImageBitmap texture and closes its ImageBitmap.
+			renderer.setDocument(doc([scene('s', [rect('r')])]));
+			expect(closeSpy).toHaveBeenCalledTimes(1);
+
+			// A decode that finishes after setDocument() invalidated its generation closes immediately without leaking.
+			renderer.setDocument(doc([scene('s', [imageNode('img2', 'slow')])], { assets: { slow: imageAsset('slow') } }));
+			const pendingSlow = renderer.renderAt(0);
+			await vi.waitFor(() => expect(releaseSlow).toBeTypeOf('function'));
+			renderer.setDocument(doc([scene('s', [rect('r2')])]));
+			releaseSlow?.(png);
+			await pendingSlow;
+			expect(closeSpy).toHaveBeenCalledTimes(2);
+
+			// Same on destroy() when textures are live.
+			slow = false;
+			renderer.setDocument(dImg);
+			await renderer.renderAt(0);
+			renderer.destroy();
+			expect(closeSpy).toHaveBeenCalledTimes(3);
+		} finally {
+			closeSpy.mockRestore();
+		}
+	});
+
+	it('recreates scaled extract targets on concurrent resize() and handles destroy() safely', async () => {
+		let triggerOnce = false;
+		const renderer = await makeRenderer({ width: 32, height: 32 });
+		renderer.setVideoProvider({
+			mode: 'exact',
+			prepare: async () => {
+				if (triggerOnce) {
+					triggerOnce = false;
+					renderer.resize(48, 24);
+				}
+			},
+			frame: () => undefined,
+			whenReady: async () => {}
+		});
+		renderer.setDocument(
+			doc([
+				scene('s', [
+					rect('r', { width: 64, height: 64, fill: '#00ff00' }),
+					{ id: 'v', type: 'video', visible: true, locked: false, transform: { ...identity }, opacity: 1, width: 8, height: 8, fit: 'fill', assetId: 'vid', volume: 1, playbackRate: 1 }
+				])
+			])
+		);
+		await renderer.renderAt(0);
+		// Second extract calls draw() which triggers resize(48, 24) mid-framePixels.
+		triggerOnce = true;
+		const blob = await renderer.extract({ format: 'png', scale: 2 });
+		const bitmap = await createImageBitmap(blob);
+		expect({ width: bitmap.width, height: bitmap.height }).toEqual({ width: 96, height: 48 });
+		bitmap.close();
+
+		// Destroying while an extract is queued/running never fails trying to restore/unbind display on a destroyed root.
+		const pendingExtract = renderer.extract({ format: 'png', scale: 2 });
+		renderer.destroy();
+		await expect(pendingExtract).rejects.toThrow(/destroyed/u);
+	});
+
+	it('renders filtered nodes with overlay blend mode at resolution > 1 and scaled extract', async () => {
+		const renderer = await makeRenderer({ width: 32, height: 32, resolution: 2 });
+		const backdrop = rect('bg', { width: 32, height: 32, fill: '#808080' });
+		const top = rect('fg', {
+			width: 32,
+			height: 32,
+			fill: '#ff0000',
+			blendMode: 'overlay',
+			effects: [{ type: 'blur', radius: 2 }]
+		});
+		renderer.setDocument(doc([scene('s', [backdrop, top])], { width: 32, height: 32 }));
+		await renderer.renderAt(0);
+		const pixels = await renderer.readPixels();
+		expect(pixels.width).toBe(64);
+		expectPixel(pixels, 32, 32, [255, 0, 0, 255], 4);
+		const scaled = await renderer.extract({ format: 'png', scale: 2 });
+		const bitmap = await createImageBitmap(scaled);
+		expect({ width: bitmap.width, height: bitmap.height }).toEqual({ width: 128, height: 128 });
+		bitmap.close();
 	});
 });

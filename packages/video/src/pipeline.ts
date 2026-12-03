@@ -111,12 +111,15 @@ interface NodeState {
 	element: HTMLVideoElement | undefined;
 	elementVersion: number;
 	elementTime: number;
+	/** Target time (s) passed to the element's last seek (`NaN` once settled during playback). */
+	elementSeekTarget: number;
 	/** `readyState` at the last version change. */
 	elementReady: number;
 	/** Display size of the element's last frame with data (0 before it had any). */
 	elementWidth: number;
 	elementHeight: number;
 	onElementError: (() => void) | undefined;
+	onFrameCallbackId: number | undefined;
 }
 
 function assetKey(asset: AssetRef): string {
@@ -313,7 +316,12 @@ class Pipeline implements MediaPipeline {
 		state.elementWidth = 0;
 		state.elementHeight = 0;
 		state.elementTime = Number.NaN;
+		state.elementSeekTarget = Number.NaN;
 		state.elementReady = -1;
+		if (state.onFrameCallbackId !== undefined && typeof element.cancelVideoFrameCallback === 'function') {
+			element.cancelVideoFrameCallback(state.onFrameCallbackId);
+		}
+		state.onFrameCallbackId = undefined;
 		if (state.onElementError) element.removeEventListener('error', state.onElementError);
 		state.onElementError = undefined;
 		element.pause();
@@ -385,10 +393,12 @@ class Pipeline implements MediaPipeline {
 				element: undefined,
 				elementVersion: 0,
 				elementTime: Number.NaN,
+				elementSeekTarget: Number.NaN,
 				elementReady: -1,
 				elementWidth: 0,
 				elementHeight: 0,
-				onElementError: undefined
+				onElementError: undefined,
+				onFrameCallbackId: undefined
 			};
 			this.nodes.set(request.nodeId, state);
 			const asset = request.asset;
@@ -615,9 +625,9 @@ class Pipeline implements MediaPipeline {
 			const onPresented = (): void => {
 				if (this.destroyed || this.nodes.get(state.nodeId) !== state || (state.element !== undefined && state.element !== element)) return;
 				state.elementVersion++;
-				element.requestVideoFrameCallback(onPresented);
+				state.onFrameCallbackId = element.requestVideoFrameCallback(onPresented);
 			};
-			element.requestVideoFrameCallback(onPresented);
+			state.onFrameCallbackId = element.requestVideoFrameCallback(onPresented);
 		}
 		element.src = url;
 		return element;
@@ -645,19 +655,28 @@ class Pipeline implements MediaPipeline {
 			const element = state.element;
 			const rate = Math.min(16, Math.max(0.0625, request.node.playbackRate * clockRate));
 			if (element.playbackRate !== rate) element.playbackRate = rate;
-			const target = request.mediaMs;
-			const drift = Math.abs(element.currentTime * 1000 - target);
+			let targetS = Math.max(0, request.mediaMs / 1000);
+			if (Number.isFinite(element.duration) && element.duration >= 0) {
+				targetS = Math.min(targetS, element.duration);
+			}
+			const drift = Math.abs(element.currentTime - targetS) * 1000;
 			// A held request (the incoming scene of a transition) is a still frame, like a paused clock.
 			if (playing && !request.ended && request.held !== true) {
-				if (drift > this.maxDriftMs) {
-					element.currentTime = target / 1000;
+				const seekJump = Math.max(this.maxDriftMs * 3, 250);
+				const jumpedWhileSeeking = !Number.isFinite(state.elementSeekTarget) || Math.abs(state.elementSeekTarget - targetS) * 1000 > seekJump;
+				if (drift > this.maxDriftMs && (!element.seeking || jumpedWhileSeeking)) {
+					element.currentTime = targetS;
+					state.elementSeekTarget = targetS;
 					this.previewSeeks++;
+				} else if (!element.seeking) {
+					state.elementSeekTarget = Number.NaN;
 				}
 				if (element.paused) element.play().catch(() => undefined);
 			} else {
 				if (!element.paused) element.pause();
-				if (drift > 0.5) {
-					element.currentTime = target / 1000;
+				if (drift > 0.5 && state.elementSeekTarget !== targetS) {
+					element.currentTime = targetS;
+					state.elementSeekTarget = targetS;
 					this.previewSeeks++;
 				}
 			}

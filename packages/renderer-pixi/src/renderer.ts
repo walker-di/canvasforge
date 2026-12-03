@@ -636,10 +636,12 @@ class PixiRenderer implements Renderer {
 
 	/** Destroy `targets`, first unbinding them from the transition quad and the fallback sprites. */
 	private destroyTargets(targets: Targets): void {
-		this.transitionQuad.releaseFrames();
-		this.transitionMesh.releaseFrames();
-		this.fallbackA.texture = Texture.EMPTY;
-		this.fallbackB.texture = Texture.EMPTY;
+		if (!this.compositeRoot.destroyed) this.transitionQuad.releaseFrames();
+		if (!this.compositeRoot3d.destroyed) this.transitionMesh.releaseFrames();
+		if (!this.fallbackRoot.destroyed) {
+			this.fallbackA.texture = Texture.EMPTY;
+			this.fallbackB.texture = Texture.EMPTY;
+		}
 		targets.frame.destroy(true);
 		targets.a.destroy(true);
 		targets.b.destroy(true);
@@ -694,6 +696,13 @@ class PixiRenderer implements Renderer {
 		this.doc = resolved;
 		this.version++;
 		this.assets.sync(doc.assets, referencedAssets(resolved));
+		if (this.preparedModels.size > 0) {
+			const keep = new Set<string>();
+			for (const scene of resolved.scenes) {
+				for (const node of sceneNodes(scene)) if (node.type === 'model3d') keep.add(node.id);
+			}
+			this.disposeModels(this.bridge, keep);
+		}
 		if (!this.options.fonts) {
 			if (this.fontLoader) this.retiredFontLoaders.push(this.fontLoader);
 			this.fontLoader = createBrowserFontLoader(doc, this.options.assets);
@@ -956,6 +965,8 @@ class PixiRenderer implements Renderer {
 
 	/** Load every font and texture the given scenes need. Never rejects; failures are recorded. */
 	private async prepare(doc: CFDocument, scenes: readonly Scene[]): Promise<void> {
+		const version = this.version;
+		const loader = this.fontLoader;
 		const fonts = new Map<string, FontRequest>();
 		const loads: Promise<void>[] = [];
 		const svgNodes: Extract<Node, { type: 'svg' }>[] = [];
@@ -988,20 +999,23 @@ class PixiRenderer implements Renderer {
 				}
 			}
 		}
-		if (fonts.size > 0 && this.fontLoader) {
+		if (fonts.size > 0 && loader) {
 			const requests = [...fonts.values()];
-			const load = this.fontLoader.ensure(requests).catch((error: unknown) => {
+			const load = loader.ensure(requests).catch((error: unknown) => {
 				this.assets.recordError('fonts', error instanceof Error ? error.message : String(error));
 			});
 			this.fontLoads.add(load);
 			void load.finally(() => this.fontLoads.delete(load));
 			loads.push(
 				load.then(() => {
-					for (const key of fonts.keys()) this.ensuredFonts.add(key);
+					if (this.version === version && this.fontLoader === loader) {
+						for (const key of fonts.keys()) this.ensuredFonts.add(key);
+					}
 				})
 			);
 		}
 		await Promise.allSettled(loads);
+		if (this.destroyed || this.version !== version) return;
 		const rasters: Promise<void>[] = [];
 		for (const node of svgNodes) {
 			const xml = this.assets.getSvg(node.assetId);
@@ -1010,8 +1024,9 @@ class PixiRenderer implements Renderer {
 			rasters.push(this.assets.requestSvgRaster(node.assetId, size.width, size.height, this.rasterResolution, node.recolor));
 		}
 		await Promise.allSettled(rasters);
+		if (this.destroyed || this.version !== version) return;
 		// The current loader now holds every face this frame needs; release the replaced ones.
-		for (const loader of this.retiredFontLoaders.splice(0)) loader.dispose?.();
+		for (const retired of this.retiredFontLoaders.splice(0)) retired.dispose?.();
 	}
 
 	// ---------------------------------------------------------------- drawing
@@ -1392,6 +1407,13 @@ class PixiRenderer implements Renderer {
 
 	private present(): void {
 		this.presentSprite.texture = this.targets.frame;
+		if (!this.options.transparent && this.doc) {
+			const { rgb, alpha } = parseHexColor(this.doc.background);
+			const clearColor: [number, number, number, number] =
+				alpha > 0 ? [((rgb >> 16) & 0xff) / 255, ((rgb >> 8) & 0xff) / 255, (rgb & 0xff) / 255, 1] : [0, 0, 0, 1];
+			this.app.renderer.render({ container: this.presentRoot, clear: true, clearColor });
+			return;
+		}
 		this.app.renderer.render({ container: this.presentRoot });
 	}
 
@@ -1435,11 +1457,20 @@ class PixiRenderer implements Renderer {
 			return { width, height, pixels: unpremultiply(pixels) };
 		}
 		if (!(scale > 0) || !Number.isFinite(scale)) throw new Error(`invalid extract scale ${scale}`);
-		const targets = this.createTargets(this.resolution * scale);
+		let targetWidth = this.width;
+		let targetHeight = this.height;
+		let targets = this.createTargets(this.resolution * scale);
 		this.setAllTextResolution(this.resolution * scale);
 		this.setRasterResolution(this.resolution * scale);
 		try {
-			if (!(await this.draw(request, targets))) throw new Error(CONTEXT_LOST_MESSAGE);
+			for (;;) {
+				if (!(await this.draw(request, targets))) throw new Error(CONTEXT_LOST_MESSAGE);
+				if (targetWidth === this.width && targetHeight === this.height) break;
+				this.destroyTargets(targets);
+				targetWidth = this.width;
+				targetHeight = this.height;
+				targets = this.createTargets(this.resolution * scale);
+			}
 			const { pixels, width, height } = this.app.renderer.extract.pixels(targets.frame);
 			return { width, height, pixels: unpremultiply(pixels) };
 		} finally {
@@ -1475,16 +1506,22 @@ class PixiRenderer implements Renderer {
 	extract(opts: ExtractOptions = {}): Promise<Blob> {
 		this.assertAlive();
 		const format = opts.format ?? 'png';
+		if (!Object.hasOwn(MIME, format)) return Promise.reject(new Error(`extract: unsupported format "${String(format)}"`));
 		const scale = opts.scale ?? 1;
 		return this.enqueue(async () => {
 			this.assertAlive();
 			const { width, height, pixels } = await this.framePixels(scale);
 			const canvas = new OffscreenCanvas(width, height);
-			const context = canvas.getContext('2d');
-			if (!context) throw new Error('extract: no 2D context available');
-			context.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
-			const quality = format === 'png' ? undefined : opts.quality;
-			return canvas.convertToBlob(quality === undefined ? { type: MIME[format] } : { type: MIME[format], quality });
+			try {
+				const context = canvas.getContext('2d');
+				if (!context) throw new Error('extract: no 2D context available');
+				context.putImageData(new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, width, height), 0, 0);
+				const quality = format === 'png' ? undefined : opts.quality;
+				return await canvas.convertToBlob(quality === undefined ? { type: MIME[format] } : { type: MIME[format], quality });
+			} finally {
+				canvas.width = 0;
+				canvas.height = 0;
+			}
 		});
 	}
 
@@ -1545,6 +1582,7 @@ class PixiRenderer implements Renderer {
 		if (!(width > 0 && height > 0)) throw new Error(`invalid size ${width}x${height}`);
 		this.width = width;
 		this.height = height;
+		this.version++;
 		this.app.renderer.resize(width, height);
 		this.destroyTargets(this.targets);
 		this.targets = this.createTargets(this.resolution);

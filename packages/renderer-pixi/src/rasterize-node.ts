@@ -117,8 +117,12 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 			...(options.fonts ? { fonts: options.fonts } : {}),
 			...(options.measurer ? { measurer: options.measurer } : {})
 		});
-		const created = await creating;
-		creating = undefined;
+		let created: Renderer;
+		try {
+			created = await creating;
+		} finally {
+			creating = undefined;
+		}
 		if (destroyed) {
 			created.destroy();
 			throw new Error('node rasterizer destroyed');
@@ -145,8 +149,9 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 		}
 		// Whole canvas px per side (capped), with the node scaled so the box fills it exactly.
 		const fit = Math.min(1, MAX_SIDE / (box.width * resolution * scale), MAX_SIDE / (box.height * resolution * scale));
-		const width = Math.max(1, Math.ceil(box.width * fit));
-		const height = Math.max(1, Math.ceil(box.height * fit));
+		const maxCssSide = Math.max(1, Math.floor(MAX_SIDE / (resolution * scale)));
+		const width = Math.min(maxCssSide, Math.max(1, Math.ceil(box.width * fit)));
+		const height = Math.min(maxCssSide, Math.max(1, Math.ceil(box.height * fit)));
 		const scaleX = width / box.width;
 		const scaleY = height / box.height;
 		const source = found.node;
@@ -178,7 +183,11 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 			return await blobToDataUrl(await target.extract(scale === 1 ? { format: 'png' } : { format: 'png', scale }));
 		} finally {
 			// Keep nothing of this node alive between calls.
-			if (!destroyed) target.setDocument({ ...doc, scenes: [{ ...isolatedScene, layers: [] }] });
+			if (!destroyed) {
+				const emptyDoc = { ...doc, scenes: [{ ...isolatedScene, layers: [] }] };
+				target.setDocument(emptyDoc);
+				await target.videoProvider()?.prepare([], emptyDoc).catch(() => undefined);
+			}
 		}
 	}
 

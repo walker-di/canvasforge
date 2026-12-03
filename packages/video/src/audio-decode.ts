@@ -100,7 +100,7 @@ function messageOf(error: unknown): string {
  * track's own rate (Opus is always 48 kHz).
  * @throws Error when the file has no audio track, the codec cannot be decoded, or decoding fails.
  */
-export async function decodeAudioBlob(blob: Blob, sampleRate?: number): Promise<AudioBuffer> {
+export async function decodeAudioBlob(blob: Blob, sampleRate?: number, maxBytes?: number): Promise<AudioBuffer> {
 	if (sampleRate !== undefined && !(Number.isInteger(sampleRate) && sampleRate >= 3000 && sampleRate <= 768_000)) throw new RangeError(`decodeAudioBlob: sampleRate must be an integer in 3000..768000, got ${sampleRate}`);
 	const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
 	try {
@@ -115,11 +115,17 @@ export async function decodeAudioBlob(blob: Blob, sampleRate?: number): Promise<
 		if (!track) throw new Error('it has no audio track');
 		if (!(await track.canDecode())) throw new Error(`this browser cannot decode its "${track.codec ?? 'unknown'}" audio`);
 		const trackRate = await track.getSampleRate();
-		const channels = await track.getNumberOfChannels();
+		const numChannels = Math.max(1, await track.getNumberOfChannels());
 		const duration = await track.computeDuration();
+		const maxOutputBytes = maxBytes === undefined ? Infinity : sampleRate !== undefined && trackRate > sampleRate ? Math.ceil(maxBytes * (trackRate / sampleRate)) : maxBytes;
+		const maxSamples = maxOutputBytes === Infinity ? Infinity : Math.floor(maxOutputBytes / (numChannels * 4));
 		let length = Math.max(1, Math.ceil(duration * trackRate));
-		let output = new AudioBuffer({ length, numberOfChannels: Math.max(1, channels), sampleRate: trackRate });
+		if (length > maxSamples) {
+			throw new Error(`its decoded audio (${Math.ceil((length * numChannels * 4) / (1024 * 1024))} MB) is larger than the ${Math.floor((maxBytes as number) / (1024 * 1024))} MB audio cache`);
+		}
+		let output = new AudioBuffer({ length, numberOfChannels: numChannels, sampleRate: trackRate });
 		let written = 0;
+		let grew = false;
 		const sink = new AudioBufferSink(track);
 		for await (const wrapped of sink.buffers()) {
 			const chunk = wrapped.buffer;
@@ -131,12 +137,17 @@ export async function decodeAudioBlob(blob: Blob, sampleRate?: number): Promise<
 			}
 			const count = chunk.length - skip;
 			if (count <= 0) continue;
+			if (at + count > maxSamples) {
+				throw new Error(`its decoded audio (${Math.ceil(((at + count) * numChannels * 4) / (1024 * 1024))} MB) is larger than the ${Math.floor((maxBytes as number) / (1024 * 1024))} MB audio cache`);
+			}
 			if (at + count > length) {
-				// The container under-reported the duration: grow (rare; copies once).
-				const grown = new AudioBuffer({ length: at + count, numberOfChannels: output.numberOfChannels, sampleRate: trackRate });
+				// The container under-reported the duration: grow exponentially to avoid O(N^2) copies.
+				const nextLength = Math.min(maxSamples, Math.max(at + count, length * 2));
+				const grown = new AudioBuffer({ length: nextLength, numberOfChannels: output.numberOfChannels, sampleRate: trackRate });
 				for (let c = 0; c < output.numberOfChannels; c++) grown.copyToChannel(output.getChannelData(c), c);
 				output = grown;
-				length = at + count;
+				length = nextLength;
+				grew = true;
 			}
 			for (let c = 0; c < output.numberOfChannels; c++) {
 				const source = chunk.getChannelData(Math.min(c, chunk.numberOfChannels - 1));
@@ -145,6 +156,11 @@ export async function decodeAudioBlob(blob: Blob, sampleRate?: number): Promise<
 			written = Math.max(written, at + count);
 		}
 		if (written === 0) throw new Error('it has no audio samples');
+		if (grew && written < output.length) {
+			const trimmed = new AudioBuffer({ length: written, numberOfChannels: output.numberOfChannels, sampleRate: trackRate });
+			for (let c = 0; c < output.numberOfChannels; c++) trimmed.copyToChannel(output.getChannelData(c).subarray(0, written), c);
+			output = trimmed;
+		}
 		if (sampleRate === undefined || sampleRate === trackRate) return output;
 		const source: Float32Array[] = [];
 		for (let c = 0; c < output.numberOfChannels; c++) source.push(output.getChannelData(c));
@@ -265,7 +281,7 @@ export class AudioDecodeCache implements AudioBufferProvider {
 	peek(asset: AssetRef, sampleRate?: number): AudioBuffer | null | undefined {
 		const slot = slotOf(asset.id, this.rateOf(sampleRate));
 		const entry = this.entries.get(slot);
-		if (!entry || entry.key !== keyOf(asset)) return this.warned.has(asset.id) && !entry ? null : undefined;
+		if (!entry || entry.key !== keyOf(asset)) return undefined;
 		if (entry.buffer !== undefined) this.touch(slot, entry);
 		return entry.buffer;
 	}
@@ -289,7 +305,8 @@ export class AudioDecodeCache implements AudioBufferProvider {
 			(buffer) => {
 				if (this.entries.get(slot) !== entry) return buffer;
 				if (buffer && bufferBytes(buffer) > this.maxBytes) {
-					this.entries.delete(slot);
+					entry.buffer = null;
+					entry.bytes = 0;
 					this.warn(asset.id, `its decoded audio (${Math.ceil(bufferBytes(buffer) / (1024 * 1024))} MB) is larger than the ${Math.floor(this.maxBytes / (1024 * 1024))} MB audio cache`);
 					return null;
 				}
@@ -334,7 +351,7 @@ export class AudioDecodeCache implements AudioBufferProvider {
 		}
 		this.decodes++;
 		try {
-			return await decodeAudioBlob(blob, sampleRate);
+			return await decodeAudioBlob(blob, sampleRate, this.maxBytes);
 		} catch (error) {
 			this.warn(asset.id, messageOf(error));
 			return null;
@@ -358,6 +375,7 @@ export class AudioDecodeCache implements AudioBufferProvider {
 	/** Drop every buffer (decodes in flight finish and are dropped). Later `get`s decode again. */
 	clear(): void {
 		this.entries.clear();
+		this.warned.clear();
 	}
 
 	/** Drop everything; later `get`s resolve `null`. */

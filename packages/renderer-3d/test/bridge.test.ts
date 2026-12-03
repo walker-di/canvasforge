@@ -279,6 +279,8 @@ describe('canvas sizing (CF-308 1080p frame budget)', () => {
 		expect(isSoftwareRasterizer(fake('WebKit WebGL', 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)'))).toBe(true);
 		expect(isSoftwareRasterizer(fake('llvmpipe (LLVM 15.0.7, 256 bits)'))).toBe(true);
 		expect(isSoftwareRasterizer(fake('Mesa Intel(R) UHD Graphics 620'))).toBe(false);
+		expect(isSoftwareRasterizer(fake('Mozilla', 'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (LLVM 10.0.0) (0x0000C0DE)), SwiftShader driver)'))).toBe(true);
+		expect(isSoftwareRasterizer(fake('Mozilla', 'NVIDIA GeForce RTX 4090'))).toBe(false);
 		// Masked and no debug extension: unknown counts as hardware.
 		expect(isSoftwareRasterizer(fake('WebKit WebGL'))).toBe(false);
 	});
@@ -397,6 +399,26 @@ describe('resources (CF-308)', () => {
 		expect(() => bridge.draw('m', 0, { width: 8, height: 8 })).toThrow(/destroyed/u);
 		await bridge.prepare(model('m'), undefined, context());
 		expect(bridge.info('m')).toBeUndefined();
+	});
+
+	it('disposes parsed geometries, materials, and textures when post-parse limits reject a model', async () => {
+		const geometryDispose = vi.spyOn(THREE.BufferGeometry.prototype, 'dispose');
+		const materialDispose = vi.spyOn(THREE.Material.prototype, 'dispose');
+		const textureDispose = vi.spyOn(THREE.Texture.prototype, 'dispose');
+		try {
+			const bridge = makeBridge({ limits: { maxTriangles: 1 } });
+			const ctx = context({ tex: await texturedQuad(16) });
+			geometryDispose.mockClear();
+			materialDispose.mockClear();
+			textureDispose.mockClear();
+			await bridge.prepare(model('tex', { source: { kind: 'asset', assetId: 'tex' } }), modelAsset('tex', 'model/gltf+json', 'asset:t.gltf'), ctx);
+			expect(bridge.info('tex')?.error?.code).toBe('too_complex');
+			expect(geometryDispose).toHaveBeenCalled();
+			expect(materialDispose).toHaveBeenCalled();
+			expect(textureDispose).toHaveBeenCalled();
+		} finally {
+			vi.restoreAllMocks();
+		}
 	});
 });
 

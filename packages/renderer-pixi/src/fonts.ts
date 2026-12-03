@@ -64,6 +64,12 @@ interface Registration {
 const registrations = new Map<string, Registration>();
 /** The registration whose face is in `document.fonts`, per descriptor (the latest one loaded wins). */
 const active = new Map<string, Registration>();
+let fontEpoch = 0;
+
+/** Monotonic counter bumped whenever the browser font loader adds or removes a `FontFace` in `document.fonts`. */
+export function fontGeneration(): number {
+	return fontEpoch;
+}
 
 function quoteFamily(family: string): string {
 	return `"${sanitizeFontFamily(family).replace(/["\\]/gu, (character) => `\\${character}`)}"`;
@@ -73,7 +79,10 @@ function dropRegistration(registration: Registration): void {
 	if (registrations.get(registration.key) === registration) registrations.delete(registration.key);
 	if (active.get(registration.descriptor) === registration) {
 		active.delete(registration.descriptor);
-		if (registration.face) document.fonts.delete(registration.face);
+		if (registration.face) {
+			document.fonts.delete(registration.face);
+			fontEpoch++;
+		}
 	}
 }
 
@@ -130,6 +139,7 @@ export function createBrowserFontLoader(doc: CFDocument, assets: AssetLoader): F
 				created.face = face;
 				active.set(descriptor, created);
 				document.fonts.add(face);
+				fontEpoch++;
 			})();
 			registrations.set(key, created);
 			created.promise.catch(() => {

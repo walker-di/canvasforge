@@ -570,4 +570,51 @@ describe('font registrations', () => {
 			fonts.restore();
 		}
 	});
+
+	it('invalidates createCanvasMeasurer cache when a font face is replaced with unchanged document.fonts.size', async () => {
+		const fonts = fakeFonts();
+		// Keep document.fonts.size constant across face replacement.
+		Object.defineProperty(document.fonts, 'size', { configurable: true, get: () => 1 });
+		try {
+			const assets = sourceAssets();
+			const first = createBrowserFontLoader(fontDoc('bytes-v1', 'SwapFam'), assets);
+			await first.ensure([{ family: 'SwapFam', weight: 400, style: 'normal' }]);
+
+			const measurer = createCanvasMeasurer();
+			const style = { fontFamily: 'SwapFam', fontSize: 20, fontWeight: 400, italic: false, fill: '#ffffff', letterSpacing: 0 };
+			const measureTextSpy = vi
+				.spyOn(OffscreenCanvasRenderingContext2D.prototype, 'measureText')
+				.mockImplementation(() => ({ width: 42 }) as TextMetrics);
+			try {
+				measurer.measure('Hello', style);
+				measurer.measure('Hello', style);
+				expect(measureTextSpy).toHaveBeenCalledTimes(1);
+
+				// Replacing the face bumps fontGeneration() even though document.fonts.size stayed 1.
+				const second = createBrowserFontLoader(fontDoc('bytes-v2', 'SwapFam'), assets);
+				await second.ensure([{ family: 'SwapFam', weight: 400, style: 'normal' }]);
+				measurer.measure('Hello', style);
+				expect(measureTextSpy).toHaveBeenCalledTimes(2);
+				second.dispose?.();
+			} finally {
+				measureTextSpy.mockRestore();
+				first.dispose?.();
+			}
+		} finally {
+			delete (document.fonts as unknown as { size?: number }).size;
+			fonts.restore();
+		}
+	});
+
+	it('normalizes string and numeric indices in planPatches layersStructural', () => {
+		const document = doc([scene('s0', [rect('r0')])]);
+		const patches: CFPatch[] = [
+			{ op: 'add', path: ['scenes', 0, 'layers', 1], value: layer('l1', []) },
+			{ op: 'replace', path: ['scenes', '0', 'layers', 0, 'children', 0, 'fill'], value: '#00ff00' }
+		];
+		const plan = planPatches(document, patches);
+		expect(plan.full).toBe(false);
+		expect(plan.scenes).toEqual(['s0']);
+		expect(plan.nodes).toEqual([]);
+	});
 });

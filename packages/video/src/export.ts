@@ -647,11 +647,11 @@ export async function exportVideo(doc: CFDocument, options: ExportVideoOptions &
 export async function exportVideo(doc: CFDocument, options: ExportVideoOptions): Promise<Blob | null>;
 export async function exportVideo(doc: CFDocument, options: ExportVideoOptions): Promise<Blob | null> {
 	if (options.target?.locked) throw new VideoExportError('invalid', 'exportVideo: the target stream is locked (already in use)');
-	let complete = false;
-	const host = options.target ? guardTarget(options.target, () => complete && !options.signal?.aborted) : undefined;
+	let canCommit: () => boolean = () => false;
+	const host = options.target ? guardTarget(options.target, () => canCommit() && !options.signal?.aborted) : undefined;
 	try {
-		return await runExport(doc, options, host?.stream, () => {
-			complete = true;
+		return await runExport(doc, options, host?.stream, (check) => {
+			canCommit = check;
 		});
 	} catch (error) {
 		// Nothing of a failed export may be committed: abort the host's stream (a no-op once settled).
@@ -660,7 +660,12 @@ export async function exportVideo(doc: CFDocument, options: ExportVideoOptions):
 	}
 }
 
-async function runExport(doc: CFDocument, options: ExportVideoOptions, stream: WritableStream<StreamTargetChunk> | undefined, markComplete: () => void): Promise<Blob | null> {
+async function runExport(
+	doc: CFDocument,
+	options: ExportVideoOptions,
+	stream: WritableStream<StreamTargetChunk> | undefined,
+	setCanCommit: (check: () => boolean) => void
+): Promise<Blob | null> {
 	const { renderer, signal } = options;
 	const plan = planExport(doc, { ...options, streaming: stream !== undefined });
 	const { format, width, height, fps, framesTotal, limits } = plan;
@@ -724,19 +729,22 @@ async function runExport(doc: CFDocument, options: ExportVideoOptions, stream: W
 		// count of the encoded bytes so an export over the in-memory limit stops early (the estimate is
 		// not a bound).
 		const file = stream ? undefined : new PagedFile();
-		const sink =
-			stream ??
-			new WritableStream<StreamTargetChunk>({
-				write: (chunk) => file?.write(chunk.data, chunk.position)
-			});
 		let encodedBytes = 0;
-		const countPacket = (packet: { byteLength: number }): void => {
-			encodedBytes += packet.byteLength;
-		};
 		const checkMemory = (): void => {
 			if (file && Math.max(encodedBytes, file.size) > limits.streamThresholdBytes) {
 				throw new VideoExportError('too_large', `exportVideo: the encoded file passed ${Math.round(limits.streamThresholdBytes / 1e6)} MB, the in-memory limit: pass a target (e.g. a FileSystemWritableFileStream) to stream it`);
 			}
+		};
+		const sink =
+			stream ??
+			new WritableStream<StreamTargetChunk>({
+				write: (chunk) => {
+					file?.write(chunk.data, chunk.position);
+					checkMemory();
+				}
+			});
+		const countPacket = (packet: { byteLength: number }): void => {
+			encodedBytes += packet.byteLength;
 		};
 		const outputFormat = format === 'mp4' ? new Mp4OutputFormat({ fastStart: stream ? false : 'in-memory' }) : new WebMOutputFormat();
 		output = new Output({ format: outputFormat, target: new StreamTarget(sink) });
@@ -752,8 +760,6 @@ async function runExport(doc: CFDocument, options: ExportVideoOptions, stream: W
 		/** Leading mix samples left out to cancel the encoder's unsignalled delay (see measureAudioEncoderDelay). */
 		let audioSkip = 0;
 		if (audio && capability.audioCodec) {
-			audioSource = new AudioBufferSource({ codec: capability.audioCodec, bitrate: options.audioBitrate ?? QUALITY_HIGH, onEncodedPacket: countPacket });
-			output.addAudioTrack(audioSource);
 			const codec = capability.audioCodec;
 			audioSkip = await abortable(
 				cachedEncoderDelay(codec, format, audio.buffer.sampleRate, options.audioBitrate).catch((error: unknown) => {
@@ -762,6 +768,10 @@ async function runExport(doc: CFDocument, options: ExportVideoOptions, stream: W
 				}),
 				signal
 			);
+			if (audio.buffer.length > audioSkip) {
+				audioSource = new AudioBufferSource({ codec, bitrate: options.audioBitrate ?? QUALITY_HIGH, onEncodedPacket: countPacket });
+				output.addAudioTrack(audioSource);
+			}
 		}
 		await abortable(output.start(), signal);
 
@@ -805,14 +815,22 @@ async function runExport(doc: CFDocument, options: ExportVideoOptions, stream: W
 			report('video', k + 1);
 		}
 		await feedAudio(Infinity);
+		checkMemory();
 		throwIfAborted(signal);
 		report('finalize', framesTotal);
 		videoSource.close();
 		audioSource?.close();
-		// Every frame and sample is in: the target may now be closed (committed) by finalize.
-		markComplete();
-		await abortable(output.finalize(), signal);
+		// Every frame and sample is in: the target may now be closed (committed) by finalize(),
+		// unless Output cancels itself in finalize()'s catch before its finally closes the target.
+		setCanCommit(() => output !== undefined && output.state !== 'canceled');
+		try {
+			await abortable(output.finalize(), signal);
+		} catch (error) {
+			setCanCommit(() => false);
+			throw error;
+		}
 		finalized = true;
+		checkMemory();
 		report('done', framesTotal);
 		if (!file) return null;
 		return file.blob(await output.getMimeType());
