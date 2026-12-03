@@ -7,6 +7,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AssetRef, CFDocument } from '@canvasforge/core';
+import { ALL_FORMATS, BufferSource, BufferTarget, EncodedAudioPacketSource, EncodedPacketSink, EncodedVideoPacketSource, Input, Output, WebMOutputFormat, type EncodedPacket } from 'mediabunny';
 import { demoGreenScreenPng } from '../../../apps/studio/src/lib/demo-greenscreen.js';
 import { demoPhotoPng } from '../../../apps/studio/src/lib/demo-photo.js';
 import { encodeRgbPng } from '../../../apps/studio/src/lib/png.js';
@@ -23,8 +24,8 @@ export function interFont(file: string): Uint8Array {
 	return new Uint8Array(readFileSync(require.resolve(`@fontsource/inter/files/${file}`)));
 }
 
-/** A loader over a table of bytes keyed by asset id. */
-export function tableLoader(table: Readonly<Record<string, Uint8Array>>): ExportAssetLoader & { calls: string[] } {
+/** A loader over a table of bytes (or a function making them on first use) keyed by asset id. */
+export function tableLoader(table: Readonly<Record<string, Uint8Array | (() => Promise<Uint8Array>)>>): ExportAssetLoader & { calls: string[] } {
 	const calls: string[] = [];
 	return {
 		calls,
@@ -32,9 +33,55 @@ export function tableLoader(table: Readonly<Record<string, Uint8Array>>): Export
 			calls.push(asset.id);
 			const bytes = table[asset.id];
 			if (!bytes) throw new Error(`no bytes for asset ${asset.id}`);
-			return bytes;
+			return typeof bytes === 'function' ? bytes() : bytes;
 		}
 	};
+}
+
+/**
+ * A WebM of `video`'s video track with `audio`'s audio track cut to the video's length: both remuxed
+ * (packets copied, nothing decoded, so it runs in Node), deterministic. The demo clip is silent, so a
+ * fixture that declares `hasAudio: true` on a video gets its bytes from here: a renderer probing the
+ * file (the HyperFrames producer checks an `<audio>` element's file has an audio stream) finds what
+ * the document declares.
+ */
+export async function videoWithSound(video: Uint8Array, audio: Uint8Array): Promise<Uint8Array> {
+	const videoInput = new Input({ source: new BufferSource(video), formats: ALL_FORMATS });
+	const audioInput = new Input({ source: new BufferSource(audio), formats: ALL_FORMATS });
+	const videoTrack = await videoInput.getPrimaryVideoTrack();
+	const audioTrack = await audioInput.getPrimaryAudioTrack();
+	if (!videoTrack?.codec || !audioTrack?.codec) throw new Error('videoWithSound: needs a video track and an audio track');
+	const endS = await videoInput.computeDuration();
+	const target = new BufferTarget();
+	const output = new Output({ format: new WebMOutputFormat(), target });
+	const videoSource = new EncodedVideoPacketSource(videoTrack.codec);
+	const audioSource = new EncodedAudioPacketSource(audioTrack.codec);
+	output.addVideoTrack(videoSource);
+	output.addAudioTrack(audioSource);
+	await output.start();
+	const packets: { video: boolean; packet: EncodedPacket }[] = [];
+	for await (const packet of new EncodedPacketSink(videoTrack).packets()) packets.push({ video: true, packet });
+	for await (const packet of new EncodedPacketSink(audioTrack).packets()) {
+		if (packet.timestamp >= endS) break;
+		packets.push({ video: false, packet });
+	}
+	// Interleaved by time, video first at equal times.
+	packets.sort((a, b) => a.packet.timestamp - b.packet.timestamp || Number(b.video) - Number(a.video));
+	const videoConfig = (await videoTrack.getDecoderConfig())!;
+	const audioConfig = (await audioTrack.getDecoderConfig())!;
+	let firstVideo = true;
+	let firstAudio = true;
+	for (const { video: isVideo, packet } of packets) {
+		if (isVideo) {
+			await videoSource.add(packet, firstVideo ? { decoderConfig: videoConfig } : undefined);
+			firstVideo = false;
+		} else {
+			await audioSource.add(packet, firstAudio ? { decoderConfig: audioConfig } : undefined);
+			firstAudio = false;
+		}
+	}
+	await output.finalize();
+	return new Uint8Array(target.buffer!);
 }
 
 const studioFile = (name: string): Uint8Array => new Uint8Array(readFileSync(join(STUDIO_LIB, name)));
@@ -48,19 +95,22 @@ export interface NodeFixture {
 
 /**
  * The three lint fixtures: `2d` (shapes, text, procedural, a crossfade), `media` (video and audio
- * attributes; the video bytes are the Studio's silent demo clip, and the fixture declares an audio
- * track on it so the exporter writes its `<audio>` elements, which is all lint reads) and `studio`
- * (the Studio demo document: video, audio track, procedural, 3D, every transition kind).
+ * attributes; the fixture declares an audio track on its video, so the exporter writes the video's
+ * `<audio>` element, and the video bytes have one: the Studio's silent demo clip with the demo music
+ * muxed in, see {@link videoWithSound}) and `studio` (the Studio demo document: video, audio track,
+ * procedural, 3D, every transition kind).
  */
 export function nodeFixtures(): NodeFixture[] {
 	const font = interFont('inter-latin-700-normal.woff2');
 	const audio = studioFile('demo-audio.webm');
+	let clip: Promise<Uint8Array> | undefined;
+	const clipWithSound = () => (clip ??= videoWithSound(studioFile('demo-video.webm'), audio));
 	return [
 		{ name: '2d', document: fixture2d(), assets: tableLoader({ [FONT_ASSET]: font }) },
 		{
 			name: 'media',
 			document: fixtureMedia({ durationMs: 3000, width: 480, height: 270, hasAudio: true }),
-			assets: tableLoader({ [FONT_ASSET]: font, [MEDIA_VIDEO_ASSET]: studioFile('demo-video.webm'), [MEDIA_MUSIC_ASSET]: audio, [MEDIA_VOICE_ASSET]: audio })
+			assets: tableLoader({ [FONT_ASSET]: font, [MEDIA_VIDEO_ASSET]: clipWithSound, [MEDIA_MUSIC_ASSET]: audio, [MEDIA_VOICE_ASSET]: audio })
 		},
 		{
 			name: 'studio',

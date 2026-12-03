@@ -361,7 +361,7 @@ describe('video and image steps (fake engine, fake FFmpeg)', () => {
 		const project = JSON.parse(new TextDecoder().decode(job.files.get('document.json')!)) as CFDocument;
 		const video = project.assets['clip-video']!;
 		expect(video.mime).toBe('video/webm');
-		// The fixture claims sound on a silent clip; the probe decides.
+		// The fake probe finds no sound although the fixture declares it; the probe decides.
 		expect(video.hasAudio).toBe(false);
 		const file = job.files.get(video.src.slice('asset:'.length))!;
 		expect(new TextDecoder().decode(file)).toMatch(/^FAKE:webm:\d+$/);
