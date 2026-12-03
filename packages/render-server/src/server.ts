@@ -3,6 +3,9 @@
  * The container entry (`node dist/server.js`): serves {@link createServer}
  * on `PORT` (default 8080) with the bearer token from `TOKEN` (required).
  * `WORK_DIR` sets the job folder (default `<tmpdir>/canvasforge-render`).
+ * `WARM_BROWSER_MS` keeps a headless browser warm that long after each still
+ * (default 60000; 0 turns it off). `LOG_RENDER_PERF=1` logs where each job's
+ * time went (one `perf` line per job on stderr).
  * SIGTERM / SIGINT abort a running job, delete outputs and exit.
  */
 import { serve } from '@hono/node-server';
@@ -18,7 +21,17 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) {
 	console.error(`canvasforge render server: PORT must be a TCP port, got ${JSON.stringify(process.env.PORT)}`);
 	process.exit(1);
 }
-const server = createServer({ token, ...(process.env.WORK_DIR ? { workDir: process.env.WORK_DIR } : {}) });
+const warmBrowserMs = Number(process.env.WARM_BROWSER_MS ?? 60_000);
+if (!Number.isInteger(warmBrowserMs) || warmBrowserMs < 0) {
+	console.error(`canvasforge render server: WARM_BROWSER_MS must be a whole number of milliseconds >= 0, got ${JSON.stringify(process.env.WARM_BROWSER_MS)}`);
+	process.exit(1);
+}
+const server = createServer({
+	token,
+	...(process.env.WORK_DIR ? { workDir: process.env.WORK_DIR } : {}),
+	warmBrowserMs,
+	logPerf: process.env.LOG_RENDER_PERF === '1'
+});
 const http = serve({ fetch: server.fetch, port, hostname: process.env.HOST ?? '0.0.0.0' }, (info) => {
 	console.log(`canvasforge render server listening on ${info.address}:${info.port}`);
 });

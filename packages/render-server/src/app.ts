@@ -28,6 +28,7 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { hyperframesEngine, type EnginePerf, type RenderEngine } from './engine.js';
 import { RenderError } from './errors.js';
 import { errorDetail } from './ffmpeg.js';
 import { resolveLimits, type RenderLimits } from './limits.js';
@@ -63,6 +64,14 @@ export interface RenderServerOptions {
 	renderDefaults?: Pick<RenderBundleInput, 'ffmpeg' | 'engine'>;
 	/** Where failure details go (the whole `cause` chain, FFmpeg stderr included); clients never see them. Default `console.error`. */
 	log?: (message: string) => void;
+	/**
+	 * Keep a headless browser warm this many milliseconds after each still (default 0: off), so back-to-back stills
+	 * skip the browser launch (`HyperframesEngineOptions.warmBrowserMs`). Only for the default engine (not
+	 * with `renderDefaults.engine`). {@link RenderServer.close} releases it.
+	 */
+	warmBrowserMs?: number;
+	/** Log one `canvasforge render <id> perf {...}` line per finished job: time per step and the producer's stage times. Default false. */
+	logPerf?: boolean;
 }
 
 /** The server: a Hono app plus its fetch handler and a shutdown. */
@@ -144,6 +153,20 @@ export function createServer(options: RenderServerOptions): RenderServer {
 	const log = options.log ?? ((message: string): void => console.error(message));
 	let current: Job | undefined;
 	let reserving = false;
+	let lastPerf: EnginePerf | undefined;
+	const ownEngine: RenderEngine | undefined = options.renderDefaults?.engine
+		? undefined
+		: hyperframesEngine({
+				...(options.warmBrowserMs ? { warmBrowserMs: options.warmBrowserMs } : {}),
+				...(options.logPerf
+					? {
+							onPerf: (perf: EnginePerf) => {
+								lastPerf = perf;
+							}
+						}
+					: {})
+			});
+	const engine = options.renderDefaults?.engine ?? ownEngine;
 
 	const busy = (): boolean => reserving || current?.status === 'queued' || current?.status === 'running';
 	const discard = async (job: Job | undefined): Promise<void> => {
@@ -213,9 +236,19 @@ export function createServer(options: RenderServerOptions): RenderServer {
 			await discard(previous);
 			job.done = (async () => {
 				job.status = 'running';
+				// Milliseconds per renderBundle step, for the perf log.
+				const steps: Record<string, number> = {};
+				let step: { stage: string; at: number } | undefined;
+				const mark = (stage: string): void => {
+					const now = performance.now();
+					if (step) steps[step.stage] = Math.round((steps[step.stage] ?? 0) + now - step.at);
+					step = { stage, at: now };
+				};
+				lastPerf = undefined;
 				try {
 					const result = await render({
 						...options.renderDefaults,
+						...(engine ? { engine } : {}),
 						bundle: input.bundle,
 						output: input.output,
 						...(input.variables ? { variables: input.variables } : {}),
@@ -223,9 +256,16 @@ export function createServer(options: RenderServerOptions): RenderServer {
 						workDir,
 						signal: controller.signal,
 						onProgress: (progress) => {
+							if (options.logPerf && progress.stage !== step?.stage) mark(progress.stage);
 							job.progress = progress;
 						}
 					});
+					if (options.logPerf) {
+						mark('done');
+						const { kind } = input.output;
+						const format = 'format' in input.output ? input.output.format : kind;
+						log(`canvasforge render ${job.id} perf ${JSON.stringify({ output: `${kind}/${format}`, ms: Math.round(Date.now() - job.startedAt), steps, engine: lastPerf })}`);
+					}
 					job.outputPath = result.path;
 					if (controller.signal.aborted) {
 						await discard(job);
@@ -311,6 +351,7 @@ export function createServer(options: RenderServerOptions): RenderServer {
 			}
 			await discard(job);
 			current = undefined;
+			await ownEngine?.close?.();
 		}
 	};
 }

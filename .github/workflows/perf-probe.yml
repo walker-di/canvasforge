@@ -1,0 +1,64 @@
+# TEMPORARY (perf/render-kpis branch only, removed before merge): profile stills and the 1080p30 video under producer settings.
+name: perf-probe
+on:
+  push:
+    branches: [perf/render-kpis]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: probe ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default
+            env: ''
+          - name: workers-1
+            env: '-e PRODUCER_MAX_WORKERS=1'
+          - name: workers-4
+            env: '-e PRODUCER_MAX_WORKERS=4'
+          - name: streaming-encode
+            env: '-e PRODUCER_ENABLE_STREAMING_ENCODE=true'
+          - name: no-warm-worker-compile
+            env: '-e WARM_BROWSER_MS=0 -e HF_COMPILE_WORKER_ENTRY='
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - name: Generate the Studio's SvelteKit types
+        run: bunx svelte-kit sync
+        working-directory: apps/studio
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: packages/render-server/Dockerfile
+          platforms: linux/amd64
+          tags: canvasforge-render:ci
+          load: true
+          cache-from: type=gha,scope=render-server
+      - name: Start the container
+        run: |
+          TOKEN="$(openssl rand -hex 24)"
+          echo "::add-mask::$TOKEN"
+          echo "CF_RENDER_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+          docker run -d --name cf-render -p 127.0.0.1:8080:8080 -e TOKEN="$TOKEN" -e LOG_RENDER_PERF=1 ${{ matrix.env }} canvasforge-render:ci
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:8080/health; then exit 0; fi
+            sleep 1
+          done
+          docker logs cf-render
+          exit 1
+      - name: Probe
+        env:
+          CF_RENDER_URL: http://127.0.0.1:8080
+          ONLY: tests/bench/.profile/probe.test.ts
+        run: bunx vitest run --config tests/bench/.profile/vitest.config.ts 2>&1 | grep -E "PROBE|✓|×|Error" || true
+      - name: Perf log
+        if: ${{ always() }}
+        run: docker logs cf-render 2>&1 | grep -E " perf |warn|did not" | cut -c1-2000 || true

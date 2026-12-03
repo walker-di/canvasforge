@@ -604,7 +604,7 @@ export async function renderBundle(input: RenderBundleInput): Promise<RenderResu
 				mime = MIME[output.format];
 			} else {
 				const still = join(tempDir, 'still.png');
-				await engine.renderFrame({ projectDir, outputPath: still, fps, frame, signal });
+				await engine.renderFrame({ projectDir, outputPath: still, fps, frame, signal, width: doc.width, height: doc.height });
 				progress('render', 1);
 				const scaled = stillSize.width !== doc.width || stillSize.height !== doc.height;
 				if (output.format === 'png' && !scaled) {
