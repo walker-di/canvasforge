@@ -36,6 +36,9 @@
     "apps/studio": {
       "name": "@canvasforge/studio",
       "version": "0.0.0",
+      "dependencies": {
+        "@canvasforge/webmcp": "workspace:*",
+      },
       "devDependencies": {
         "@canvasforge/core": "workspace:*",
         "@canvasforge/editor": "workspace:*",
@@ -72,6 +75,7 @@
         "@canvasforge/storyboard": "workspace:*",
         "@canvasforge/svelte": "workspace:*",
         "@canvasforge/video": "workspace:*",
+        "@canvasforge/webmcp": "workspace:*",
         "@hono/node-server": "^2.1.11",
         "mediabunny": "^1.61.4",
         "pixi.js": "^8.23.0",
