@@ -296,6 +296,95 @@ describe('coalescing', () => {
 		store.transact('m', (draft) => void (draft.width = 2), { target: 't' });
 		expect(store.history().length).toBe(1);
 	});
+
+	it('squashes long coalesced transact chains so undo/redo patches stay bounded', () => {
+		const original = sample();
+		let t = 0;
+		const store = createStore(original, { now: () => (t += 10) });
+		for (let i = 1; i <= 200; i++) {
+			store.transact(
+				'move-x',
+				(draft) => {
+					draft.scenes[0]!.layers[0]!.children[0]!.transform.x = i;
+				},
+				{ target: 'a' }
+			);
+		}
+		const finalDoc = store.get();
+		expect(store.history().length).toBe(1);
+		expect(finalDoc.scenes[0]!.layers[0]!.children[0]!.transform.x).toBe(200);
+
+		const seen: { patches: CFPatch[]; source: PatchSource }[] = [];
+		store.subscribe((_doc, patches, source) => seen.push({ patches, source }));
+
+		expect(store.undo()).toBe(true);
+		expect(store.get()).toEqual(original);
+		expect(seen[0]!.source).toBe('undo');
+		expect(seen[0]!.patches.length).toBeLessThanOrEqual(8);
+
+		expect(store.redo()).toBe(true);
+		expect(store.get()).toEqual(finalDoc);
+		expect(seen[1]!.source).toBe('redo');
+		expect(seen[1]!.patches.length).toBeLessThanOrEqual(8);
+	});
+
+	it('pops the coalesced entry when >8 updates return to the initial value', () => {
+		const original = sample();
+		let t = 0;
+		const store = createStore(original, { now: () => (t += 10) });
+		for (let i = 1; i <= 8; i++) {
+			store.transact(
+				'move-x',
+				(draft) => {
+					draft.scenes[0]!.layers[0]!.children[0]!.transform.x = i;
+				},
+				{ target: 'a' }
+			);
+		}
+		expect(store.history().length).toBe(1);
+		store.transact(
+			'move-x',
+			(draft) => {
+				draft.scenes[0]!.layers[0]!.children[0]!.transform.x = 0;
+			},
+			{ target: 'a' }
+		);
+		expect(store.get()).toEqual(original);
+		expect(store.history()).toEqual([]);
+		expect(store.canUndo()).toBe(false);
+
+		store.transact(
+			'move-x',
+			(draft) => {
+				draft.scenes[0]!.layers[0]!.children[0]!.transform.x = 42;
+			},
+			{ target: 'a' }
+		);
+		expect(store.history().length).toBe(1);
+		expect(store.undo()).toBe(true);
+		expect(store.get()).toEqual(original);
+	});
+
+	it('handles squashed coalescing with historyLimit 1', () => {
+		const original = sample();
+		let t = 0;
+		const store = createStore(original, { historyLimit: 1, now: () => (t += 10) });
+		for (let i = 1; i <= 20; i++) {
+			store.transact(
+				'move-x',
+				(draft) => {
+					draft.scenes[0]!.layers[0]!.children[0]!.transform.x = i;
+				},
+				{ target: 'a' }
+			);
+		}
+		expect(store.history().length).toBe(1);
+		expect(store.history()[0]!.patches.length).toBeLessThanOrEqual(8);
+		expect(store.undo()).toBe(true);
+		expect(store.get()).toEqual(original);
+		expect(store.redo()).toBe(true);
+		expect(store.get().scenes[0]!.layers[0]!.children[0]!.transform.x).toBe(20);
+	});
 });
 
 describe('history limit', () => {

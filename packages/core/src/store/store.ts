@@ -275,6 +275,8 @@ export function createStore(doc: CFDocument, options: StoreOptions = {}): Docume
 	let state: CFDocument = freeze(doc, true);
 	let undoStack: HistoryEntry[] = [];
 	let redoStack: HistoryEntry[] = [];
+	/** Start snapshot for the top non-gesture entry so long coalesce chains can squash to a minimal diff. */
+	let coalesceOrigin: { entry: HistoryEntry; doc: CFDocument } | null = null;
 	let inRecipe = false;
 	/** Entries recorded by gestures: never merged with a neighbour. */
 	const gestureEntries = new WeakSet<HistoryEntry>();
@@ -320,9 +322,18 @@ export function createStore(doc: CFDocument, options: StoreOptions = {}): Docume
 		}
 	};
 
-	const record = (label: string, target: string | undefined, patches: CFPatch[], inverse: CFPatch[]): void => {
+	const record = (
+		label: string,
+		target: string | undefined,
+		patches: CFPatch[],
+		inverse: CFPatch[],
+		beforeDoc: CFDocument
+	): void => {
 		redoStack = [];
-		if (historyLimit === 0) return;
+		if (historyLimit === 0) {
+			coalesceOrigin = null;
+			return;
+		}
 		const at = now();
 		const previous = undoStack[undoStack.length - 1];
 		if (
@@ -333,16 +344,35 @@ export function createStore(doc: CFDocument, options: StoreOptions = {}): Docume
 			previous.target === target &&
 			at - previous.at <= coalesceMs
 		) {
-			undoStack[undoStack.length - 1] = makeEntry(
-				label,
-				target,
-				previous.patches.concat(patches),
-				inverse.concat(previous.inverse),
-				at
-			);
+			const combinedPatches = previous.patches.concat(patches);
+			const combinedInverse = inverse.concat(previous.inverse);
+			if (combinedPatches.length > 8 && coalesceOrigin?.entry === previous) {
+				const [, squashedPatches, squashedInverse] = produceWithPatches(
+					coalesceOrigin.doc,
+					(draft: CFDraft<CFDocument>) => {
+						applyPatches(draft, combinedPatches);
+					}
+				);
+				if (squashedPatches.length === 0) {
+					undoStack.pop();
+					coalesceOrigin = null;
+					return;
+				}
+				const entry = makeEntry(label, target, squashedPatches, squashedInverse, at);
+				undoStack[undoStack.length - 1] = entry;
+				coalesceOrigin = { entry, doc: coalesceOrigin.doc };
+			} else {
+				const entry = makeEntry(label, target, combinedPatches, combinedInverse, at);
+				undoStack[undoStack.length - 1] = entry;
+				if (coalesceOrigin?.entry === previous) {
+					coalesceOrigin = { entry, doc: coalesceOrigin.doc };
+				}
+			}
 		} else {
-			undoStack.push(makeEntry(label, target, patches, inverse, at));
+			const entry = makeEntry(label, target, patches, inverse, at);
+			undoStack.push(entry);
 			if (undoStack.length > historyLimit) undoStack.splice(0, undoStack.length - historyLimit);
+			coalesceOrigin = { entry, doc: beforeDoc };
 		}
 	};
 
@@ -396,6 +426,7 @@ export function createStore(doc: CFDocument, options: StoreOptions = {}): Docume
 					if (!run.active) return null;
 					guard(`gesture("${label}").commit()`);
 					endGesture(run);
+					coalesceOrigin = null;
 					if (run.patches.length === 0) return null;
 					const diff = gestureDiff(run);
 					if (diff.patches.length === 0) return null;
@@ -452,8 +483,9 @@ export function createStore(doc: CFDocument, options: StoreOptions = {}): Docume
 			const [next, rawPatches, inverse] = result;
 			if (rawPatches.length === 0) return [];
 			const patches = freezePatches(rawPatches);
+			const beforeDoc = state;
 			state = next;
-			if (!external) record(label, opts.target, patches, inverse);
+			if (!external) record(label, opts.target, patches, inverse, beforeDoc);
 			notify(patches, 'transact');
 			return patches;
 		},
@@ -463,6 +495,7 @@ export function createStore(doc: CFDocument, options: StoreOptions = {}): Docume
 			state = freeze(next, true);
 			undoStack = [];
 			redoStack = [];
+			coalesceOrigin = null;
 			notify(freezePatches([{ op: 'replace', path: [], value: state }]), 'replace');
 		},
 		undo() {
@@ -471,6 +504,7 @@ export function createStore(doc: CFDocument, options: StoreOptions = {}): Docume
 			if (external) return false;
 			const entry = undoStack.pop();
 			if (entry === undefined) return false;
+			coalesceOrigin = null;
 			state = applyPatches(state, entry.inverse);
 			redoStack.push(entry);
 			notify(entry.inverse, 'undo');
@@ -482,6 +516,7 @@ export function createStore(doc: CFDocument, options: StoreOptions = {}): Docume
 			if (external) return false;
 			const entry = redoStack.pop();
 			if (entry === undefined) return false;
+			coalesceOrigin = null;
 			state = applyPatches(state, entry.patches);
 			undoStack.push(entry);
 			notify(entry.patches, 'redo');
@@ -494,6 +529,7 @@ export function createStore(doc: CFDocument, options: StoreOptions = {}): Docume
 			guardGesture('clearHistory()');
 			undoStack = [];
 			redoStack = [];
+			coalesceOrigin = null;
 		},
 		history: () => undoStack.slice()
 	};
