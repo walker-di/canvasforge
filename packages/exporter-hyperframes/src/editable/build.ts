@@ -62,8 +62,8 @@ import {
 } from '@canvasforge/core';
 import type { AudioElementSpec } from '../audio.js';
 import { compositionId } from '../html.js';
-import { LINEAR, sampledEasing } from './ease.js';
-import { IdAllocator, cssColor, eventMs, eventSec, fontFamilyCss, hexAlpha, html, num, sec } from './format.js';
+import { bezierRange, LINEAR, sampledEasing, segmentEasings, truncatedEasingRange } from './ease.js';
+import { IdAllocator, cssColor, eventMs, eventSec, familyName, fontFamilyCss, hexAlpha, html, num, sec } from './format.js';
 import { EDITABLE_BLUR_SIGMA_PER_STRENGTH, EDITABLE_DROP_SHADOW_SIGMA_BASE_PX, EDITABLE_DROP_SHADOW_SIGMA_PER_BLUR, contentBounds, normalizedBox, worldMatrix } from './geometry.js';
 import { sniffImage } from './image-info.js';
 import { Tracks } from './tracks.js';
@@ -113,6 +113,9 @@ const BOUNCE_SAMPLES = 192;
 const WAVE_MAX_SAMPLES = 128;
 /** Most time samples of a filtered group's moving content (see `filterContentBounds`). */
 const FILTER_BOUNDS_SAMPLES = 2000;
+/** Hard cap on generated segments per loop effect so tiny periods cannot OOM/stall. */
+const MAX_LOOP_SEGMENTS = 10_000;
+const GRAPHEME_SEGMENTER = new Intl.Segmenter('und', { granularity: 'grapheme' });
 
 const BLEND_CSS: Readonly<Record<NonNullable<Node['blendMode']>, string>> = {
 	normal: 'normal',
@@ -220,7 +223,17 @@ class Composition {
 	readonly extraFiles = new Map<string, Uint8Array>();
 	private readonly layouts = new Map<TextNode, TextLayout>();
 	private readonly svgFiles = new Map<string, Promise<string | null>>();
+	private readonly sceneCache = new Map<string, { masks: ReturnType<typeof sceneMasks>; parents: ReturnType<typeof sceneParents>; byId: ReturnType<typeof sceneNodes> }>();
 	readonly timings: SceneTiming[];
+
+	private sceneMeta(scene: Scene): { masks: ReturnType<typeof sceneMasks>; parents: ReturnType<typeof sceneParents>; byId: ReturnType<typeof sceneNodes> } {
+		let cached = this.sceneCache.get(scene.id);
+		if (!cached) {
+			cached = { masks: sceneMasks(scene), parents: sceneParents(scene), byId: sceneNodes(scene) };
+			this.sceneCache.set(scene.id, cached);
+		}
+		return cached;
+	}
 	readonly outWidth: number;
 	readonly outHeight: number;
 
@@ -534,11 +547,12 @@ class Composition {
 				} else {
 					// Typewriter: one span per grapheme at its measured offset, shown when the effect reaches its end.
 					let offset = 0;
-					for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(run.text)) {
+					let graphemesBefore = 0;
+					for (const { segment } of GRAPHEME_SEGMENTER.segment(run.text)) {
 						const before = run.text.slice(0, offset);
-						const graphemesBefore = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(before)].length;
 						const x = run.x + measurer.measure(before.replace(/[\t\n\f\r]/gu, ' '), style).width + style.letterSpacing * graphemesBefore;
 						offset += segment.length;
+						graphemesBefore++;
 						const id = this.ids.id('ch', node.id);
 						const at = reveal(run.start + offset);
 						const hidden = at > timing.startMs || at === Infinity;
@@ -567,7 +581,7 @@ class Composition {
 		if (!reveal) return `<div class="cf-fill" style="${style(run.width, false)}"></div>`;
 		const ends: number[] = [];
 		let end = 0;
-		for (const { segment } of new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(run.text)) ends.push((end += segment.length));
+		for (const { segment } of GRAPHEME_SEGMENTER.segment(run.text)) ends.push((end += segment.length));
 		// An empty run (a background only) shows once the count passes its start.
 		const steps = ends.length > 0 ? ends.map((value, index) => ({ at: reveal(run.start + value), width: (run.width * (index + 1)) / ends.length })) : [{ at: reveal(run.start + 1), width: run.width }];
 		const id = this.ids.id('bar', node.id);
@@ -733,7 +747,8 @@ class Composition {
 		if (!(window.end > window.start) || window.start >= scene.durationMs) return '';
 		const span = this.docSpan(window, timing);
 		if (!(span.end > span.start)) return '';
-		const mask = maskSupport(scene, node);
+		const meta = this.sceneMeta(scene);
+		const mask = maskSupport(scene, node, meta.masks, meta.parents, meta.byId);
 		if (mask.kind === 'hide') return '';
 		const rasters = this.input.rasters.get(rasterKey(scene.id, node.id));
 		const size = this.size(node);
@@ -765,7 +780,7 @@ class Composition {
 					break;
 				case 'group':
 					for (const child of node.children) {
-						if (!child.visible || child.type === 'audio' || sceneMasks(scene).targets.has(child.id)) continue;
+						if (!child.visible || child.type === 'audio' || meta.masks.targets.has(child.id)) continue;
 						content += await this.node(child, { timing, parentSpan: span, parentWindow: window });
 					}
 					break;
@@ -805,8 +820,7 @@ class Composition {
 
 	/** The `clip-path` of a supported mask: the target's fill outline in the masked node's parent px (`path()`; inverse masks use `evenodd` with the scene box). */
 	private maskClip(scene: Scene, node: Node, mask: Extract<MaskSupport, { kind: 'clip' }>): string {
-		const parents = sceneParents(scene);
-		const byId = sceneNodes(scene);
+		const { parents, byId } = this.sceneMeta(scene);
 		const target = byId.get(mask.targetId) as ShapeNode | PathNode;
 		const parent = parents.get(node.id);
 		const toParent = parent ? invertMatrix(worldMatrix(parent, parents, 0, scene.durationMs, this.textHeight)) : ([1, 0, 0, 1, 0, 0] as Matrix);
@@ -1012,19 +1026,40 @@ class Composition {
 			const duration = effect.durationMs ?? 500;
 			const start = effect.phase === 'in' ? windowStart + delay : windowEnd - delay - duration;
 			const end = effect.phase === 'in' ? start + duration : windowEnd - delay;
+			const easeOut = segmentEasings('ease_out')[0]!;
 			for (const property of properties) {
 				const init = initial[property] as number;
 				if (!(duration > 0)) {
-					this.tracks.set(id, property, eventMs(doc(effect.phase === 'in' ? start : end)), read(property, end), init);
+					const at = effect.phase === 'in' ? start : end;
+					if (at > 0) this.tracks.set(id, property, eventMs(doc(at)), read(property, at), init);
 				} else if (effect.preset === 'bounce') {
 					// dy = -amount (1 - p)² |cos 3πp|: one segment from -amount to 0 along a sampled `linear()`.
-					if (property !== '--cf-y') continue;
+					if (property !== '--cf-y' || !(end > 0)) continue;
 					const easing = sampledEasing((p) => 1 - (1 - p) * (1 - p) * Math.abs(Math.cos(3 * Math.PI * p)), BOUNCE_SAMPLES);
-					this.tracks.segment(id, property, doc(start), doc(end), -amount, 0, easing, init);
+					if (start < 0) {
+						const cut = truncatedEasingRange(easing, -start / duration, 1);
+						this.tracks.segment(id, property, doc(0), doc(end), -amount, 0, cut, init);
+					} else {
+						this.tracks.segment(id, property, doc(start), doc(end), -amount, 0, easing, init);
+					}
 				} else {
+					if (!(end > 0)) continue;
 					const from = read(property, start);
 					const to = read(property, end);
-					if (from !== to || from !== init) this.tracks.tween(id, property, doc(start), doc(end), from, to, 'ease_out', init);
+					if (start < 0) {
+						if (from !== to || init !== to) {
+							const p0 = -start / duration;
+							const sub = easeOut.kind === 'bezier' ? bezierRange(easeOut.points, p0, 1) : undefined;
+							if (sub) {
+								const change = to - from;
+								this.tracks.segment(id, property, doc(0), doc(end), from + change * sub.y0, from + change * sub.y1, sub.easing, init);
+							} else {
+								this.tracks.segment(id, property, doc(0), doc(end), from, to, truncatedEasingRange(easeOut, p0, 1), init);
+							}
+						}
+					} else if (from !== to || from !== init) {
+						this.tracks.tween(id, property, doc(start), doc(end), from, to, 'ease_out', init);
+					}
 				}
 			}
 			return initial;
@@ -1039,13 +1074,19 @@ class Composition {
 		/** Monotonic pieces of a wave from `first` (scene ms), `step` apart, cut at the window end. */
 		const pieces = (property: ChainProperty, first: number, step: number): void => {
 			const value = (localMs: number): number => read(property, localMs);
-			if (first > start) this.wave(id, property, timing, start, first, Math.min(first, stop), value, initial[property] as number);
-			for (let a = first; a < stop; a += step) this.wave(id, property, timing, a, a + step, Math.min(a + step, stop), value, initial[property] as number);
+			let count = 0;
+			if (first > start) {
+				this.wave(id, property, timing, start, first, Math.min(first, stop), value, initial[property] as number);
+				count++;
+			}
+			for (let a = first; a < stop && count < MAX_LOOP_SEGMENTS; a += step, count++) {
+				this.wave(id, property, timing, a, a + step, Math.min(a + step, stop), value, initial[property] as number);
+			}
 		};
 		switch (effect.preset) {
 			case 'spin':
 				// A linear sawtooth: 0 to amount over each period, then back to 0.
-				for (let a = start; a < stop; a += period) {
+				for (let a = start, count = 0; a < stop && count < MAX_LOOP_SEGMENTS; a += period, count++) {
 					const b = Math.min(a + period, stop);
 					this.tracks.segment(id, '--cf-r', doc(a), doc(b), 0, (amount * (b - a)) / period, LINEAR, initial['--cf-r'] as number);
 				}
@@ -1266,12 +1307,13 @@ class Composition {
 		const camId = this.ids.id('cam', scene.id);
 		const camStyle = this.cameraStyle(timing, camId);
 		const sceneSpan: Span = { start: timing.visibleStartMs, end: timing.endMs };
+		const { masks } = this.sceneMeta(scene);
 		let layers = '';
 		for (const layer of scene.layers) {
 			if (!layer.visible || layer.role === 'guide') continue;
 			let children = '';
 			for (const node of layer.children) {
-				if (!node.visible || node.type === 'audio' || sceneMasks(scene).targets.has(node.id)) continue;
+				if (!node.visible || node.type === 'audio' || masks.targets.has(node.id)) continue;
 				children += await this.node(node, { timing, parentSpan: sceneSpan, parentWindow: { start: -Infinity, end: Infinity } });
 			}
 			const opacity = Math.min(1, Math.max(0, layer.opacity));
@@ -1504,11 +1546,12 @@ export async function buildEditableComposition(input: EditableBuildInput): Promi
 	const seconds = sec(totalDurationMs(doc));
 	const fonts = doc.fonts
 		.map((font) => {
-			const path = input.pathOf.get(font.assetId);
-			if (!path) return '';
+			const safe = familyName(font.family);
+			const path = safe ? input.pathOf.get(font.assetId) : undefined;
+			if (!path || !safe) return '';
 			composition.usedPaths.add(path);
 			const format = /\.woff2$/u.test(path) ? 'woff2' : /\.woff$/u.test(path) ? 'woff' : /\.otf$/u.test(path) ? 'opentype' : 'truetype';
-			return `      @font-face { font-family: ${JSON.stringify(font.family.replace(/["\\]/gu, ' '))}; src: url("${path}") format("${format}"); font-weight: ${Math.round(font.weight)}; font-style: ${font.style}; font-display: block; }`;
+			return `      @font-face { font-family: ${JSON.stringify(safe)}; src: url("${html(path)}") format("${format}"); font-weight: ${Math.round(font.weight)}; font-style: ${font.style}; font-display: block; }`;
 		})
 		.filter(Boolean);
 	for (const spec of input.audio) composition.usedPaths.add(spec.src);

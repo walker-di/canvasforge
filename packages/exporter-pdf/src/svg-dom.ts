@@ -395,12 +395,14 @@ export function sanitizeSvgAsset(parser: DOMParser, xml: string, options: { styl
 	const dropped = new Set<string>();
 	const elements: Record<string, string> = { text: 'text', foreignobject: 'foreignObject', filter: 'filters', mask: 'masks' };
 	if (options.styles) elements.style = '<style> sheets (no CSS without a browser)';
-	for (const el of Array.from(root.querySelectorAll('*'))) {
-		const what = elements[el.localName.toLowerCase()];
-		if (what !== undefined) {
-			dropped.add(what);
-			el.parentElement?.removeChild(el);
-			continue;
+	for (const el of [root, ...Array.from(root.querySelectorAll('*'))]) {
+		if (el !== root) {
+			const what = elements[el.localName.toLowerCase()];
+			if (what !== undefined) {
+				dropped.add(what);
+				el.parentElement?.removeChild(el);
+				continue;
+			}
 		}
 		for (const [name, what] of [
 			['filter', 'filters'],
@@ -420,7 +422,9 @@ export function sanitizeSvgAsset(parser: DOMParser, xml: string, options: { styl
 				.join(';');
 			if (rest === '') el.removeAttribute('style');
 			else el.setAttribute('style', rest);
-			dropped.add(/mix-blend-mode/i.test(style) ? 'blend modes' : /filter\s*:/i.test(style) ? 'filters' : 'masks');
+			if (/mix-blend-mode/i.test(style)) dropped.add('blend modes');
+			if (/filter\s*:/i.test(style)) dropped.add('filters');
+			if (/mask\s*:/i.test(style)) dropped.add('masks');
 		}
 	}
 	const Serializer = (globalThis as { XMLSerializer?: new () => XMLSerializer }).XMLSerializer;

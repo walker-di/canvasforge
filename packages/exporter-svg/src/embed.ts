@@ -36,16 +36,21 @@ export class SvgEmbedDepthError extends Error {
 	}
 }
 
-function prefixUrls(value: string, prefix: string): string {
-	return value.replace(URL_REFERENCE, (_match, _quote: string, id: string) => `url(#${prefix}${id})`);
+function prefixUrls(value: string, prefix: string, origRootId?: string, rootId?: string): string {
+	return value.replace(URL_REFERENCE, (_match, _quote: string, id: string) => `url(#${origRootId !== undefined && rootId !== undefined && id === origRootId ? rootId : `${prefix}${id}`})`);
 }
 
 /** The value an attribute gets in the scoped asset (`scopeElement`). */
-function scopedValue(name: string, value: string, prefix: string): string {
-	if (name === 'id') return `${prefix}${value}`;
+function scopedValue(name: string, value: string, prefix: string, origRootId?: string, rootId?: string, isRoot = false): string {
+	if (name === 'id') return isRoot && rootId !== undefined ? rootId : `${prefix}${value}`;
 	if (name === 'class') return value;
-	if (name === 'href' || name === 'xlink:href') return value.trim().startsWith('#') ? `#${prefix}${value.trim().slice(1)}` : value;
-	return prefixUrls(value, prefix);
+	if (name === 'href' || name === 'xlink:href') {
+		const trimmed = value.trim();
+		if (!trimmed.startsWith('#')) return value;
+		const ref = trimmed.slice(1);
+		return origRootId !== undefined && rootId !== undefined && ref === origRootId ? `#${rootId}` : `#${prefix}${ref}`;
+	}
+	return prefixUrls(value, prefix, origRootId, rootId);
 }
 
 /** Whether a non-empty start of `value` (shorter than `value`) is an end of `prefix`: a substring match could then cross into the prefix. */
@@ -54,42 +59,54 @@ function overlapsPrefixEnd(value: string, prefix: string): boolean {
 	return false;
 }
 
-const ATTRIBUTE_SELECTOR = /\[([A-Za-z_-][\w-]*(?::[A-Za-z_-][\w-]*)?)(?:([~|^$*]?=)("[^"]*"|'[^']*'|[\w-]+))?\]/gu;
+const ATTRIBUTE_SELECTOR = /\[\s*([A-Za-z_-][\w-]*(?::[A-Za-z_-][\w-]*)?)(?:\s*([~|^$*]?=)\s*("[^"]*"|'[^']*'|[\w-]+)(?:\s+([isIS]))?)?\s*\]/gu;
 
 /**
  * Rewrite the attribute selectors of one compound list for the scoped
  * attribute values, or `null` when one cannot be rewritten exactly (an `id`
  * suffix or substring match that could reach into the prefix).
  */
-function renameAttributeSelectors(selector: string, prefix: string): string | null {
+function renameAttributeSelectors(selector: string, prefix: string, origRootId?: string, rootId?: string): string | null {
 	let exact = true;
-	const out = selector.replace(ATTRIBUTE_SELECTOR, (whole, name: string, operator: string | undefined, quoted: string | undefined) => {
-		if (operator === undefined || quoted === undefined) return whole;
+	const out = selector.replace(ATTRIBUTE_SELECTOR, (_whole, name: string, operator: string | undefined, quoted: string | undefined, flag: string | undefined) => {
+		if (operator === undefined || quoted === undefined) return `[${name}]`;
 		const value = quoted.startsWith('"') || quoted.startsWith("'") ? quoted.slice(1, -1) : quoted;
+		const fold = flag?.toLowerCase() === 'i';
 		let renamed: string;
 		if (name === 'id') {
+			const matchesRoot = origRootId !== undefined && rootId !== undefined && (fold ? value.toLowerCase() === origRootId.toLowerCase() : value === origRootId);
 			switch (operator) {
 				case '$=':
-					if (overlapsPrefixEnd(value, prefix)) exact = false;
+					if (overlapsPrefixEnd(fold ? value.toLowerCase() : value, fold ? prefix.toLowerCase() : prefix)) exact = false;
 					renamed = value;
 					break;
-				case '*=':
-					if ((value !== '' && prefix.includes(value)) || overlapsPrefixEnd(value, prefix)) exact = false;
+				case '*=': {
+					const valCmp = fold ? value.toLowerCase() : value;
+					const preCmp = fold ? prefix.toLowerCase() : prefix;
+					if ((valCmp !== '' && preCmp.includes(valCmp)) || overlapsPrefixEnd(valCmp, preCmp)) exact = false;
 					renamed = value;
+					break;
+				}
+				case '=':
+					renamed = matchesRoot ? rootId : value.replace(/\S+/gu, (token) => `${prefix}${token}`);
 					break;
 				default:
-					// `=`, `~=` (one token), `^=`, `|=`: the prefix is added in front of every token.
-					renamed = value.replace(/\S+/gu, (token) => `${prefix}${token}`);
+					// `~=`, `^=`, `|=`: the prefix is added in front of every token.
+					renamed = value.replace(/\S+/gu, (token) =>
+						origRootId !== undefined && rootId !== undefined && operator === '~=' && (fold ? token.toLowerCase() === origRootId.toLowerCase() : token === origRootId)
+							? rootId
+							: `${prefix}${token}`
+					);
 			}
-		} else if (operator === '=') renamed = scopedValue(name, value, prefix);
+		} else if (operator === '=') renamed = scopedValue(name, value, prefix, origRootId, rootId);
 		else renamed = value;
-		return `[${name}${operator}"${renamed.replace(/"/gu, '')}"]`;
+		return `[${name}${operator}"${renamed.replace(/"/gu, '')}"${flag ? ` ${flag}` : ''}]`;
 	});
 	return exact ? out : null;
 }
 
 /** Rename `#id` tokens of one selector outside attribute selectors, and the values of its attribute selectors. */
-function renameSelector(selector: string, prefix: string): string | null {
+function renameSelector(selector: string, prefix: string, origRootId?: string, rootId?: string): string | null {
 	let out = '';
 	let depth = 0;
 	for (let i = 0; i < selector.length; i++) {
@@ -97,9 +114,17 @@ function renameSelector(selector: string, prefix: string): string | null {
 		if (character === '[') depth++;
 		else if (character === ']') depth = Math.max(0, depth - 1);
 		out += character;
-		if (depth === 0 && character === '#' && /[A-Za-z_-]/u.test(selector[i + 1] ?? '')) out += prefix;
+		if (depth === 0 && character === '#' && /[A-Za-z_-]/u.test(selector[i + 1] ?? '')) {
+			const rest = /^[A-Za-z_-][\w-]*/u.exec(selector.slice(i + 1))?.[0] ?? '';
+			if (origRootId !== undefined && rootId !== undefined && rest === origRootId) {
+				out += rootId;
+				i += rest.length;
+			} else {
+				out += prefix;
+			}
+		}
 	}
-	return renameAttributeSelectors(out, prefix);
+	return renameAttributeSelectors(out, prefix, origRootId, rootId);
 }
 
 /** Split a selector list on commas outside attribute selectors. */
@@ -120,23 +145,71 @@ function splitSelectors(list: string): string[] {
 	return parts.map((part) => part.trim()).filter((part) => part.length > 0);
 }
 
+/** Split the first compound selector from any following combinator + rest (respecting `[...]`). */
+function splitFirstCompound(selector: string): { head: string; tail: string } {
+	let depth = 0;
+	for (let i = 0; i < selector.length; i++) {
+		const ch = selector[i] as string;
+		if (ch === '[') depth++;
+		else if (ch === ']') depth = Math.max(0, depth - 1);
+		else if (depth === 0 && (ch === ' ' || ch === '\t' || ch === '>' || ch === '+' || ch === '~')) {
+			return { head: selector.slice(0, i), tail: selector.slice(i) };
+		}
+	}
+	return { head: selector, tail: '' };
+}
+
+/** Options for root-aware selector scoping in {@link scopeStylesheet}. */
+export interface ScopeStylesheetOptions {
+	origRootId?: string;
+	rootClasses?: ReadonlySet<string>;
+	rootAttrs?: ReadonlySet<string>;
+}
+
 /**
  * Scope a sanitised style sheet (`selector{declarations}` per line, as the
  * CF-206 sanitiser writes it) under `#rootId`, renaming ids. Selectors that
  * cannot be renamed exactly are left out and counted in `dropped`.
  */
-export function scopeStylesheet(sheet: string, prefix: string, rootId: string): { sheet: string; dropped: number } {
+export function scopeStylesheet(sheet: string, prefix: string, rootId: string, options?: ScopeStylesheetOptions): { sheet: string; dropped: number } {
 	const rules: string[] = [];
 	let dropped = 0;
+	const rootIdPattern = new RegExp(`#${rootId.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?![\\w-])`, 'u');
 	for (const match of sheet.matchAll(/([^{}]+)\{([^{}]*)\}/gu)) {
 		const selectors: string[] = [];
 		for (const selector of splitSelectors(match[1] as string)) {
-			const renamed = renameSelector(selector, prefix);
-			if (renamed === null) dropped++;
-			else selectors.push(`#${rootId} ${renamed}`);
+			const renamed = renameSelector(selector, prefix, options?.origRootId, rootId);
+			if (renamed === null) {
+				dropped++;
+				continue;
+			}
+			const { head, tail } = splitFirstCompound(renamed);
+			const headWithoutAttrs = head.replace(/\[[^\]]*\]/gu, '');
+			if (rootIdPattern.test(headWithoutAttrs) || head.includes(`[id="${rootId}"`)) {
+				selectors.push(renamed);
+				continue;
+			}
+			const typeMatch = /^([A-Za-z][\w-]*)/u.exec(head);
+			const type = typeMatch?.[1];
+			if (type === undefined || type === 'svg') {
+				const headNoType = type ? head.slice(type.length) : head;
+				const hasOtherId = /#[A-Za-z_-][\w-]*/u.test(headWithoutAttrs);
+				const classes = [...headWithoutAttrs.matchAll(/\.([\w-]+)/gu)].map((m) => m[1] as string);
+				const attrs = [...head.matchAll(/\[\s*([A-Za-z_-][\w-]*(?::[A-Za-z_-][\w-]*)?)/gu)].map((m) => m[1] as string);
+				const matchesRoot =
+					!hasOtherId &&
+					(type === 'svg'
+						? (classes.length === 0 && attrs.length === 0) ||
+							(classes.every((c) => options?.rootClasses?.has(c) === true) && attrs.every((a) => options?.rootAttrs?.has(a) === true))
+						: (classes.length > 0 || attrs.length > 0) &&
+							classes.every((c) => options?.rootClasses?.has(c) === true) &&
+							attrs.every((a) => options?.rootAttrs?.has(a) === true));
+				if (matchesRoot) selectors.push(`#${rootId}${headNoType}${tail}`);
+			}
+			selectors.push(`#${rootId} ${renamed}`);
 		}
 		if (selectors.length === 0) continue;
-		rules.push(`${selectors.join(',')}{${prefixUrls(match[2] as string, prefix)}}`);
+		rules.push(`${selectors.join(',')}{${prefixUrls(match[2] as string, prefix, options?.origRootId, rootId)}}`);
 	}
 	return { sheet: rules.join('\n'), dropped };
 }
@@ -144,23 +217,30 @@ export function scopeStylesheet(sheet: string, prefix: string, rootId: string): 
 interface ScopeState {
 	prefix: string;
 	rootId: string;
+	origRootId: string | undefined;
+	rootClasses: ReadonlySet<string>;
+	rootAttrs: ReadonlySet<string>;
 	ids: string[];
 	dropped: number;
 }
 
-function scopeElement(element: XmlElement, state: ScopeState): void {
+function scopeElement(element: XmlElement, state: ScopeState, isRoot = false): void {
 	for (const attribute of element.attributes) {
-		attribute.value = scopedValue(attribute.name, attribute.value, state.prefix);
-		if (attribute.name === 'id') state.ids.push(attribute.value);
+		attribute.value = scopedValue(attribute.name, attribute.value, state.prefix, state.origRootId, state.rootId, isRoot);
+		if (attribute.name === 'id' && !isRoot) state.ids.push(attribute.value);
 	}
 	if (element.name === 'style' || element.name.endsWith(':style')) {
 		const sheet = element.children.map((child) => (child.kind === 'text' ? child.value : '')).join('');
-		const scoped = scopeStylesheet(sheet, state.prefix, state.rootId);
+		const scoped = scopeStylesheet(sheet, state.prefix, state.rootId, {
+			...(state.origRootId !== undefined ? { origRootId: state.origRootId } : {}),
+			rootClasses: state.rootClasses,
+			rootAttrs: state.rootAttrs
+		});
 		state.dropped += scoped.dropped;
 		element.children = [{ kind: 'text', value: scoped.sheet }];
 		return;
 	}
-	for (const child of element.children) if (child.kind === 'element') scopeElement(child, state);
+	for (const child of element.children) if (child.kind === 'element') scopeElement(child, state, false);
 }
 
 /** Depth of the deepest element of a tree (the root is 1). */
@@ -184,7 +264,7 @@ function declared(element: XmlElement, property: string): string | undefined {
 		let found: string | undefined;
 		for (const declaration of style.split(';')) {
 			const colon = declaration.indexOf(':');
-			if (colon > 0 && declaration.slice(0, colon).trim() === property) found = declaration.slice(colon + 1).replace(/!important/u, '').trim();
+			if (colon > 0 && declaration.slice(0, colon).trim().toLowerCase() === property) found = declaration.slice(colon + 1).replace(/!\s*important/iu, '').trim();
 		}
 		if (found !== undefined) return found;
 	}
@@ -202,8 +282,19 @@ function multiplyPaintAlpha(element: XmlElement, alpha: number, inherited: { fil
 	if (SHAPES.has(local)) {
 		const extra = `fill-opacity:${num(own.fill * alpha, 6)};stroke-opacity:${num(own.stroke * alpha, 6)}`;
 		const style = element.attributes.find((attribute) => attribute.name === 'style');
-		if (style) style.value = style.value.trim() === '' ? extra : `${style.value.trim().replace(/;$/u, '')};${extra}`;
-		else element.attributes.push({ name: 'style', value: extra });
+		if (style) {
+			const keptDecls = style.value
+				.split(';')
+				.map((decl) => decl.trim())
+				.filter((decl) => {
+					if (decl === '') return false;
+					const colon = decl.indexOf(':');
+					if (colon <= 0) return true;
+					const prop = decl.slice(0, colon).trim().toLowerCase();
+					return prop !== 'fill-opacity' && prop !== 'stroke-opacity';
+				});
+			style.value = keptDecls.length === 0 ? extra : `${keptDecls.join(';')};${extra}`;
+		} else element.attributes.push({ name: 'style', value: extra });
 	}
 	for (const child of element.children) if (child.kind === 'element') multiplyPaintAlpha(child, alpha, own);
 }
@@ -260,8 +351,12 @@ export function embedSvg(markup: string, recolor: Readonly<Record<string, string
 	if (deepest > SVG_LIMITS.maxDepth) {
 		throw new SvgEmbedDepthError(`its elements would nest ${deepest} levels deep in the export (more than ${SVG_LIMITS.maxDepth})`);
 	}
-	const state: ScopeState = { prefix: options.prefix, rootId: options.rootId, ids: [], dropped: 0 };
-	scopeElement(root, state);
+	const origRootId = root.attributes.find((attribute) => attribute.name === 'id')?.value;
+	const rootClassAttr = root.attributes.find((attribute) => attribute.name === 'class')?.value ?? '';
+	const rootClasses = new Set(rootClassAttr.trim().split(/\s+/u).filter((c) => c.length > 0));
+	const rootAttrs = new Set(root.attributes.map((attribute) => attribute.name).filter((name) => !ROOT_DROPPED.has(name) && !name.startsWith('xmlns:')));
+	const state: ScopeState = { prefix: options.prefix, rootId: options.rootId, origRootId, rootClasses, rootAttrs, ids: [], dropped: 0 };
+	scopeElement(root, state, true);
 	const alpha = Math.min(1, Math.max(0, options.alpha));
 	if (vector && alpha < 1) multiplyPaintAlpha(root, alpha, { fill: 1, stroke: 1 });
 	const kept = root.attributes.filter((attribute) => !ROOT_DROPPED.has(attribute.name) && !attribute.name.startsWith('xmlns:'));

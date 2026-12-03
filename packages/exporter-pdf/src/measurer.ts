@@ -1,5 +1,5 @@
 import { createFixedMeasurer, decodeDataUrl, type AssetRef, type CFDocument, type TextMeasurer, type TextMetrics, type TextStyle } from '@canvasforge/core';
-import { createOpenTypeMeasurer, matchFontWeight, type FontFileInput } from '@canvasforge/exporter-svg';
+import { createOpenTypeMeasurer, matchFontWeight, type FontFileInput, type OpenTypeMeasurer } from '@canvasforge/exporter-svg';
 
 /**
  * A measurer that draws glyph outlines (what `toSVG({ textAsPaths: true })`
@@ -63,11 +63,11 @@ const familyKey = (family: string): string => family.trim().toLowerCase();
  * decoder): ship TrueType, OpenType or WOFF 1.0 fonts for PDF export.
  */
 export async function documentOutlineMeasurer(doc: CFDocument, options: DocumentOutlineMeasurerOptions = {}): Promise<DocumentOutlineMeasurer> {
-	const files: FontFileInput[] = [];
-	const skipped: SkippedFont[] = [];
-	for (const font of doc.fonts) {
+	const skippedByIndex = new Map<number, SkippedFont>();
+	const candidatesByFamily = new Map<string, { index: number; input: FontFileInput }[]>();
+	for (const [index, font] of doc.fonts.entries()) {
 		const skip = (reason: SkippedFont['reason']): void => {
-			skipped.push({ family: font.family, weight: font.weight, style: font.style, assetId: font.assetId, reason });
+			skippedByIndex.set(index, { family: font.family, weight: font.weight, style: font.style, assetId: font.assetId, reason });
 		};
 		const asset = doc.assets[font.assetId];
 		if (!asset) {
@@ -77,7 +77,8 @@ export async function documentOutlineMeasurer(doc: CFDocument, options: Document
 		let bytes: Uint8Array | undefined;
 		try {
 			const source = asset.src.startsWith('data:') ? asset.src : options.loadAsset ? await options.loadAsset(asset) : undefined;
-			bytes = typeof source === 'string' ? decodeDataUrl(source)?.bytes : source;
+			if (typeof source === 'string') bytes = decodeDataUrl(source)?.bytes;
+			else if (source instanceof Uint8Array) bytes = source;
 		} catch {
 			bytes = undefined;
 		}
@@ -89,17 +90,44 @@ export async function documentOutlineMeasurer(doc: CFDocument, options: Document
 			skip('woff2');
 			continue;
 		}
-		const input: FontFileInput = { family: font.family, weight: font.weight, style: font.style, bytes };
-		try {
-			// Parse alone first, so one broken file does not take the others down.
-			createOpenTypeMeasurer([input]);
-		} catch {
-			skip('unreadable');
-			continue;
-		}
-		files.push(input);
+		const key = familyKey(font.family);
+		const list = candidatesByFamily.get(key) ?? [];
+		list.push({ index, input: { family: font.family, weight: font.weight, style: font.style, bytes } });
+		candidatesByFamily.set(key, list);
 	}
-	const outlines = createOpenTypeMeasurer(files);
+	const validByIndex = new Map<number, FontFileInput>();
+	const byFamily = new Map<string, OpenTypeMeasurer>();
+	for (const [key, group] of candidatesByFamily) {
+		try {
+			byFamily.set(
+				key,
+				createOpenTypeMeasurer(group.map((entry) => entry.input))
+			);
+			for (const entry of group) validByIndex.set(entry.index, entry.input);
+		} catch {
+			// At least one file in this family failed: isolate broken files individually.
+			const valid: FontFileInput[] = [];
+			for (const entry of group) {
+				try {
+					createOpenTypeMeasurer([entry.input]);
+					valid.push(entry.input);
+					validByIndex.set(entry.index, entry.input);
+				} catch {
+					const font = doc.fonts[entry.index] as CFDocument['fonts'][number];
+					skippedByIndex.set(entry.index, { family: font.family, weight: font.weight, style: font.style, assetId: font.assetId, reason: 'unreadable' });
+				}
+			}
+			if (valid.length > 0) byFamily.set(key, createOpenTypeMeasurer(valid));
+		}
+	}
+	const files: FontFileInput[] = [];
+	const skipped: SkippedFont[] = [];
+	for (let i = 0; i < doc.fonts.length; i++) {
+		const valid = validByIndex.get(i);
+		if (valid) files.push(valid);
+		const skip = skippedByIndex.get(i);
+		if (skip) skipped.push(skip);
+	}
 	const families = [...new Map(files.map((file) => [familyKey(file.family), file.family.trim()])).values()];
 	// Every face of the document per family (loaded or skipped), and the loaded ones: a request is outlined
 	// only when the face the stage would draw it with is a loaded one.
@@ -123,14 +151,15 @@ export async function documentOutlineMeasurer(doc: CFDocument, options: Document
 		return face !== undefined && loaded.has(`${key}\u0000${faceKey(face.weight, face.style)}`);
 	};
 	const outlined = (style: TextStyle): boolean => canOutline(style.fontFamily, style.fontWeight, style.italic);
+	const familyOf = (style: TextStyle): OpenTypeMeasurer => byFamily.get(familyKey(style.fontFamily)) as OpenTypeMeasurer;
 	const measurer: PdfOutlineMeasurer = {
 		measure(text: string, style: TextStyle): TextMetrics {
 			if (options.layout) return options.layout.measure(text, style);
-			return outlined(style) ? outlines.measure(text, style) : fixed.measure(text, style);
+			return outlined(style) ? familyOf(style).measure(text, style) : fixed.measure(text, style);
 		},
-		outline: (text, style, x, baseline) => (outlined(style) ? outlines.outline(text, style, x, baseline) : ''),
-		outlineParts: (text, style, x, baseline) => (outlined(style) ? outlines.outlineParts(text, style, x, baseline) : []),
-		hasGlyph: (char, style) => !outlined(style) || outlines.hasGlyph(char, style),
+		outline: (text, style, x, baseline) => (outlined(style) ? familyOf(style).outline(text, style, x, baseline) : ''),
+		outlineParts: (text, style, x, baseline) => (outlined(style) ? familyOf(style).outlineParts(text, style, x, baseline) : []),
+		hasGlyph: (char, style) => !outlined(style) || familyOf(style).hasGlyph(char, style),
 		canOutline
 	};
 	return { measurer, families, skipped };

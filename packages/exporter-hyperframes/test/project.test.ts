@@ -385,4 +385,27 @@ describe('HyperFrames validator (@hyperframes/core 0.9.107)', () => {
 		const html = (await exportFrameSourceProject(doc, { assets: tableLoader({}) })).get('index.html') as string;
 		expect(tags(html, 'div')[0]!['data-duration']).toBe('0.2');
 	});
+
+	it('matches font families case-insensitively and guards registerFrameSource outside HyperFrames', async () => {
+		const doc = fixture2d();
+		doc.scenes[0]!.layers[0]!.children.push({ ...text('ci', 'hi', 0, 0, 12), base: { ...text('ci', 'hi', 0, 0, 12).base, fontFamily: ' inter ' } });
+		const project = await exportFrameSourceProject(doc, { assets: tableLoader({ [FONT_ASSET]: font }) });
+		const html = project.get('index.html') as string;
+		expect(html).toContain('if (!window.__hyperframes?.registerFrameSource) return;');
+		expect(JSON.parse(project.get('document.json') as string).fonts.map((entry: { family: string }) => entry.family)).toEqual(['Inter']);
+	});
+
+	it('uses a gain lane instead of static fade attributes when fades exceed pass duration', () => {
+		const doc = fixtureMedia({ durationMs: 1000, width: 160, height: 90, hasAudio: true });
+		const node = doc.scenes[0]!.layers[0]!.children.find((child) => child.id === 'video-sound') as Extract<CFDocument['scenes'][number]['layers'][number]['children'][number], { type: 'video' }>;
+		node.fadeInMs = 1200; // pass 1 is 1000 ms (200..1200) inside a 2400 ms span: fadeInMs (1200) > pass dur (1000)
+		const pathOf = new Map([[MEDIA_VIDEO_ASSET, 'assets/v.webm'], [MEDIA_MUSIC_ASSET, 'assets/m.weba'], [MEDIA_VOICE_ASSET, 'assets/x.weba']]);
+		const spec = audioElements(doc, pathOf).find((el) => el.eventId === 'video-sound')!;
+		expect(spec.volume).toBeUndefined();
+		expect(spec.fadeIn).toBe(0);
+		expect(spec.fadeOut).toBe(0);
+		expect(spec.lane?.length).toBeGreaterThanOrEqual(2);
+		expect(spec.lane?.[0]).toEqual({ t: 0, v: 0 });
+		expect(spec.lane?.at(-1)?.v).toBeLessThan(0.8);
+	});
 });

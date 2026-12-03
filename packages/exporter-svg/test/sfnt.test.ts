@@ -58,5 +58,15 @@ describe('readFontTable', () => {
 		expect(() => readFontTable(directory, 'GPOS')).toThrow('truncated table directory');
 		const woff = interWoff();
 		expect(() => readFontTable(woff.subarray(0, 2000), 'GPOS')).toThrow('outside the file');
+		// Crafted WOFF 1.0 header claiming origLength = 0xffffffff on GPOS must fail on the size limit without OOM.
+		const bomb = woff.slice();
+		const view = new DataView(bomb.buffer, bomb.byteOffset, bomb.byteLength);
+		const numTables = view.getUint16(12);
+		for (let i = 0; i < numTables; i++) {
+			const record = 44 + i * 20;
+			const tag = String.fromCharCode(bomb[record]!, bomb[record + 1]!, bomb[record + 2]!, bomb[record + 3]!);
+			if (tag === 'GPOS') view.setUint32(record + 12, 0xffffffff);
+		}
+		expect(() => readFontTable(bomb, 'GPOS')).toThrow('byte limit');
 	});
 });

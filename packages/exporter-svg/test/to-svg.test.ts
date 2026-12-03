@@ -4,6 +4,7 @@
 import { applyTemplateVariables, createFixedMeasurer, parseXml, resolveTemplate, sanitizeSvgDetailed, type AssetRef, type Node, type TextStyle, type XmlElement } from '@canvasforge/core';
 import { describe, expect, it, vi } from 'vitest';
 import { SvgExportError, createOpenTypeMeasurer, documentFontFaces, toSVG, toSVGDetailed, type ToSvgOptions } from '../src/index.js';
+import { scopeStylesheet } from '../src/embed.js';
 import { interRegular, notoJp } from './fonts.js';
 import { ICON_SVG, PICTURE_PNG, VECTOR_FIXTURES, dataUrl, doc, group, image, imageAsset, layer, path, scene, shape, single, svgAsset, svgNode, textNode } from './fixtures.js';
 
@@ -688,5 +689,101 @@ describe('textAsPaths with the OpenType measurer', () => {
 		// No 700 face at all: every glyph is filled and stroked 36 / 32 px wide in its colour.
 		expect(bold).toMatch(/<path d="M[^"]+" fill="#111111" stroke="#111111" stroke-width="1\.125"\/>/u);
 		expectSafe(bold);
+	});
+});
+
+describe('regression fixes', () => {
+	it('rasterizes PathNode, autoHeight TextNode and stroked ShapeNode with finite boxes, skipping empty 0x0 paths', async () => {
+		const calls: { nodeId: string; box: { x: number; y: number; width: number; height: number } }[] = [];
+		const document = single([
+			path('p', 'M10 20L70 50', { stroke: { color: '#000000', width: 4 }, fill: undefined }),
+			path('empty', '', { fill: '#000000' }),
+			textNode('t', 'Auto height', { fontSize: 20 }, { width: 140 }),
+			shape('s', 'rect', { width: 30, height: 20, stroke: { color: '#111111', width: 6 } })
+		]);
+		const { svg, warnings } = await toSVGDetailed(document, 's1', {
+			measurer,
+			rasterizeIf: () => true,
+			rasterize: async (nodeId, req) => {
+				calls.push({ nodeId, box: req.box });
+				return dataUrl('image/png', PICTURE_PNG);
+			}
+		});
+		expect(warnings).toEqual([]);
+		expect(calls.map((c) => c.nodeId)).toEqual(['p', 't', 's']);
+		for (const call of calls) {
+			expect(Number.isFinite(call.box.x)).toBe(true);
+			expect(Number.isFinite(call.box.y)).toBe(true);
+			expect(call.box.width).toBeGreaterThan(0);
+			expect(call.box.height).toBeGreaterThan(0);
+		}
+		// Stroked shape box includes stroke padding; path box includes path bounds + stroke.
+		expect(calls[0]!.box.width).toBeGreaterThan(60);
+		expect(calls[2]!.box.width).toBe(30 + 12);
+		expect(svg.match(/<image /gu)).toHaveLength(3);
+	});
+
+	it('documentFontFaces cleanly skips fonts when loadAsset returns an invalid non-bytes value', async () => {
+		const document = single([textNode('t', 'hi', { fontFamily: 'Bad' })], {
+			fonts: [{ family: 'Bad', weight: 400, style: 'normal', assetId: 'bad' }],
+			assets: { bad: { id: 'bad', kind: 'font', src: 'asset:bad.woff', mime: 'font/woff' } }
+		});
+		const faces = await documentFontFaces(document, { loadAsset: async () => 123 as unknown as Uint8Array });
+		expect(faces).toEqual([]);
+	});
+
+	it('scopes root svg id/class references, whitespace/flag attribute selectors, and !important opacity in embedded SVGs', async () => {
+		const rootStyled = [
+			'<svg xmlns="http://www.w3.org/2000/svg" id="root" class="root-cls" viewBox="0 0 20 20">',
+			'<style>#root{opacity:0.8} .root-cls{stroke:#111111} rect[id="r1"]{fill:#2563eb} rect[id$="-x"]{opacity:0.4}</style>',
+			'<defs><linearGradient id="g"><stop offset="0" stop-color="#ff0000"/><stop offset="1" stop-color="#0000ff"/></linearGradient></defs>',
+			'<rect id="r1" width="10" height="10" fill="url(#g)"/><use href="#root"/></svg>'
+		].join('');
+		const inlineOpacity = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#ff0000" style="fill-opacity:0.5"/></svg>';
+		const document = single([svgNode('a', 'rootStyled', { mode: 'texture' }), svgNode('b', 'inlineOpacity', { mode: 'vector', opacity: 0.5 }, { x: 60 })], {
+			assets: { rootStyled: svgAsset('rootStyled', rootStyled), inlineOpacity: svgAsset('inlineOpacity', inlineOpacity) }
+		});
+		const { svg, warnings } = await toSVGDetailed(document, 's1');
+		expectSafe(svg);
+		expect(warnings.map((w) => [w.nodeId, w.reason])).toEqual([['a', 'asset_style_dropped']]);
+		const rootId = /<svg id="(cf-a-[0-9a-f]+-svg)"/u.exec(svg)?.[1] as string;
+		expect(svg).toContain(`#${rootId}{opacity:0.8}`);
+		expect(svg).toContain(`#${rootId}.root-cls,#${rootId} .root-cls{stroke:#111111}`);
+		expect(svg).toContain(`#${rootId} rect[id="${rootId}-r1"]{fill:#2563eb}`);
+		expect(svg).not.toContain('id$=');
+		expect(svg).toContain(`<use href="#${rootId}"/>`);
+		expect(svg).not.toContain(`${rootId}-root`);
+		// Direct scopeStylesheet check for whitespace and case-insensitive flags in attribute selectors.
+		const scoped = scopeStylesheet('rect[ id = "r1" i ]{fill:#2563eb}\nrect[ id $= "-x" i ]{opacity:0.4}', 'p-', 'root-1');
+		expect(scoped.sheet).toBe('#root-1 rect[id="p-r1" i]{fill:#2563eb}');
+		expect(scoped.dropped).toBe(1);
+		// Vector opacity multiplies 0.5 * 0.5 = 0.25 without duplicating fill-opacity.
+		expect(svg).toContain('style="fill-opacity:0.25;stroke-opacity:0.5"');
+	});
+
+	it('expands mask region to zoomed-out camera viewport', async () => {
+		const document = doc(
+			[
+				scene(
+					's1',
+					[
+						layer('l', [
+							shape('m', 'rect', { width: 200, height: 200, fill: '#ffffff' }, { x: -40, y: -40 }),
+							shape('target', 'rect', { width: 200, height: 200, fill: '#ff0000', mask: { nodeId: 'm' } }, { x: -40, y: -40 })
+						])
+					],
+					{ camera: { rect: { x: -0.5, y: -0.5, w: 2, h: 2 } } as never }
+				)
+			],
+			{ width: 160, height: 120 }
+		);
+		const svg = await toSVG(document, 's1', { camera: true });
+		expectSafe(svg);
+		// Camera zooms out 2x around center: scene [-80, 240] x [-60, 180] is visible; in target-local space (x - -40) that starts at -40, -20.
+		const maskTag = /<mask [^>]*>/u.exec(svg)?.[0] ?? '';
+		expect(maskTag).toContain('x="-40"');
+		expect(maskTag).toContain('y="-20"');
+		expect(maskTag).toContain('width="320"');
+		expect(maskTag).toContain('height="240"');
 	});
 });

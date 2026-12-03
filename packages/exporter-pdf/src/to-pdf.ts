@@ -5,7 +5,7 @@
  * svg2pdf.js cannot draw (SVG filters, image tints, some SVG assets, text in
  * families without font files) is drawn from rasters at `dpi`.
  */
-import { applyTemplateVariables, decodeDataUrl, decodeUtf8, encodeBase64, encodeUtf8, isNeutralFilter, proceduralFontFamily, resolveNodeState, resolveTemplate, scenePosterMs, type AssetRef, type CFDocument, type Node, type Scene, type TextMeasurer, type TextStyle } from '@canvasforge/core';
+import { applyTemplateVariables, decodeDataUrl, decodeUtf8, encodeBase64, encodeUtf8, explainSvgClassification, isNeutralFilter, proceduralFontFamily, recolorSvg, resolveNodeState, resolveTemplate, sanitizeSvg, scenePosterMs, type AssetRef, type CFDocument, type Node, type Scene, type SvgNode, type TextMeasurer, type TextStyle } from '@canvasforge/core';
 import { SvgExportError, sniffImage, toSVGDetailed, type RasterizeRequest, type SvgExportWarning } from '@canvasforge/exporter-svg';
 import { acquireDom, type PdfDom } from './dom.js';
 import { MAX_PAGE_PT, PdfExportError, type PdfExportWarning, type PdfExportWarningReason } from './errors.js';
@@ -116,11 +116,12 @@ export interface PdfExportResult {
 	warnings: PdfExportWarning[];
 }
 
-/** Every node of `nodes` and their descendants, depth first. */
-function walk(nodes: readonly Node[], visit: (node: Node) => void): void {
+/** Every drawn node of `nodes` and their descendants, depth first (hidden subtrees skipped). */
+function walkVisible(nodes: readonly Node[], visit: (node: Node) => void): void {
 	for (const node of nodes) {
+		if (!node.visible) continue;
 		visit(node);
-		if (node.type === 'group') walk(node.children, visit);
+		if (node.type === 'group') walkVisible(node.children, visit);
 	}
 }
 
@@ -149,7 +150,7 @@ function textFaces(node: Node): TextFace[] {
 }
 
 /** Elements and CSS svg2pdf.js 2.9 does not draw inside an embedded SVG asset. */
-const SVG_ASSET_UNSUPPORTED = /<(?:[\w-]+:)?(?:filter|mask|text|foreignObject)\b|mix-blend-mode/i;
+const SVG_ASSET_UNSUPPORTED = /<(?:[\w-]+:)?(?:filter|mask|text|foreignObject)\b|mix-blend-mode|\b(?:filter|mask)\s*[:=]/i;
 const SVG_ASSET_STYLE = /<(?:[\w-]+:)?style\b/i;
 
 /** Smallest density, dpi, of a raster `url` drawn over `box` (node px) at `scale` page px per node px; `undefined` when its size cannot be read. */
@@ -242,10 +243,10 @@ export async function toPDFDetailed(doc: CFDocument, options: ToPdfOptions = {})
 	// Families with a font the measurer cannot outline: drawn from rasters, so they need a rasterizer.
 	const missing = new Set<string>();
 	const svgAssets = new Set<string>();
-	const exportedLayers = (scene: Scene): Scene['layers'] => scene.layers.filter((layer) => layer.role !== 'guide' || options.includeGuides);
+	const exportedLayers = (scene: Scene): Scene['layers'] => scene.layers.filter((layer) => layer.visible && (layer.role !== 'guide' || options.includeGuides));
 	for (const scene of scenes) {
 		for (const layer of exportedLayers(scene)) {
-			walk(layer.children, (node) => {
+			walkVisible(layer.children, (node) => {
 				for (const face of textFaces(node)) if (!canOutline(face)) missing.add(face.family);
 				if (node.type === 'svg') svgAssets.add(node.assetId);
 			});
@@ -260,6 +261,7 @@ export async function toPDFDetailed(doc: CFDocument, options: ToPdfOptions = {})
 	try {
 		// SVG assets with content svg2pdf.js does not draw, and the same assets without it (what is drawn when the node is not rasterized).
 		const svgProblems = new Map<string, string>();
+		const svgXmlByAsset = new Map<string, string>();
 		const sanitizedAssets: Record<string, AssetRef> = {};
 		for (const id of [...svgAssets].sort()) {
 			const asset = doc.assets[id];
@@ -267,21 +269,42 @@ export async function toPDFDetailed(doc: CFDocument, options: ToPdfOptions = {})
 			let xml: string | undefined;
 			try {
 				const source = asset.src.startsWith('data:') ? asset.src : options.loadAsset ? await options.loadAsset(asset) : undefined;
-				const bytes = typeof source === 'string' ? decodeDataUrl(source)?.bytes : source;
+				const bytes = typeof source === 'string' ? decodeDataUrl(source)?.bytes : source instanceof Uint8Array ? source : undefined;
 				xml = bytes ? decodeUtf8(bytes) : undefined;
 			} catch {
 				xml = undefined;
 			}
 			if (xml === undefined) continue;
+			svgXmlByAsset.set(id, xml);
 			if (!SVG_ASSET_UNSUPPORTED.test(xml) && !(lease.shimmed && SVG_ASSET_STYLE.test(xml))) continue;
 			const sanitized = sanitizeSvgAsset(lease.parser, xml, { styles: lease.shimmed });
 			if (!sanitized) {
 				svgProblems.set(id, 'markup that could not be read');
 				continue;
 			}
+			if (sanitized.dropped.length === 0) continue;
 			svgProblems.set(id, sanitized.dropped.join(', '));
 			sanitizedAssets[id] = { ...asset, src: `data:image/svg+xml;base64,${encodeBase64(encodeUtf8(sanitized.xml))}`, mime: 'image/svg+xml' };
 		}
+		const textureClassification = new Map<string, boolean>();
+		const isTextureSvg = (node: SvgNode): boolean => {
+			if (node.mode === 'texture') return true;
+			const xml = svgXmlByAsset.get(node.assetId);
+			if (xml === undefined) return false;
+			const key = `${node.assetId}\u0000${JSON.stringify(Object.entries(node.recolor ?? {}).sort())}`;
+			let cached = textureClassification.get(key);
+			if (cached === undefined) {
+				try {
+					const sanitized = sanitizeSvg(xml);
+					const recolored = node.recolor && Object.keys(node.recolor).length > 0 ? recolorSvg(sanitized, node.recolor) : sanitized;
+					cached = explainSvgClassification(recolored).mode === 'texture';
+				} catch {
+					cached = false;
+				}
+				textureClassification.set(key, cached);
+			}
+			return cached;
+		};
 		// The document drawn as SVG: SVG assets svg2pdf.js cannot draw (or that would fail it, e.g. text in Node) without those features.
 		const drawn: CFDocument = Object.keys(sanitizedAssets).length > 0 ? { ...doc, assets: { ...doc.assets, ...sanitizedAssets } } : doc;
 		if (signal?.aborted) throw aborted(signal);
@@ -301,8 +324,9 @@ export async function toPDFDetailed(doc: CFDocument, options: ToPdfOptions = {})
 			const fadedTextures = new Set<string>();
 			const visitFaded = (nodes: readonly Node[], inherited: boolean): void => {
 				for (const node of nodes) {
+					if (!node.visible) continue;
 					const alpha = inherited || resolveNodeState(node, page.atMs, scene.durationMs).opacity < 1;
-					if (node.type === 'svg' && node.mode === 'texture' && alpha) fadedTextures.add(node.id);
+					if (node.type === 'svg' && alpha && isTextureSvg(node)) fadedTextures.add(node.id);
 					if (node.type === 'group') visitFaded(node.children, alpha);
 				}
 			};
@@ -340,11 +364,13 @@ export async function toPDFDetailed(doc: CFDocument, options: ToPdfOptions = {})
 									const url = await (options.rasterize as NonNullable<ToPdfOptions['rasterize']>)(nodeId, { ...request, scale, pixelRatio: (dpi / 96) * scale, cause: cause ? 'pdf' : 'svg' });
 									// The density the raster prints at: below `dpi` when the rasterizer capped its size (renderer-pixi: 4096 px a side).
 									const measured = typeof url === 'string' ? rasterDpi(url, request.box, scale) : undefined;
-									const reduced = measured !== undefined && measured < dpi * 0.99;
-									const printed = reduced ? Math.floor(measured) : dpi;
-									const lower = reduced ? `, below the requested ${dpi} dpi (the raster is smaller than asked, e.g. capped at 4096 px a side)` : '';
-									if (cause) warnings.push({ sceneId: scene.id, nodeId, reason: 'rasterized', dpi: printed, message: `drawn as an image at ${printed} dpi${lower}: svg2pdf.js cannot draw ${cause}` });
-									else if (reduced) warnings.push({ sceneId: scene.id, nodeId, reason: 'rasterized', dpi: printed, message: `drawn as an image at ${printed} dpi${lower}` });
+									if (measured !== undefined) {
+										const reduced = measured < dpi * 0.99;
+										const printed = reduced ? Math.floor(measured) : dpi;
+										const lower = reduced ? `, below the requested ${dpi} dpi (the raster is smaller than asked, e.g. capped at 4096 px a side)` : '';
+										if (cause) warnings.push({ sceneId: scene.id, nodeId, reason: 'rasterized', dpi: printed, message: `drawn as an image at ${printed} dpi${lower}: svg2pdf.js cannot draw ${cause}` });
+										else if (reduced) warnings.push({ sceneId: scene.id, nodeId, reason: 'rasterized', dpi: printed, message: `drawn as an image at ${printed} dpi${lower}` });
+									}
 									return url;
 								}
 							}
@@ -369,7 +395,7 @@ export async function toPDFDetailed(doc: CFDocument, options: ToPdfOptions = {})
 			// SVG assets drawn as vectors without what svg2pdf.js cannot draw (no rasterize callback to draw them whole).
 			if (!options.rasterize && svgProblems.size > 0) {
 				for (const layer of exportedLayers(scene)) {
-					walk(layer.children, (node) => {
+					walkVisible(layer.children, (node) => {
 						if (node.type !== 'svg' || !svgProblems.has(node.assetId)) return;
 						if (!root.querySelector(`[data-cf-node="${CSS_ESCAPE(node.id)}"]`)) return;
 						warnings.push({ sceneId: scene.id, nodeId: node.id, type: 'svg', reason: 'svg_feature_dropped', message: `its SVG is drawn without ${svgProblems.get(node.assetId)}: svg2pdf.js cannot draw them (pass rasterize to draw it from a raster)` });

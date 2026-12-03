@@ -379,6 +379,10 @@ describe('rasters', () => {
 		const calls: PdfRasterizeRequest[] = [];
 		const result = await toPDFDetailed(document, { dom: dom(), measurer: fonts.measurer, rasterize: rasterAtRatio(calls) });
 		expect(calls).toHaveLength(1);
+		expect(Number.isFinite(calls[0]!.box.width)).toBe(true);
+		expect(calls[0]!.box.width).toBeGreaterThan(0);
+		expect(calls[0]!.box.height).toBeGreaterThan(0);
+		expect((await inspect(result.bytes)).pages[0]?.images).toHaveLength(1);
 		expect(result.warnings.map((warning) => warning.reason)).toEqual(['rasterized']);
 	});
 });
@@ -579,6 +583,7 @@ describe('documentOutlineMeasurer', () => {
 		});
 		expect(calls).toEqual(['bold']);
 		expect(pdf.warnings.map((warning) => [warning.nodeId, warning.reason])).toEqual([['bold', 'rasterized']]);
+		expect((await inspect(pdf.bytes)).pages[0]?.images).toHaveLength(1);
 		const error = await toPDF(text, { dom: dom(), measurer: result.measurer, loadAsset: async () => woff2 }).catch((caught: unknown) => caught);
 		expect((error as PdfExportError).code).toBe('missing_fonts');
 	});
@@ -601,5 +606,131 @@ describe('Node DOM', () => {
 		const { pages } = await inspect(result.bytes);
 		expect(pages[0]?.images).toEqual([{ width: 32, height: 24 }]);
 		expect(pages[0]?.textOps).toBe(0);
+	});
+});
+
+describe('regression fixes', () => {
+	it('rasterizes filtered PathNode, autoHeight TextNode and stroked ShapeNode into actual PDF images', async () => {
+		const calls: PdfRasterizeRequest[] = [];
+		const pathNode = {
+			id: 'p',
+			type: 'path',
+			visible: true,
+			locked: false,
+			opacity: 1,
+			transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+			d: 'M10 10L60 40',
+			stroke: { color: '#000000', width: 4 },
+			filters: [{ type: 'color', brightness: 1.2 }]
+		} as unknown as Node;
+		const document = single([
+			pathNode,
+			textNode('t', 'Blurred', { fontSize: 20 }, { width: 120, filters: [{ type: 'color', brightness: 1.1 }] }, { y: 40 }),
+			shape('s', 'rect', { width: 24, height: 18, stroke: { color: '#111111', width: 4 }, filters: [{ type: 'color', brightness: 1.3 }] }, { x: 80 })
+		]);
+		const result = await toPDFDetailed(document, { dom: dom(), dpi: 96, measurer, rasterize: rasterAtRatio(calls) });
+		expect(calls).toHaveLength(3);
+		for (const call of calls) {
+			expect(Number.isFinite(call.box.width)).toBe(true);
+			expect(call.box.width).toBeGreaterThan(0);
+			expect(call.box.height).toBeGreaterThan(0);
+		}
+		expect((await inspect(result.bytes)).pages[0]?.images).toHaveLength(3);
+	});
+
+	it('ignores hidden layers and hidden nodes during missing_fonts pre-scan', async () => {
+		const fonts = await documentOutlineMeasurer(single([]));
+		const document = doc([
+			scene('s1', [
+				layer('visible', [shape('r', 'rect'), textNode('hiddenNode', 'Hidden', { fontFamily: 'MissingFont' }, { visible: false })]),
+				layer('hiddenLayer', [textNode('inHiddenLayer', 'Also hidden', { fontFamily: 'AnotherMissingFont' })], { visible: false })
+			])
+		]);
+		const result = await toPDFDetailed(document, { dom: dom(), measurer: fonts.measurer });
+		expect(result.warnings).toEqual([]);
+	});
+
+	it('handles concurrent Node exports safely and rejects a concurrent dom-less call with unsupported_env', async () => {
+		const blurred = single([shape('s', 'rect', { filters: [{ type: 'blur', strength: 2 }] })]);
+		let entered!: () => void;
+		let release!: () => void;
+		const enteredPromise = new Promise<void>((r) => (entered = r));
+		const gate = new Promise<void>((r) => (release = r));
+		const raster = rasterAtRatio([]);
+		const first = toPDF(blurred, {
+			dom: dom(),
+			rasterize: async (nodeId, req) => {
+				entered();
+				await gate;
+				return raster(nodeId, req);
+			}
+		});
+		const second = toPDF(threeScenes(), { dom: dom(), measurer });
+		await enteredPromise;
+		// While `first` holds the Node DOM shim on globalThis, a dom-less call must NOT mistake it for a browser DOM.
+		await expect(toPDF(threeScenes(), { measurer })).rejects.toMatchObject({ code: 'unsupported_env' });
+		release();
+		const [a, b] = await Promise.all([first, second]);
+		expect(a.subarray(0, 5)).toEqual(encodeUtf8('%PDF-'));
+		expect(b.subarray(0, 5)).toEqual(encodeUtf8('%PDF-'));
+		expect('document' in globalThis).toBe(false);
+	});
+
+	it('strips unsupported attributes on root <svg> and avoids empty svgProblems on SVG comments', async () => {
+		const rootStyled = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" filter="url(#none)" style="mix-blend-mode:multiply;mask:url(#m)"><rect width="20" height="20" fill="#ff0000"/></svg>';
+		const commentOnly = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><!-- <text>comment</text> --><rect width="20" height="20" fill="#00ff00"/></svg>';
+		const document = single([svgNode('a', 'rootStyled'), svgNode('b', 'commentOnly', {}, { x: 30 })], {
+			assets: { rootStyled: svgAsset('rootStyled', rootStyled), commentOnly: svgAsset('commentOnly', commentOnly) }
+		});
+		const result = await toPDFDetailed(document, { dom: dom() });
+		expect(result.warnings).toHaveLength(1);
+		expect(result.warnings[0]?.nodeId).toBe('a');
+		expect(result.warnings[0]?.reason).toBe('svg_feature_dropped');
+		expect(result.warnings[0]?.message).toContain('blend modes');
+		expect(result.warnings[0]?.message).toContain('filters');
+		expect(result.warnings[0]?.message).toContain('masks');
+	});
+
+	it('does not emit a rasterized warning when rasterize returns a non-data URL', async () => {
+		const document = single([shape('s', 'rect', { filters: [{ type: 'blur', strength: 2 }] })]);
+		const result = await toPDFDetailed(document, { dom: dom(), rasterize: async () => 'https://invalid.example/bad.png' });
+		expect(result.warnings.map((w) => w.reason)).toEqual(['rasterize_failed']);
+	});
+
+	it('rasterizes faded vector-mode SVG nodes that classify as texture and isolates corrupt fonts in documentOutlineMeasurer', async () => {
+		const transformed = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect width="10" height="10" transform="translate(2 2)" fill="#ff0000"/></svg>';
+		const document = single([svgNode('v', 'tx', { mode: 'vector', opacity: 0.5 })], { assets: { tx: svgAsset('tx', transformed) } });
+		const calls: string[] = [];
+		const raster = rasterAtRatio([]);
+		await toPDFDetailed(document, {
+			dom: dom(),
+			rasterize: (id, req) => {
+				calls.push(id);
+				return raster(id, req);
+			}
+		});
+		expect(calls).toEqual(['v']);
+
+		const woff = readBytes(findFontFiles('inter', 'inter-latin-400-normal.woff')[0] as string);
+		const mixedFonts = single([], {
+			fonts: [
+				{ family: 'Inter', weight: 400, style: 'normal', assetId: 'good' },
+				{ family: 'Inter', weight: 700, style: 'normal', assetId: 'corrupt' },
+				{ family: 'BadLoad', weight: 400, style: 'normal', assetId: 'badload' }
+			],
+			assets: {
+				good: { id: 'good', kind: 'font', src: `data:font/woff;base64,${encodeBase64(woff)}`, mime: 'font/woff' },
+				corrupt: { id: 'corrupt', kind: 'font', src: `data:font/woff;base64,${encodeBase64(new Uint8Array([0x77, 0x4f, 0x46, 0x46, 1, 2]))}`, mime: 'font/woff' },
+				badload: { id: 'badload', kind: 'font', src: 'asset:bad.ttf', mime: 'font/ttf' }
+			}
+		});
+		const out = await documentOutlineMeasurer(mixedFonts, { loadAsset: async () => ({ bad: true }) as unknown as Uint8Array });
+		expect(out.families).toEqual(['Inter']);
+		expect(out.skipped.map((s) => [s.assetId, s.reason])).toEqual([
+			['corrupt', 'unreadable'],
+			['badload', 'load_failed']
+		]);
+		expect(out.measurer.canOutline('Inter', 400)).toBe(true);
+		expect(out.measurer.canOutline('Inter', 700)).toBe(false);
 	});
 });

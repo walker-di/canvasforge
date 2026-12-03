@@ -1,6 +1,6 @@
 import { constants, deflateSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { adler32, inflateZlib } from '../src/inflate.js';
+import { adler32, inflateZlib, MAX_FONT_TABLE_BYTES } from '../src/inflate.js';
 import { findFontFiles, readBytes } from './fonts.js';
 
 /** Deterministic pseudo-random bytes (xorshift32), test data only. */
@@ -87,6 +87,12 @@ describe('inflateZlib', () => {
 		expect(() => inflateZlib(compressed, 1001)).toThrow('expected 1001 bytes, got 1000');
 		expect(() => inflateZlib(compressed, -1)).toThrow('non-negative integer');
 		expect(() => inflateZlib(compressed, 1.5)).toThrow('non-negative integer');
+	});
+
+	it('rejects expectedLength above MAX_FONT_TABLE_BYTES before allocating', () => {
+		const compressed = new Uint8Array(deflateSync(new Uint8Array([1, 2, 3])));
+		expect(() => inflateZlib(compressed, MAX_FONT_TABLE_BYTES + 1)).toThrow('byte limit');
+		expect(() => inflateZlib(compressed, 0xffffffff)).toThrow('byte limit');
 	});
 
 	it('never returns more than the expected length, even for a stream that expands further', () => {

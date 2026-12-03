@@ -1,4 +1,4 @@
-import { inflateZlib } from './inflate.js';
+import { inflateZlib, MAX_FONT_TABLE_BYTES } from './inflate.js';
 
 /** Container format of a font file, from its first four bytes. */
 export type FontFormat = 'truetype' | 'opentype-cff' | 'woff' | 'woff2' | 'collection' | 'unknown';
@@ -55,6 +55,7 @@ export function readFontTable(bytes: Uint8Array, tag: string): Uint8Array | unde
 		const stored = bytes.subarray(offset, offset + length);
 		if (!woff) return stored;
 		const originalLength = view.getUint32(record + 12);
+		if (originalLength > MAX_FONT_TABLE_BYTES) throw new Error(`font table reader: table '${tag}' exceeds ${MAX_FONT_TABLE_BYTES} byte limit`);
 		if (length === originalLength) return stored;
 		if (length > originalLength) throw new Error(`font table reader: table '${tag}' is larger compressed than uncompressed`);
 		return inflateZlib(stored, originalLength);

@@ -57,7 +57,8 @@ export async function documentFontFaces(doc: CFDocument, options: DocumentFontFa
 		let bytes: Uint8Array | undefined;
 		try {
 			const source = asset.src.startsWith('data:') ? asset.src : options.loadAsset ? await options.loadAsset(asset) : undefined;
-			bytes = typeof source === 'string' ? decodeDataUrl(source)?.bytes : source;
+			if (typeof source === 'string') bytes = decodeDataUrl(source)?.bytes;
+			else if (source instanceof Uint8Array) bytes = source;
 		} catch {
 			bytes = undefined;
 		}

@@ -895,4 +895,68 @@ describe('HyperFrames validator (@hyperframes/core 0.9.107), mode 2', () => {
 	}
 });
 
+describe('regression fixes (mode 2)', () => {
+	it('sanitizes hostile font family names in @font-face to prevent <style> breakout XSS', async () => {
+		const hostileFamily = '</style><script>alert(1)</script>"\'\\;{}';
+		const node = text('t', 'Hi', 10, 10, 20);
+		node.base = { ...node.base, fontFamily: hostileFamily };
+		const doc: CFDocument = {
+			...fixtureEditable(),
+			fonts: [{ family: hostileFamily, weight: 700, style: 'normal', assetId: FONT_ASSET }],
+			scenes: [scene('s', 500, '#000000', [node])]
+		};
+		const { html } = await exportEditable(doc);
+		expect(html).not.toContain('</style><script>alert(1)</script>');
+		expect(html.match(/<script>/gu)).toHaveLength(1);
+		expect(html).toContain('@font-face { font-family: "/style script alert(1) /script";');
+		expect(html).toContain('font-family:&quot;/style script alert(1) /script&quot;, sans-serif');
+	});
+
+	it('holds local time 0 during incoming transition for out effects that start before local time 0', async () => {
+		const node = rect('early-out', 40, 40, 60, 60, '#ffffff', {
+			effects: [{ phase: 'out', preset: 'fade', durationMs: 500 }]
+		});
+		const doc: CFDocument = {
+			...fixtureEditable(),
+			scenes: [
+				scene('a', 600, '#000000', [rect('ra', 0, 0, 20, 20, '#ff0000')]),
+				scene('b', 300, '#111111', [node], { transitionIn: { kind: 'crossfade', durationMs: 200 } })
+			]
+		};
+		const { html } = await exportEditable(doc);
+		const r = replay(html);
+		// Incoming scene b starts at document 600 ms, visible from 400 ms (transition 400..600 ms).
+		// During 400..600 ms, core holds scene b at local time 0, so opacity must stay at core(0).
+		const opacityAtZero = resolveNodeState(node, 0, 300).opacity;
+		for (const docMs of [400, 450, 500, 599]) {
+			const actual = chainState(html, r, 'early-out', docMs / 1000).opacity;
+			expect(actual, `opacity at doc ${docMs} ms`).toBeCloseTo(opacityAtZero, 4);
+		}
+		for (let local = 0; local <= 300; local += 25) {
+			const actual = chainState(html, r, 'early-out', (600 + local) / 1000).opacity;
+			const expected = resolveNodeState(node, local, 300).opacity;
+			expect(actual, `opacity at local ${local} ms`).toBeCloseTo(expected, 4);
+		}
+	});
+
+	it('matches font families case-insensitively and trimmed, and bounds tiny-period loop effects', async () => {
+		const node = text('t', 'Case match', 10, 10, 20);
+		node.base = { ...node.base, fontFamily: ' inter ' };
+		const doc: CFDocument = {
+			...fixtureEditable(),
+			fonts: [{ family: 'Inter', weight: 700, style: 'normal', assetId: FONT_ASSET }],
+			scenes: [
+				scene('s', 1000, '#000000', [
+					node,
+					rect('fast', 0, 0, 10, 10, '#ffffff', { effects: [{ phase: 'loop', preset: 'spin', durationMs: 1 }] })
+				])
+			]
+		};
+		const { html } = await exportEditable(doc);
+		expect(html).toContain('Case match');
+		const r = replay(html);
+		expect(r.tracks.length).toBeGreaterThan(0);
+	});
+});
+
 void text;

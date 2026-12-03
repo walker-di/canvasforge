@@ -160,9 +160,10 @@ export async function prepareDocument(
 		throw new HyperFramesExportError('invalid', `the document is not valid: ${detail}`);
 	}
 	const source = parsed.value;
+	const familyKey = (family: string): string => family.trim().toLowerCase();
 	const families = usedFontFamilies(source);
-	const manifestFamilies = new Set(source.fonts.map((font) => font.family));
-	const missing = families.filter((family) => !manifestFamilies.has(family) && !GENERIC_FONT_FAMILIES.has(family.toLowerCase()));
+	const manifestFamilies = new Set(source.fonts.map((font) => familyKey(font.family)));
+	const missing = families.filter((family) => !manifestFamilies.has(familyKey(family)) && !GENERIC_FONT_FAMILIES.has(familyKey(family)));
 	if (missing.length > 0 && (options.fonts ?? 'require') === 'require') {
 		throw new HyperFramesExportError(
 			'missing_fonts',
@@ -170,8 +171,8 @@ export async function prepareDocument(
 			{ families: missing }
 		);
 	}
-	const used = new Set(families);
-	const fonts = source.fonts.filter((font) => used.has(font.family));
+	const used = new Set(families.map(familyKey));
+	const fonts = source.fonts.filter((font) => used.has(familyKey(font.family)));
 	const referenced = referencedAssetIds(source, fonts);
 	const unknown = referenced.filter((id) => source.assets[id] === undefined);
 	if (unknown.length > 0) {

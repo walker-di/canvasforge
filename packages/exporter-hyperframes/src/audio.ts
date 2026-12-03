@@ -59,8 +59,10 @@ function capGain(value: number): number {
 function isStaticGain(event: AudioEvent): boolean {
 	const gain = event.gain;
 	if (isAnimated(gain.volume)) return false;
+	const dur = event.endMs - event.startMs;
 	const fadesInside = (gain.fadeInMs === 0 || gain.spanStartMs === event.startMs) && (gain.fadeOutMs === 0 || gain.spanEndMs === event.endMs);
-	return fadesInside;
+	const fadesFit = gain.fadeInMs <= dur && gain.fadeOutMs <= dur && gain.fadeInMs + gain.fadeOutMs <= dur;
+	return fadesInside && fadesFit;
 }
 
 /**

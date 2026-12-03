@@ -1,4 +1,4 @@
-import { FPS_VALUES, totalDurationMs, writeZip, type CFDocument, type ZipEntry } from '@canvasforge/core';
+import { FPS_VALUES, encodeUtf8, totalDurationMs, writeZip, type CFDocument, type ZipEntry } from '@canvasforge/core';
 import { audioElements } from './audio.js';
 import { documentHasModel3d, prepareDocument, type ExportAssetLoader } from './document.js';
 import { HyperFramesExportError, type ExportSignal, type HyperFramesAssetProgress, type HyperFramesExportWarning } from './errors.js';
@@ -87,7 +87,7 @@ export async function exportFrameSourceProject(doc: CFDocument, options: FrameSo
 		const durationMs = totalDurationMs(prepared.document);
 		const audio = audioElements(prepared.document, prepared.pathOf);
 		const html = buildIndexHtml({ doc: prepared.document, durationMs, fps, audio });
-		const htmlBytes = utf8Length(html);
+		const htmlBytes = encodeUtf8(html).length;
 		if (htmlBytes > MAX_INDEX_HTML_BYTES) {
 			throw new HyperFramesExportError('too_large', `index.html would be ${htmlBytes} bytes (HyperFrames caps it at ${MAX_INDEX_HTML_BYTES})`);
 		}
@@ -112,21 +112,6 @@ export async function exportFrameSourceProject(doc: CFDocument, options: FrameSo
 		}
 		throw error;
 	}
-}
-
-/** UTF-8 byte length of `text`. */
-function utf8Length(text: string): number {
-	let bytes = 0;
-	for (let i = 0; i < text.length; i++) {
-		const code = text.charCodeAt(i);
-		if (code < 0x80) bytes += 1;
-		else if (code < 0x800) bytes += 2;
-		else if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
-			bytes += 4;
-			i++;
-		} else bytes += 3;
-	}
-	return bytes;
 }
 
 /** File kinds stored without compression (already compressed media). */

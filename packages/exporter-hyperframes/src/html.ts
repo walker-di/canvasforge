@@ -122,7 +122,8 @@ ${audio.map(audioTag).join('\n')}
         if (disposed) loaded.destroy();
         else project = loaded;
       });
-      const register = () =>
+      const register = () => {
+        if (!window.__hyperframes?.registerFrameSource) return;
         window.__hyperframes.registerFrameSource({
           element,
           ready,
@@ -137,6 +138,7 @@ ${audio.map(audioTag).join('\n')}
             project = undefined;
           }
         });
+      };
       if (window.__hyperframes?.registerFrameSource) register();
       else window.addEventListener('load', register, { once: true });
     </script>

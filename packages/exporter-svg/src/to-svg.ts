@@ -726,7 +726,9 @@ class Exporter {
 		const inverse = invertMatrix(world);
 		if (!inverse) return undefined;
 		const sceneBox = { x: 0, y: 0, width: this.sceneSize().width, height: this.sceneSize().height };
-		const region = transformRectBounds(inverse, sceneBox);
+		const rootInverse = invertMatrix(this.root);
+		const coverBox = rootInverse ? (unionRects([sceneBox, transformRectBounds(rootInverse, sceneBox)]) ?? sceneBox) : sceneBox;
+		const region = transformRectBounds(inverse, coverBox);
 		const regionAttributes: Attributes = [
 			['x', num(region.x)],
 			['y', num(region.y)],
@@ -934,7 +936,7 @@ class Exporter {
 
 	/** `world`: the node's px to output px before the output size (camera included). */
 	private async rasterized(node: Node, alpha: number, world: Matrix): Promise<string> {
-		const content = node.type === 'group' ? this.contentBounds(node) : normalizedBox((node as { width: number }).width, (node as { height: number }).height);
+		const content = this.contentBounds(node);
 		// The raster keeps the node's filters, so it must also cover what a blur or shadow draws outside the box.
 		const pad = content.width > 0 && content.height > 0 ? this.filterPad(node.filters ?? []) : 0;
 		const box = { x: content.x - pad, y: content.y - pad, width: content.width + 2 * pad, height: content.height + 2 * pad };
@@ -944,6 +946,7 @@ class Exporter {
 		};
 		const what = node.type === 'video' || node.type === 'model3d' ? `a ${node.type} node` : needsRaster(node) ? 'a chroma key' : 'this node for the target (rasterizeIf)';
 		if (!this.options.rasterize) return fallback('not_expressible', `SVG cannot express ${what}; pass a rasterize callback to embed a raster`);
+		if (!(box.width > 0 && box.height > 0)) return '';
 		let href: string;
 		try {
 			const axis = Math.max(Math.hypot(world[0], world[1]), Math.hypot(world[2], world[3])) * this.outputScale;
@@ -953,7 +956,6 @@ class Exporter {
 			return fallback('rasterize_failed', `rasterize failed: ${error instanceof Error ? error.message : String(error)}`);
 		}
 		if (typeof href !== 'string' || !RASTER_DATA_URL.test(href)) return fallback('rasterize_failed', 'rasterize did not return a data:image/(png|jpeg|gif|webp);base64 URL');
-		if (!(box.width > 0 && box.height > 0)) return '';
 		return element('image', [
 			['x', num(box.x)],
 			['y', num(box.y)],
@@ -1262,7 +1264,22 @@ class Exporter {
 		}
 		if (!frame.clip || body === '') return body;
 		const id = this.ids.id(node.id, 'clip');
-		this.defs.push(element('clipPath', [['id', id], ['clipPathUnits', 'userSpaceOnUse']], element('rect', [['width', num(node.width)], ['height', num(node.height)]])));
+		const box = normalizedBox(node.width, node.height);
+		this.defs.push(
+			element(
+				'clipPath',
+				[
+					['id', id],
+					['clipPathUnits', 'userSpaceOnUse']
+				],
+				element('rect', [
+					['x', box.x === 0 ? undefined : num(box.x)],
+					['y', box.y === 0 ? undefined : num(box.y)],
+					['width', num(box.width)],
+					['height', num(box.height)]
+				])
+			)
+		);
 		return element('g', [['clip-path', `url(#${id})`]], body);
 	}
 

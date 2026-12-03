@@ -9,6 +9,9 @@
  */
 import { unzlibSync } from 'fflate';
 
+/** Hard upper bound on a single decompressed WOFF 1.0 font table (32 MiB). */
+export const MAX_FONT_TABLE_BYTES = 32 * 1024 * 1024;
+
 /** Adler-32 checksum (RFC 1950 §8). */
 export function adler32(data: Uint8Array): number {
 	let a = 1;
@@ -33,6 +36,7 @@ export function adler32(data: Uint8Array): number {
  */
 export function inflateZlib(data: Uint8Array, expectedLength: number): Uint8Array {
 	if (!Number.isInteger(expectedLength) || expectedLength < 0) throw new Error('inflate: expected length must be a non-negative integer');
+	if (expectedLength > MAX_FONT_TABLE_BYTES) throw new Error(`inflate: expected length ${expectedLength} exceeds ${MAX_FONT_TABLE_BYTES} byte limit`);
 	if (data.length < 6) throw new Error('inflate: zlib stream too short');
 	let output: Uint8Array;
 	try {

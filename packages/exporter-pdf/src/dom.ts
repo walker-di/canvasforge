@@ -37,6 +37,7 @@ export interface DomLease {
 const GLOBAL_KEYS = ['document', 'DOMParser', 'Image', 'CSSStyleSheet', 'CSSStyleRule'] as const;
 
 let queue: Promise<void> = Promise.resolve();
+let shimmedActive = false;
 
 /** `Image` for svg2pdf.js in Node: the size from the header of a `data:` URL, `onerror` for anything else. */
 class HeaderImage {
@@ -67,6 +68,7 @@ class HeaderImage {
 }
 
 function hasBrowserDom(): boolean {
+	if (shimmedActive) return false;
 	const g = globalThis as { document?: { createElementNS?: unknown; implementation?: unknown }; DOMParser?: unknown };
 	return typeof g.DOMParser === 'function' && typeof g.document?.createElementNS === 'function' && g.document.implementation !== undefined;
 }
@@ -112,10 +114,12 @@ export async function acquireDom(dom: PdfDom | undefined): Promise<DomLease> {
 		set('Image', HeaderImage);
 		if (typeof g.CSSStyleSheet !== 'function') set('CSSStyleSheet', class CSSStyleSheet {});
 		if (typeof g.CSSStyleRule !== 'function') set('CSSStyleRule', class CSSStyleRule {});
+		shimmedActive = true;
 		return {
 			parser,
 			shimmed: true,
 			release() {
+				shimmedActive = false;
 				for (const [key, descriptor] of saved) {
 					if (descriptor) Object.defineProperty(g, key, descriptor);
 					else delete g[key];
@@ -124,6 +128,7 @@ export async function acquireDom(dom: PdfDom | undefined): Promise<DomLease> {
 			}
 		};
 	} catch (error) {
+		shimmedActive = false;
 		for (const [key, descriptor] of saved) {
 			if (descriptor) Object.defineProperty(g, key, descriptor);
 			else delete g[key];
