@@ -80,10 +80,10 @@ describe('editor.export.pdf with the real exporter', () => {
 		} finally {
 			await open.close();
 		}
-		// Capped at about 4096 px: the warning gives the dpi it prints at (4096 / 400 px * 96 = 983, the raster's whole px round it up a little).
+		// Capped at <= 4096 px: the warning gives the dpi it prints at (<= 4096 / 400 px * 96 = 983, floored to whole CSS px so 327 * 12.5 = 4088 px -> 981 dpi).
 		const capped = await editor.export.pdf({ dpi: 1200, sceneIds: ['s3'] });
 		expect(capped.warnings.map((warning) => warning.nodeId)).toEqual(['long']);
-		expect(capped.warnings[0]?.dpi).toBeGreaterThanOrEqual(983);
+		expect(capped.warnings[0]?.dpi).toBeGreaterThanOrEqual(980);
 		expect(capped.warnings[0]?.dpi).toBeLessThan(990);
 		expect(capped.warnings[0]?.message).toMatch(/below the requested 1200 dpi/);
 	});
