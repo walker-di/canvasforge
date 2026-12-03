@@ -106,7 +106,7 @@ describe('listTemplateVariables', () => {
 	});
 });
 
-describe('applyTemplateVariables: text', () => {
+describe('applyTemplateVariables: text (RF-10: templates)', () => {
 	it('replaces multiple placeholders in one text and shifts later runs', () => {
 		// "Hi {{name}}, from {{ city }}!": name 3..11, ", from " 11..18, city 18..28, "!" 28..29
 		const result = apply('Hi {{name}}, from {{ city }}!', [{ start: 11, end: 18, style: red }, { start: 28, end: 29, style: bold }], {

@@ -2,6 +2,14 @@
 
 Direct manipulation for CanvasForge (plan §2.5, CF-201, CF-202, CF-203, CF-204): hit testing, selection boxes, transform handles (move, resize, rotate, skew), smart guides and snapping, non-destructive crop of images and videos, inline rich text editing, marquee, grouping and keyboard commands. It depends on `@canvasforge/core` only: geometry comes from core (`resolveNodeState`, `localMatrix`, `nodeIntrinsicSize`, `nodeBounds`), never from renderer display objects, and the overlay is DOM/SVG laid over the canvas, so exports never contain it.
 
+## Install
+
+```sh
+npm install @canvasforge/interaction@next
+```
+
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+
 The package has two layers:
 
 - **Pure modules** (run anywhere, Node-tested): `hitTest`, `marqueeHits`, `selectionBox`, `computeTransform` / `applyTransformEdits`, the smart guides (`collectSnapTargets`, `snapMove`, `snapResize`, `smartSnap`, `createSnapHook`), the crop maths (`cropLayout`, `cropFromExtent`, `panCrop`, `scaleCrop`, `cropBlocker`), the text commands (`commitTextEdit`, `styleTextNodes`, `toggleTextNodes`, `textNodesStyleState`; the run maths itself is core's `rich-edit`), the selection commands and `resolveKeyCommand`.

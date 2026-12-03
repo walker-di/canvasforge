@@ -16,7 +16,7 @@ The editor (`@canvasforge/editor`) is framework-free: it owns the store, the clo
 | Editor module | imported statically (the package uses editor values, so importing it loads the editor) | loaded with `import()` when the stage mounts (no editor code on the server) | your import |
 | Editor lifetime | `<Studio>` creates it and destroys it on unmount; `<Stage>` only mounts the `editor` you pass, so you destroy it | `<CanvasForgeStage>` creates it and destroys it on unmount | you call `destroy()` |
 
-Destroying the editor frees its WebGL context. Video export also needs the `mediabunny` peer, 3D nodes the `three` peer.
+Destroying the editor frees its WebGL context. The editor's `mediabunny` and `three` peers are needed too; they are downloaded only for video and 3D.
 
 ## Svelte
 

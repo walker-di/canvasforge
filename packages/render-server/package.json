@@ -2,11 +2,32 @@
   "name": "@canvasforge/render-server",
   "version": "0.0.0",
   "description": "CanvasForge server rendering for Node 22: renderBundle (MP4/WebM, PNG/JPEG, SVG, PDF from a self-contained .cfz bundle) and a small authenticated HTTP server, with a Dockerfile.",
+  "keywords": [
+    "canvasforge",
+    "canvas",
+    "server-rendering",
+    "video-rendering",
+    "headless",
+    "docker",
+    "hyperframes"
+  ],
+  "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/render-server#readme",
+  "bugs": {
+    "url": "https://github.com/walker-di/canvasforge/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/render-server"
+  },
   "license": "MIT",
+  "author": "CanvasForge contributors",
   "type": "module",
   "sideEffects": false,
   "files": [
-    "dist"
+    "dist",
+    "src",
+    "CHANGELOG.md"
   ],
   "exports": {
     ".": {
@@ -17,16 +38,15 @@
   "engines": {
     "node": ">=22"
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/walker-di/canvasforge.git",
-    "directory": "packages/render-server"
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "dependencies": {
-    "@canvasforge/core": "workspace:*",
-    "@canvasforge/exporter-hyperframes": "workspace:*",
-    "@canvasforge/exporter-pdf": "workspace:*",
-    "@canvasforge/exporter-svg": "workspace:*",
+    "@canvasforge/core": "workspace:^",
+    "@canvasforge/exporter-hyperframes": "workspace:^",
+    "@canvasforge/exporter-pdf": "workspace:^",
+    "@canvasforge/exporter-svg": "workspace:^",
     "@hono/node-server": "^2.1.11",
     "@hyperframes/engine": "0.9.107",
     "@hyperframes/producer": "0.9.107",

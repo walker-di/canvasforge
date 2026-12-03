@@ -7,7 +7,7 @@ function withNumbers(numbers: (string | null)[]): CFDocument {
 	return documentOf(numbers.map((number, index) => scene(`s${index}`, 1000, number === null ? {} : { storyboard: meta(number) })));
 }
 
-describe('listCuts', () => {
+describe('listCuts (RF-15: headless cut list)', () => {
 	it('lists every scene with its timing, label and storyboard fields', () => {
 		const doc = documentOf([scene('a', 1000, { storyboard: meta(' 7 ') }), scene('b', 2000, { transitionIn: { kind: 'crossfade', durationMs: 300 } }), scene('c', 500, { transitionIn: { kind: 'cut' } })]);
 		const cuts = listCuts(doc);

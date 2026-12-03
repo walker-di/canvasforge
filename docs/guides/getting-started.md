@@ -8,7 +8,7 @@ This guide builds a document, opens it in an editor, mounts the stage with Svelt
 
 ## Install
 
-The packages are not on npm yet. Until the first release, work from a checkout (Bun 1.4 or later):
+The packages are not on npm yet: the release workflow is ready, and the first publish waits for the owner (see [releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)). Until then, work from a checkout (Bun 1.4 or later):
 
 ```sh
 git clone https://github.com/walker-di/canvasforge.git
@@ -17,11 +17,11 @@ bun install
 bun run build
 ```
 
-Once they are published, an app adds the packages it uses plus their peer dependencies (`pixi.js` always; `mediabunny` for video and audio, `three` for 3D, `svelte` or `react` for a binding):
+Once they are published, an app adds the packages it uses plus their peer dependencies (`pixi.js`, plus `mediabunny` and `three` for the editor, whose lazily loaded video and 3D modules a bundler must resolve; `svelte` or `react` for a binding; `@types/three` and `@types/react` for TypeScript projects that type-check libraries). Releases before 1.0.0 go to the `next` dist-tag, so name it until then:
 
 ```sh
-bun add @canvasforge/editor pixi.js mediabunny three
-bun add @canvasforge/svelte svelte   # or: bun add @canvasforge/react react react-dom
+bun add @canvasforge/editor@next pixi.js mediabunny three
+bun add @canvasforge/svelte@next svelte   # or: bun add @canvasforge/react@next react react-dom
 ```
 
 Heavy parts load on demand (plan D17): the video module and mediabunny when a document first has media, Three.js when it first has a 3D node, the PDF and HyperFrames exporters on their first export. An app that never uses them never downloads them.

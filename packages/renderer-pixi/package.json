@@ -2,23 +2,49 @@
   "name": "@canvasforge/renderer-pixi",
   "version": "0.1.0",
   "description": "Draws a CanvasForge document with PixiJS v8.",
-  "license": "MIT",
-  "type": "module",
-  "sideEffects": false,
-  "files": ["dist"],
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
+  "keywords": [
+    "canvasforge",
+    "canvas",
+    "pixijs",
+    "webgl",
+    "webgpu",
+    "renderer",
+    "filters",
+    "masks"
+  ],
+  "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/renderer-pixi#readme",
+  "bugs": {
+    "url": "https://github.com/walker-di/canvasforge/issues"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/walker-di/canvasforge.git",
     "directory": "packages/renderer-pixi"
   },
+  "license": "MIT",
+  "author": "CanvasForge contributors",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "CHANGELOG.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "dependencies": {
-    "@canvasforge/core": "workspace:*",
+    "@canvasforge/core": "workspace:^",
     "pixi-filters": "^6.1.5"
   },
   "peerDependencies": {

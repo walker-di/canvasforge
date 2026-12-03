@@ -34,7 +34,7 @@ function expectStoreError(fn: () => unknown, code: StoreError['code']): void {
 	expect((caught as StoreError).code).toBe(code);
 }
 
-describe('store gestures', () => {
+describe('store gestures (RF-04: one drag is one history entry)', () => {
 	it('previews every update live but records exactly one entry; one undo restores the start, redo reapplies', () => {
 		const store = createStore(sample(), { now: clock(100) });
 		const start = store.get();

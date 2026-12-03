@@ -412,7 +412,7 @@ describe('history', () => {
 	});
 });
 
-describe('export', () => {
+describe('export (RF-11: PNG and JSON)', () => {
 	it('png draws the requested scene with guides hidden, extracts at scene px, then redraws the stage', async () => {
 		const { editor, fake } = await setup(threeScenes(), { resolution: 2 });
 		editor.seek(1500);

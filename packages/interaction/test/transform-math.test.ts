@@ -204,7 +204,7 @@ const cases: Case[] = [
 	}
 ];
 
-describe('computeTransform', () => {
+describe('computeTransform (RF-04: scale, rotate with snapping, skew)', () => {
 	it.each(cases)('$name', (c) => {
 		const doc = c.doc();
 		const result = run(doc, c.ids ?? ['r'], c.handle, c.from, c.to, c.mods);

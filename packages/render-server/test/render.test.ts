@@ -65,7 +65,7 @@ describe('limits', () => {
 	});
 });
 
-describe('SVG (no browser)', () => {
+describe('SVG (no browser, RF-12)', () => {
 	it('draws a scene of the Studio demo with text as outlines at its poster time, under the 50 ms page target warm', async () => {
 		const dir = await workDir();
 		const { doc, bundle } = await fixtureBundle('studio');
@@ -137,7 +137,7 @@ describe('SVG (no browser)', () => {
 	});
 });
 
-describe('PDF (exporter-pdf in Node with linkedom)', () => {
+describe('PDF (exporter-pdf in Node with linkedom, RF-12)', () => {
 	it('writes one page per scene of the Studio demo', async () => {
 		const dir = await workDir();
 		const { doc, bundle } = await fixtureBundle('studio');

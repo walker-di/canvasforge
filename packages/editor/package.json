@@ -2,41 +2,57 @@
   "name": "@canvasforge/editor",
   "version": "0.0.0",
   "description": "Framework-free editor controller for CanvasForge: store, clock, renderer, scene commands and export.",
-  "license": "MIT",
-  "type": "module",
-  "sideEffects": false,
-  "files": ["dist"],
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
+  "keywords": [
+    "canvasforge",
+    "canvas",
+    "editor",
+    "design-editor",
+    "video-editor",
+    "controller"
+  ],
+  "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/editor#readme",
+  "bugs": {
+    "url": "https://github.com/walker-di/canvasforge/issues"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/walker-di/canvasforge.git",
     "directory": "packages/editor"
   },
+  "license": "MIT",
+  "author": "CanvasForge contributors",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "CHANGELOG.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "dependencies": {
-    "@canvasforge/core": "workspace:*",
-    "@canvasforge/exporter-hyperframes": "workspace:*",
-    "@canvasforge/interaction": "workspace:*",
-    "@canvasforge/renderer-3d": "workspace:*",
-    "@canvasforge/renderer-pixi": "workspace:*",
-    "@canvasforge/video": "workspace:*"
+    "@canvasforge/core": "workspace:^",
+    "@canvasforge/exporter-hyperframes": "workspace:^",
+    "@canvasforge/interaction": "workspace:^",
+    "@canvasforge/renderer-3d": "workspace:^",
+    "@canvasforge/renderer-pixi": "workspace:^",
+    "@canvasforge/video": "workspace:^"
   },
   "peerDependencies": {
     "pixi.js": "^8.23.0",
     "mediabunny": "^1.61.0",
     "three": ">=0.185.0 <0.190.0"
-  },
-  "peerDependenciesMeta": {
-    "mediabunny": {
-      "optional": true
-    },
-    "three": {
-      "optional": true
-    }
   },
   "devDependencies": {
     "fflate": "^0.8.3",

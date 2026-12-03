@@ -266,7 +266,7 @@ describe('GSAP eases', () => {
 	});
 });
 
-describe('exportGsapProject (mode 2)', () => {
+describe('exportGsapProject (mode 2, RF-13)', () => {
 	it('writes index.html and only the files it references, with no runtime', async () => {
 		const { project, html } = await exportEditable();
 		const paths = [...project.keys()];

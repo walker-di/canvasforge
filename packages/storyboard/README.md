@@ -2,6 +2,14 @@
 
 Headless storyboard helpers for a CanvasForge document (plan section 2.10, CF-501): cuts and cut numbers, duration notation, a Markdown shot list, a JSON-ready beat sheet, ekonte (絵コンテ) rows and animatic captions. Each scene of the document is one cut; its pre-production notes live in `scene.storyboard` (`StoryboardMeta`: `cutNumber`, `shotSize`, `cameraAngle`, `cameraMove`, `action`, `dialogue`, `sound`, `telop`, `reuse`, `ux { stage, emotion, touchpoint }`).
 
+## Install
+
+```sh
+npm install @canvasforge/storyboard@next
+```
+
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+
 The package depends on `@canvasforge/core` only. It has no DOM, no renderer and no UI framework, reads no clock, and runs in a browser, Bun, Node or a Worker. The Board, Ekonte and Animatic **views** that use it are in [`@canvasforge/svelte`](../svelte/README.md).
 
 ```ts

@@ -2,11 +2,31 @@
   "name": "@canvasforge/react",
   "version": "0.0.0",
   "description": "React bindings for CanvasForge: the CanvasForgeStage component and useEditor, useSelection, useTimeline, useExport and useCuts hooks.",
+  "keywords": [
+    "canvasforge",
+    "canvas",
+    "react",
+    "hooks",
+    "components",
+    "design-editor"
+  ],
+  "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/react#readme",
+  "bugs": {
+    "url": "https://github.com/walker-di/canvasforge/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/react"
+  },
   "license": "MIT",
+  "author": "CanvasForge contributors",
   "type": "module",
   "sideEffects": false,
   "files": [
-    "dist"
+    "dist",
+    "src",
+    "CHANGELOG.md"
   ],
   "exports": {
     ".": {
@@ -14,19 +34,27 @@
       "default": "./dist/index.js"
     }
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/walker-di/canvasforge.git",
-    "directory": "packages/react"
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "dependencies": {
-    "@canvasforge/editor": "workspace:*",
-    "@canvasforge/storyboard": "workspace:*"
+    "@canvasforge/editor": "workspace:^",
+    "@canvasforge/storyboard": "workspace:^"
   },
   "peerDependencies": {
+    "@types/react": "^18.2.0 || ^19.0.0",
     "pixi.js": "^8.23.0",
     "react": "^18.2.0 || ^19.0.0",
     "react-dom": "^18.2.0 || ^19.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/react": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/react": "^19.3.3",

@@ -119,12 +119,12 @@
       "name": "@canvasforge/editor",
       "version": "0.0.0",
       "dependencies": {
-        "@canvasforge/core": "workspace:*",
-        "@canvasforge/exporter-hyperframes": "workspace:*",
-        "@canvasforge/interaction": "workspace:*",
-        "@canvasforge/renderer-3d": "workspace:*",
-        "@canvasforge/renderer-pixi": "workspace:*",
-        "@canvasforge/video": "workspace:*",
+        "@canvasforge/core": "workspace:^",
+        "@canvasforge/exporter-hyperframes": "workspace:^",
+        "@canvasforge/interaction": "workspace:^",
+        "@canvasforge/renderer-3d": "workspace:^",
+        "@canvasforge/renderer-pixi": "workspace:^",
+        "@canvasforge/video": "workspace:^",
       },
       "devDependencies": {
         "fflate": "^0.8.3",
@@ -135,16 +135,12 @@
         "pixi.js": "^8.23.0",
         "three": ">=0.185.0 <0.190.0",
       },
-      "optionalPeers": [
-        "mediabunny",
-        "three",
-      ],
     },
     "packages/exporter-hyperframes": {
       "name": "@canvasforge/exporter-hyperframes",
       "version": "0.0.0",
       "dependencies": {
-        "@canvasforge/core": "workspace:*",
+        "@canvasforge/core": "workspace:^",
       },
       "devDependencies": {
         "@canvasforge/renderer-3d": "workspace:*",
@@ -165,8 +161,8 @@
       "name": "@canvasforge/exporter-pdf",
       "version": "0.0.0",
       "dependencies": {
-        "@canvasforge/core": "workspace:*",
-        "@canvasforge/exporter-svg": "workspace:*",
+        "@canvasforge/core": "workspace:^",
+        "@canvasforge/exporter-svg": "workspace:^",
         "jspdf": "^4.2.1",
         "svg2pdf.js": "^2.9.0",
       },
@@ -182,7 +178,7 @@
       "name": "@canvasforge/exporter-svg",
       "version": "0.0.0",
       "dependencies": {
-        "@canvasforge/core": "workspace:*",
+        "@canvasforge/core": "workspace:^",
         "fflate": "^0.8.3",
         "opentype.js": "^1.3.4",
       },
@@ -198,15 +194,15 @@
       "name": "@canvasforge/interaction",
       "version": "0.0.0",
       "dependencies": {
-        "@canvasforge/core": "workspace:*",
+        "@canvasforge/core": "workspace:^",
       },
     },
     "packages/react": {
       "name": "@canvasforge/react",
       "version": "0.0.0",
       "dependencies": {
-        "@canvasforge/editor": "workspace:*",
-        "@canvasforge/storyboard": "workspace:*",
+        "@canvasforge/editor": "workspace:^",
+        "@canvasforge/storyboard": "workspace:^",
       },
       "devDependencies": {
         "@types/react": "^19.3.3",
@@ -217,19 +213,23 @@
         "typescript": "^6.0.3",
       },
       "peerDependencies": {
+        "@types/react": "^18.2.0 || ^19.0.0",
         "pixi.js": "^8.23.0",
         "react": "^18.2.0 || ^19.0.0",
         "react-dom": "^18.2.0 || ^19.0.0",
       },
+      "optionalPeers": [
+        "@types/react",
+      ],
     },
     "packages/render-server": {
       "name": "@canvasforge/render-server",
       "version": "0.0.0",
       "dependencies": {
-        "@canvasforge/core": "workspace:*",
-        "@canvasforge/exporter-hyperframes": "workspace:*",
-        "@canvasforge/exporter-pdf": "workspace:*",
-        "@canvasforge/exporter-svg": "workspace:*",
+        "@canvasforge/core": "workspace:^",
+        "@canvasforge/exporter-hyperframes": "workspace:^",
+        "@canvasforge/exporter-pdf": "workspace:^",
+        "@canvasforge/exporter-svg": "workspace:^",
         "@hono/node-server": "^2.1.11",
         "@hyperframes/engine": "0.9.107",
         "@hyperframes/producer": "0.9.107",
@@ -245,22 +245,26 @@
       "name": "@canvasforge/renderer-3d",
       "version": "0.0.0",
       "dependencies": {
-        "@canvasforge/core": "workspace:*",
-        "@canvasforge/renderer-pixi": "workspace:*",
+        "@canvasforge/core": "workspace:^",
+        "@canvasforge/renderer-pixi": "workspace:^",
       },
       "devDependencies": {
         "@types/three": "0.187.0",
         "three": "0.187.0",
       },
       "peerDependencies": {
+        "@types/three": ">=0.185.0 <0.190.0",
         "three": ">=0.185.0 <0.190.0",
       },
+      "optionalPeers": [
+        "@types/three",
+      ],
     },
     "packages/renderer-pixi": {
       "name": "@canvasforge/renderer-pixi",
       "version": "0.1.0",
       "dependencies": {
-        "@canvasforge/core": "workspace:*",
+        "@canvasforge/core": "workspace:^",
         "pixi-filters": "^6.1.5",
       },
       "devDependencies": {
@@ -277,15 +281,15 @@
       "name": "@canvasforge/storyboard",
       "version": "0.0.0",
       "dependencies": {
-        "@canvasforge/core": "workspace:*",
+        "@canvasforge/core": "workspace:^",
       },
     },
     "packages/svelte": {
       "name": "@canvasforge/svelte",
       "version": "0.0.0",
       "dependencies": {
-        "@canvasforge/editor": "workspace:*",
-        "@canvasforge/storyboard": "workspace:*",
+        "@canvasforge/editor": "workspace:^",
+        "@canvasforge/storyboard": "workspace:^",
       },
       "devDependencies": {
         "@sveltejs/package": "^3.0.3",
@@ -303,8 +307,8 @@
       "name": "@canvasforge/video",
       "version": "0.0.0",
       "dependencies": {
-        "@canvasforge/core": "workspace:*",
-        "@canvasforge/renderer-pixi": "workspace:*",
+        "@canvasforge/core": "workspace:^",
+        "@canvasforge/renderer-pixi": "workspace:^",
       },
       "devDependencies": {
         "mediabunny": "^1.61.4",

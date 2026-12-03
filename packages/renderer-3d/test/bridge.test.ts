@@ -56,7 +56,7 @@ describe('primitives (CF-308)', () => {
 	});
 });
 
-describe('the synthetic animated glTF (CF-308)', () => {
+describe('the synthetic animated glTF (CF-308, RF-14)', () => {
 	const asset = modelAsset('gem');
 
 	it('plays its first clip by scene time: the orb is right at 0 s, top at 0.5 s, left at 1 s', async () => {
@@ -109,7 +109,7 @@ describe('the synthetic animated glTF (CF-308)', () => {
 	});
 });
 
-describe('OBJ and overrides (CF-308)', () => {
+describe('OBJ and overrides (CF-308, RF-14)', () => {
 	it('draws an OBJ with standard materials and applies the node material override', async () => {
 		const bridge = makeBridge();
 		const node = model('m', { source: { kind: 'asset', assetId: 'obj' }, rotX: 15, rotY: 30, width: 96, height: 96 });

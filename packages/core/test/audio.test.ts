@@ -225,7 +225,7 @@ describe('resolveAudioSchedule (CF-304)', () => {
 	});
 });
 
-describe('audioGainAt and audioGainPoints (CF-304)', () => {
+describe('audioGainAt and audioGainPoints (CF-304, RF-07: volume and fades)', () => {
 	const single = (node: AudioNode, sceneMs = 4000, before = 0): AudioEvent => {
 		const scenes = before > 0 ? [scene('pre', before, []), scene('s', sceneMs, [node])] : [scene('s', sceneMs, [node])];
 		return resolveAudioSchedule(withScenes(...scenes))[0] as AudioEvent;

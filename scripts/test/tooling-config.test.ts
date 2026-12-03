@@ -14,12 +14,10 @@ describe('changesets config', () => {
 		expect((config.privatePackages as Record<string, unknown>).version).toBe(false);
 	});
 
-	test('exporter-svg, exporter-pdf and render-server (which depend on it) are ignored, so a core release cannot bump them past 0.0.0', async () => {
+	test('no public package is held back (CF-506): the ignore list is empty, so exporter-svg, exporter-pdf and render-server release with the rest', async () => {
 		const config = await json('.changeset/config.json');
-		expect(config.ignore).toEqual(['@canvasforge/exporter-svg', '@canvasforge/exporter-pdf', '@canvasforge/render-server']);
-		expect((await json('packages/exporter-svg/package.json')).version).toBe('0.0.0');
-		expect((await json('packages/exporter-pdf/package.json')).version).toBe('0.0.0');
-		expect((await json('packages/render-server/package.json')).version).toBe('0.0.0');
+		expect(config.ignore).toEqual([]);
+		for (const name of ['exporter-svg', 'exporter-pdf', 'render-server']) expect((await json(`packages/${name}/package.json`)).private, name).toBeUndefined();
 	});
 
 	test('no changeset mixes an ignored package with released ones (changeset version refuses such a file)', async () => {
@@ -104,7 +102,7 @@ describe('CI workflow', () => {
 		expect(scripts['typecheck:runtime']).toBe('tsc -p packages/exporter-hyperframes/runtime/tsconfig.json');
 	});
 
-	test('the Svelte package dist and the HyperFrames runtime bundles are built by the root build, CI and prepack', async () => {
+	test('the Svelte package dist and the HyperFrames runtime bundles are built by the root build and CI (no prepack: the release builds first)', async () => {
 		const scripts = (await json('package.json')).scripts as Record<string, string>;
 		expect(scripts.build).toBe('tsc -b && bun run build:runtime && bun run build:svelte && bun run build:examples');
 		expect(scripts['build:runtime']).toBe('bun scripts/build-hyperframes-runtime.ts');
@@ -112,8 +110,20 @@ describe('CI workflow', () => {
 		const svelte = await json('packages/svelte/package.json');
 		const own = svelte.scripts as Record<string, string>;
 		expect(own.build).toBe('svelte-package -i src -o dist');
-		expect(own.prepack).toBe(own.build);
+		expect(own.prepack).toBeUndefined();
 		expect(svelte.files).toContain('dist');
+	});
+
+	test('checks the package tarballs and runs the guard-script tests after every build they read (CF-506)', async () => {
+		const ci = await readFile(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
+		const steps = ci.split(/\n\s+- /).slice(1);
+		const at = (command: string) => steps.findIndex((s) => s.includes(`run: ${command}\n`) || s.trimEnd().endsWith(`run: ${command}`));
+		for (const command of ['bun run check:pack', 'bun run test:scripts']) {
+			expect(at(command), command).toBeGreaterThan(at('bunx tsc -b'));
+			expect(at(command), command).toBeGreaterThan(at('bun run build:runtime'));
+			expect(at(command), command).toBeGreaterThan(at('bun run build:svelte'));
+		}
+		expect((await json('package.json')).scripts).toMatchObject({ 'check:pack': 'bun scripts/check-pack.ts' });
 	});
 });
 

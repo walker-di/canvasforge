@@ -2,11 +2,32 @@
   "name": "@canvasforge/storyboard",
   "version": "0.0.0",
   "description": "CanvasForge storyboard helpers: cuts, cut numbers, timing input, shot list Markdown, beat sheet, ekonte rows and animatic captions. No DOM, no renderer.",
+  "keywords": [
+    "canvasforge",
+    "canvas",
+    "storyboard",
+    "ekonte",
+    "animatic",
+    "shot-list",
+    "timecode"
+  ],
+  "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/storyboard#readme",
+  "bugs": {
+    "url": "https://github.com/walker-di/canvasforge/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/storyboard"
+  },
   "license": "MIT",
+  "author": "CanvasForge contributors",
   "type": "module",
   "sideEffects": false,
   "files": [
-    "dist"
+    "dist",
+    "src",
+    "CHANGELOG.md"
   ],
   "exports": {
     ".": {
@@ -14,12 +35,14 @@
       "default": "./dist/index.js"
     }
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/walker-di/canvasforge.git",
-    "directory": "packages/storyboard"
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "dependencies": {
-    "@canvasforge/core": "workspace:*"
+    "@canvasforge/core": "workspace:^"
   }
 }

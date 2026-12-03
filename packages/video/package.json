@@ -2,24 +2,50 @@
   "name": "@canvasforge/video",
   "version": "0.0.0",
   "description": "CanvasForge media pipeline: video preview sync with <video> elements, frame-exact decode, Web Audio mixing and MP4/WebM export with mediabunny.",
-  "license": "MIT",
-  "type": "module",
-  "sideEffects": false,
-  "files": ["dist"],
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
+  "keywords": [
+    "canvasforge",
+    "canvas",
+    "video",
+    "audio",
+    "webcodecs",
+    "mediabunny",
+    "mp4",
+    "webm"
+  ],
+  "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/video#readme",
+  "bugs": {
+    "url": "https://github.com/walker-di/canvasforge/issues"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/walker-di/canvasforge.git",
     "directory": "packages/video"
   },
+  "license": "MIT",
+  "author": "CanvasForge contributors",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "CHANGELOG.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "dependencies": {
-    "@canvasforge/core": "workspace:*",
-    "@canvasforge/renderer-pixi": "workspace:*"
+    "@canvasforge/core": "workspace:^",
+    "@canvasforge/renderer-pixi": "workspace:^"
   },
   "peerDependencies": {
     "mediabunny": "^1.61.0"

@@ -2,11 +2,32 @@
   "name": "@canvasforge/exporter-pdf",
   "version": "0.0.0",
   "description": "CanvasForge PDF export: one vector page per scene through exporter-svg, svg2pdf.js and jsPDF.",
+  "keywords": [
+    "canvasforge",
+    "canvas",
+    "pdf",
+    "export",
+    "jspdf",
+    "svg2pdf",
+    "vector"
+  ],
+  "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/exporter-pdf#readme",
+  "bugs": {
+    "url": "https://github.com/walker-di/canvasforge/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/exporter-pdf"
+  },
   "license": "MIT",
+  "author": "CanvasForge contributors",
   "type": "module",
   "sideEffects": false,
   "files": [
-    "dist"
+    "dist",
+    "src",
+    "CHANGELOG.md"
   ],
   "exports": {
     ".": {
@@ -14,14 +35,16 @@
       "default": "./dist/index.js"
     }
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/walker-di/canvasforge.git",
-    "directory": "packages/exporter-pdf"
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "dependencies": {
-    "@canvasforge/core": "workspace:*",
-    "@canvasforge/exporter-svg": "workspace:*",
+    "@canvasforge/core": "workspace:^",
+    "@canvasforge/exporter-svg": "workspace:^",
     "jspdf": "^4.2.1",
     "svg2pdf.js": "^2.9.0"
   },

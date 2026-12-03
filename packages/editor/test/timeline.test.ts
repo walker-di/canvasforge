@@ -220,7 +220,7 @@ describe('clip windows', () => {
 	});
 });
 
-describe('keyframe planners', () => {
+describe('keyframe planners (RF-08)', () => {
 	const x = (atMs: number): KeyframeRef => ({ nodeId: 'a', property: 'transform.x', atMs });
 	const opacity = (atMs: number): KeyframeRef => ({ nodeId: 'a', property: 'opacity', atMs });
 

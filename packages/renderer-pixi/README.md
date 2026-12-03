@@ -2,6 +2,14 @@
 
 Draws a CanvasForge document with PixiJS v8 (WebGL, WebGPU when available) and exports PNG, JPEG or WebP. `createRenderer(options)` returns a `Renderer` with `setDocument`, `applyPatches`, `renderAt`, `renderScene`, `extract`, `readPixels`, `setHiddenNodes` and `stats`; see the JSDoc in `src/renderer.ts`.
 
+## Install
+
+```sh
+npm install @canvasforge/renderer-pixi@next pixi.js
+```
+
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Peer dependencies: `pixi.js` (`^8.23.0`). Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+
 ## Transitions (CF-301, CF-302)
 
 During a transition (`renderAt` inside the tail of the outgoing scene, plan D6) the outgoing scene is drawn at its local time and the incoming scene at local time 0, each with its own camera, into two render textures. One full-frame `TransitionQuad` (a Pixi `Mesh` with its own shader: GLSL ES 3.0 for WebGL 2 and WGSL for WebGPU, exported with `TRANSITION_GLSL`, `TRANSITION_VERTEX_GLSL` and `TRANSITION_WGSL`) composites them with a `kind` uniform, drawn straight into the frame target (no filter pass, so no intermediate texture), computing core `transitionPixel` + `mixTransitionPixel` exactly: `crossfade`, `fade_color`, `slide`, `wipe`, `zoom`, `iris` and `glitch` (see core's README for each look). `cube3d`, `flip3d` and `door3d` are drawn by a `TransitionMesh3d` instead (exported with `TRANSITION_3D_GLSL`, `TRANSITION_3D_VERTEX_GLSL` and `TRANSITION_3D_WGSL`): a perspective-projected Pixi `Mesh` of up to three textured quads (no 3D library) from core `transition3dGeometry`, also drawn straight into the frame target over a transparent clear. Each vertex carries its projected corner, the frame UV and `w`; the vertex program outputs `(clip * w, 0, w)`, so the GPU interpolates the frame UV perspective-correctly and the pixels match core `transition3dPixel` (true perspective, no subdivision). Faces are drawn back to front with blending off (a face replaces what is behind it, as core specifies), the fragment program multiplies the premultiplied RGB by the face's shade, and pixels no face covers stay transparent. `cut` never composites.

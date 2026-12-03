@@ -71,13 +71,20 @@ bun run test
 
 `bun run dry-run:worker` bundles the render Worker and validates its `wrangler.jsonc` without an account ([apps/render-worker](apps/render-worker/README.md)).
 
+`bun run check:pack` packs every public package as the release does and checks each tarball (no `workspace:` ranges, entry points and declarations present, only `dist/`, `src/`, README, LICENSE and CHANGELOG, every import and the `@types/` package of every untyped import declared, peers consistent), then installs them in a scratch project and type-checks (`skipLibCheck: false`) and imports every package as a consumer would; `bun test ./scripts/test` also bundles `@canvasforge/core` with Vite to check that it tree-shakes without PixiJS or Three.js.
+
 `bun run schema:gen` regenerates the JSON Schema after a schema change.
 
 `bun run docs:api` builds the documentation site (the guides plus the typedoc API reference, `typedoc.json`) into `docs-site/`; it needs `bun run build` first and fails on any typedoc warning. Guide code samples are quoted from the compiled files in [examples/guides](examples/guides): `bun run check:docs` type-checks them and checks the guides against them, and `bun run docs:snippets` rewrites the quoted blocks after a sample changes.
 
+## Releases
+
+The 13 packages under `packages/` are published to npm as `@canvasforge/*` by the release workflow (Changesets, `.github/workflows/release.yml`): versions before 1.0.0 go to the `next` dist-tag (`npm install @canvasforge/editor@next`), with npm provenance. Nothing is on npm yet: the owner enables the workflow and approves the first publish ([docs/releasing.md](docs/releasing.md)).
+
 ## Documents
 
 - [Guides](docs/guides/README.md)
+- [Releasing](docs/releasing.md)
 - [Product requirements](docs/prd.md)
 - [ADR-0001: rendering architecture](docs/adr/0001-rendering-architecture.md)
 - [Implementation plan](docs/implementation-plan.md)

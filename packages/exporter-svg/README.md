@@ -2,6 +2,14 @@
 
 SVG export for CanvasForge documents (plan section 2.7, CF-207), plus SVG import (`importSVG`, CF-206, implemented in `@canvasforge/core` and re-exported here) and an OpenType text measurer for servers. It has no DOM and no PixiJS and reads no clock, so it runs the same in a browser, in Bun or Node and in a Worker.
 
+## Install
+
+```sh
+npm install @canvasforge/exporter-svg@next
+```
+
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+
 ```ts
 import { toSVGDetailed, createOpenTypeMeasurer } from '@canvasforge/exporter-svg';
 

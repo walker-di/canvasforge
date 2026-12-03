@@ -94,7 +94,7 @@ Public packages are versioned with [Changesets](https://github.com/changesets/ch
 bun run changeset
 ```
 
-Before `1.0.0`, features and breaking changes are `minor` bumps and fixes are `patch` bumps. Commit the generated `.changeset/*.md` file with your change. Versioning (`changeset version`) and publishing happen in the release workflow only; never run them by hand. `@canvasforge/exporter-svg` and `@canvasforge/exporter-pdf` are in the config's `ignore` list until their first release, so a core release does not bump them. See `.changeset/README.md`.
+Before `1.0.0`, features and breaking changes are `minor` bumps and fixes are `patch` bumps. Commit the generated `.changeset/*.md` file with your change. Versioning (`changeset version`) and publishing happen in the release workflow only (`.github/workflows/release.yml`); never run them by hand. Every public package is released, including `@canvasforge/exporter-svg`, `@canvasforge/exporter-pdf` and `@canvasforge/render-server` (the config's `ignore` list is empty since CF-506). A package that depends on another CanvasForge package uses `workspace:^`, which the release turns into a caret range of the version it was built with. `bun run check:pack` checks the tarballs the release would publish. See `.changeset/README.md` and [docs/releasing.md](docs/releasing.md).
 
 ## Architecture rules
 

@@ -2,6 +2,14 @@
 
 Svelte 5 (runes) bindings for CanvasForge (plan §2.11, CF-107, CF-201, CF-202, CF-203, CF-204, CF-205, CF-206, CF-207, CF-208, CF-209, CF-501): a stage with direct manipulation (selection, handles, smart guides, crop, inline text editing, marquee, grouping), SVG import and recolour, Elements, Layers, Inspector and Templates panels, a scene strip, a playback bar, the Board, Ekonte and Animatic storyboard views and a `<Studio>` shell over the framework-free [`@canvasforge/editor`](../editor/README.md) controller.
 
+## Install
+
+```sh
+npm install @canvasforge/svelte@next pixi.js svelte
+```
+
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Peer dependencies: `pixi.js` (`^8.23.0`), `svelte` (`^5.0.0`). Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+
 Peer dependencies: `svelte` `^5.0.0` and `pixi.js` `^8.23.0`. Components ship as `.svelte` files with `<script lang="ts">` (Svelte 5 compiles TypeScript natively), resolved through the `svelte` export condition like other Svelte libraries.
 
 ```svelte

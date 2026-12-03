@@ -1,0 +1,121 @@
+# CF-506 (plan section 2.14): releases with Changesets. On every push to main, changesets/action either
+# opens or updates the "Version packages" pull request (while changesets are pending: `release:version`
+# runs `changeset version` and refreshes bun.lock), or, once that pull request is merged and nothing is
+# pending, publishes every public package whose version is not on npm yet (`release:publish`: tarballs
+# from `bun pm pack`, checked by scripts/check-pack.ts, published with provenance under `next` for 0.x
+# and `latest` from 1.0.0), pushes one git tag per package and creates the GitHub releases.
+#
+# Off until the owner sets it up (docs/releasing.md): the repository variable RELEASE_ENABLED=true, npm
+# credentials (the NPM_TOKEN secret, or npm trusted publishing for this workflow plus the variable
+# NPM_TRUSTED_PUBLISHING=true) and "Allow GitHub Actions to create and approve pull requests" in the
+# repository's Actions settings. Until then the gate job only leaves a notice and succeeds, so pushes to
+# main never go red because of it. Only `main` releases: a run started by hand on another branch is
+# skipped by the gate (and by the release job's own condition), so nothing is versioned or published from
+# code that has not been merged.
+name: release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+# One release run at a time; a newer push waits instead of cancelling a publish half-way.
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.gate.outputs.enabled }}
+    steps:
+      - id: gate
+        name: Check that the owner enabled releases
+        env:
+          RELEASE_ENABLED: ${{ vars.RELEASE_ENABLED }}
+          HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
+          NPM_TRUSTED_PUBLISHING: ${{ vars.NPM_TRUSTED_PUBLISHING }}
+          IS_UPSTREAM: ${{ github.repository == 'walker-di/canvasforge' }}
+          IS_MAIN: ${{ github.ref == 'refs/heads/main' }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$IS_UPSTREAM" != "true" ]; then
+            echo "::notice title=Release skipped::Releases run only in walker-di/canvasforge, not in forks."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$IS_MAIN" != "true" ]; then
+            echo "::notice title=Release skipped::Releases run only from main, not from $REF: run the workflow on main."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$RELEASE_ENABLED" != "true" ]; then
+            echo "::notice title=Release skipped::Releases are not enabled yet. The owner sets up npm credentials, allows GitHub Actions to create pull requests and sets the repository variable RELEASE_ENABLED=true (docs/releasing.md)."
+            {
+              echo "### Release skipped"
+              echo
+              echo "The repository variable \`RELEASE_ENABLED\` is not \`true\`, so no Version Packages pull request was opened and nothing was published."
+              echo "Owner steps: [docs/releasing.md](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$HAS_NPM_TOKEN" != "true" ] && [ "$NPM_TRUSTED_PUBLISHING" != "true" ]; then
+            echo "::error title=Release misconfigured::RELEASE_ENABLED is true but there are no npm credentials: add the NPM_TOKEN secret, or configure npm trusted publishing for release.yml and set the variable NPM_TRUSTED_PUBLISHING=true (docs/releasing.md)."
+            exit 1
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: gate
+    if: ${{ needs.gate.outputs.enabled == 'true' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # the Version Packages branch, git tags, GitHub releases
+      pull-requests: write # the Version Packages pull request
+      id-token: write # npm provenance and trusted publishing (OIDC)
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      # npm publishes the tarballs: Node 24 brings npm 11 (trusted publishing needs npm 11.5.1 or later).
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: bun install --frozen-lockfile
+      # Everything the packages' exports point at: declarations and JS (tsc -b), the HyperFrames runtime
+      # bundles of exporter-hyperframes, and @canvasforge/svelte's svelte-package output.
+      - name: Build the packages
+        run: bunx tsc -b && bun run build:runtime && bun run build:svelte
+      - name: Check the package tarballs
+        run: bun run check:pack
+      - id: changesets
+        uses: changesets/action@v1
+        with:
+          version: bun run release:version
+          publish: bun run release:publish
+          commit: 'chore: version packages'
+          title: 'chore: version packages'
+          createGithubReleases: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Empty with trusted publishing: npm then authenticates with the job's OIDC token.
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_TRUSTED_PUBLISHING: ${{ vars.NPM_TRUSTED_PUBLISHING }}
+          NPM_CONFIG_PROVENANCE: 'true'
+      - name: Summary
+        if: ${{ always() }}
+        env:
+          PUBLISHED: ${{ steps.changesets.outputs.published }}
+          PACKAGES: ${{ steps.changesets.outputs.publishedPackages }}
+          PR: ${{ steps.changesets.outputs.pullRequestNumber }}
+        run: |
+          {
+            echo "### Release"
+            if [ "$PUBLISHED" = "true" ]; then echo "Published: \`$PACKAGES\`"; fi
+            if [ -n "$PR" ]; then echo "Version Packages pull request: #$PR"; fi
+          } >> "$GITHUB_STEP_SUMMARY"

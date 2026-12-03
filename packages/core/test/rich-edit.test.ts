@@ -122,7 +122,7 @@ describe('normalizeRuns', () => {
 	});
 });
 
-describe('applyTextStyle and toggleTextStyle', () => {
+describe('applyTextStyle and toggleTextStyle (RF-06: style runs)', () => {
 	it('sets a patch on a range, splitting runs, and null removes a property', () => {
 		const i = input('Hello world', [{ start: 0, end: 5, style: { fill: '#ff0000' } }]);
 		const runs = applyTextStyle(i, 3, 8, { fontSize: 30 });

@@ -96,7 +96,7 @@ describe('colour matrices', () => {
 	});
 });
 
-describe('chroma key maths', () => {
+describe('chroma key maths (RF-09)', () => {
 	const green = [0, 1, 0] as const;
 	const params = { key: green, similarity: 0.4, smoothness: 0.1, spill: 0 };
 
@@ -274,7 +274,7 @@ const blur: Filter = { type: 'blur', strength: 4 };
 const grade: Filter = { type: 'color', brightness: 1.2, saturation: -0.3 };
 const shadow: Filter = { type: 'drop_shadow', color: '#000000', blur: 6, offsetX: 4, offsetY: 4, alpha: 0.5 };
 
-describe('filter commands', () => {
+describe('filter commands (RF-09)', () => {
 	const fixture = () => doc([scene('s1', 1000, [rect('a'), rect('b', { filters: [blur, grade] })])]);
 
 	it('setFilters replaces the list and [] removes the key', () => {
@@ -368,7 +368,7 @@ describe('filter commands', () => {
 	});
 });
 
-describe('mask commands', () => {
+describe('mask commands (RF-09)', () => {
 	/** s1: photo, star, inner group (child c, pathy), masked x->star; l2: m (rect). s2: other. */
 	const fixture = () => {
 		const s1 = scene('s1', 1000, [

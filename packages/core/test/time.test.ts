@@ -13,7 +13,7 @@ import {
 } from '../src/index.js';
 import { doc, scene } from './helpers.js';
 
-describe('easing and sampling', () => {
+describe('easing and sampling (RF-08)', () => {
 	it('evaluates the named easings at known points', () => {
 		expect(ease('linear', 0.25)).toBe(0.25);
 		expect(ease('ease_in', 0.5)).toBe(0.25);
@@ -56,7 +56,7 @@ describe('easing and sampling', () => {
 	});
 });
 
-describe('timeline', () => {
+describe('timeline (RF-02: transitions play over the outgoing tail, total = sum of scenes)', () => {
 	const document = doc([
 		scene('a', 4000),
 		scene('b', 2000, [], { transitionIn: { kind: 'crossfade', durationMs: 1000 } }),

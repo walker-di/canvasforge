@@ -596,7 +596,7 @@ describe('recipe reentrancy guard', () => {
 	});
 });
 
-describe('patch immutability', () => {
+describe('patch immutability (RF-10: history by immutable patches)', () => {
 	it('regression: returned, notified and stored patches are deeply frozen so undo cannot be corrupted', () => {
 		const store = createStore(sample(), { now: clock(0, 1000) });
 		const notified: CFPatch[][] = [];

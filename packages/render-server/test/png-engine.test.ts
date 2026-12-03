@@ -13,7 +13,7 @@ afterAll(async () => {
 	await Promise.all(dirs.map((dir) => rm(dir, { recursive: true, force: true })));
 });
 
-describe('PNG via the HyperFrames producer', () => {
+describe('PNG via the HyperFrames producer (RF-12)', () => {
 	it('draws the requested frame, opaque and in the document colours; the same frame twice is byte-identical', { timeout: 120_000 }, async () => {
 		const dir = await tempDir();
 		dirs.push(dir);

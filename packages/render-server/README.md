@@ -2,6 +2,14 @@
 
 Server rendering for CanvasForge documents (plan section 2.12, CF-404). Node 22 only. It takes a self-contained `.cfz` bundle (core `packBundle`) and writes a video, a still, an SVG or a PDF. Video and stills are drawn by the same PixiJS runtime the editor uses: the document is exported as a HyperFrames mode 1 project ([exporter-hyperframes](../exporter-hyperframes/README.md)) and rendered by the [HyperFrames](https://www.npmjs.com/package/hyperframes) 0.9.107 producer in headless Chrome, then encoded by FFmpeg (plan D10). SVG and PDF need no browser.
 
+## Install
+
+```sh
+npm install @canvasforge/render-server@next
+```
+
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+
 The package also ships a small HTTP server (`createServer`, `dist/server.js`) and a [Dockerfile](https://github.com/walker-di/canvasforge/blob/main/packages/render-server/Dockerfile). The reference deployment on Cloudflare Containers is `apps/render-worker` (CF-406).
 
 ```ts

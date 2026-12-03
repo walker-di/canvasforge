@@ -2,23 +2,47 @@
   "name": "@canvasforge/exporter-svg",
   "version": "0.0.0",
   "description": "CanvasForge SVG export and OpenType text measurement (no browser required).",
-  "license": "MIT",
-  "type": "module",
-  "sideEffects": false,
-  "files": ["dist"],
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "default": "./dist/index.js"
-    }
+  "keywords": [
+    "canvasforge",
+    "canvas",
+    "svg",
+    "export",
+    "opentype",
+    "vector"
+  ],
+  "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/exporter-svg#readme",
+  "bugs": {
+    "url": "https://github.com/walker-di/canvasforge/issues"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/walker-di/canvasforge.git",
     "directory": "packages/exporter-svg"
   },
+  "license": "MIT",
+  "author": "CanvasForge contributors",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "CHANGELOG.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "dependencies": {
-    "@canvasforge/core": "workspace:*",
+    "@canvasforge/core": "workspace:^",
     "fflate": "^0.8.3",
     "opentype.js": "^1.3.4"
   },

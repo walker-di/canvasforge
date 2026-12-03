@@ -147,7 +147,7 @@ describe('exportFrameSourceProject: files', () => {
 	});
 });
 
-describe('exportFrameSourceProject: composition contract', () => {
+describe('exportFrameSourceProject: composition contract (RF-13, mode 1)', () => {
 	it('writes the root, the canvas clip and the frame-source script', async () => {
 		const project = await exportFrameSourceProject(fixture2d(), { assets: tableLoader({ [FONT_ASSET]: font }) });
 		const html = project.get('index.html') as string;

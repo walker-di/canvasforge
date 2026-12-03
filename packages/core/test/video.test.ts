@@ -18,7 +18,7 @@ const base: VideoTiming = { trimInMs: 0, playbackRate: 1, loop: false };
 const at = (timing: Partial<VideoTiming>, local: number, duration?: number, sceneDuration?: number) =>
 	videoMediaTime({ ...base, ...timing }, local, duration, sceneDuration);
 
-describe('videoMediaTime (CF-303)', () => {
+describe('videoMediaTime (CF-303, RF-07: trim and playback rate)', () => {
 	it('plays the source from 0 at scene time, holding the last frame at the end', () => {
 		expect(at({}, 0, 2000)).toEqual({ visible: true, mediaMs: 0, ended: false, elapsedMs: 0, endMs: 2000 });
 		expect(at({}, 1234, 2000).mediaMs).toBe(1234);

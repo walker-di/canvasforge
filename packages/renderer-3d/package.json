@@ -2,11 +2,32 @@
   "name": "@canvasforge/renderer-3d",
   "version": "0.0.0",
   "description": "CanvasForge 3D bridge: model3d nodes (primitives, glTF/GLB, OBJ) drawn by one shared Three.js renderer for renderer-pixi.",
+  "keywords": [
+    "canvasforge",
+    "canvas",
+    "threejs",
+    "3d",
+    "gltf",
+    "obj",
+    "pixijs"
+  ],
+  "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/renderer-3d#readme",
+  "bugs": {
+    "url": "https://github.com/walker-di/canvasforge/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/renderer-3d"
+  },
   "license": "MIT",
+  "author": "CanvasForge contributors",
   "type": "module",
   "sideEffects": false,
   "files": [
-    "dist"
+    "dist",
+    "src",
+    "CHANGELOG.md"
   ],
   "exports": {
     ".": {
@@ -14,17 +35,25 @@
       "default": "./dist/index.js"
     }
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/walker-di/canvasforge.git",
-    "directory": "packages/renderer-3d"
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "dependencies": {
-    "@canvasforge/core": "workspace:*",
-    "@canvasforge/renderer-pixi": "workspace:*"
+    "@canvasforge/core": "workspace:^",
+    "@canvasforge/renderer-pixi": "workspace:^"
   },
   "peerDependencies": {
+    "@types/three": ">=0.185.0 <0.190.0",
     "three": ">=0.185.0 <0.190.0"
+  },
+  "peerDependenciesMeta": {
+    "@types/three": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/three": "0.187.0",

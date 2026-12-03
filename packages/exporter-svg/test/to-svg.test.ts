@@ -251,7 +251,7 @@ describe('toSVG snapshots (one per node type and feature)', () => {
 	});
 });
 
-describe('determinism', () => {
+describe('determinism (RF-05: toSVG from the document)', () => {
 	it('byte-identical output for the same input', async () => {
 		for (const fixture of VECTOR_FIXTURES) {
 			const a = await toSVG(fixture.doc, 's1', { localMs: fixture.localMs ?? 0 });

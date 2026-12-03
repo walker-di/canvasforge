@@ -6,7 +6,7 @@ import { documentOf, meta, sampleBoard, scene } from './fixtures.js';
 const texts = (ms: number): [string, string, string, number][] =>
 	animaticCaptions(sampleBoard(), ms).captions.map((caption) => [caption.cut, caption.telop, caption.dialogue, Math.round(caption.opacity * 1000) / 1000]);
 
-describe('animaticCaptions', () => {
+describe('animaticCaptions (RF-15)', () => {
 	it('has no captions on cuts without telop or dialogue', () => {
 		const frame = animaticCaptions(sampleBoard(), 0);
 		expect(frame).toMatchObject({ timeMs: 0, totalMs: 9500, sceneIndex: 0, cut: '1', localMs: 0, transition: null });

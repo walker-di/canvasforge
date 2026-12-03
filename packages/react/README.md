@@ -2,7 +2,15 @@
 
 React bindings for the CanvasForge editor (plan section 2.11, CF-502): a stage component and hooks over the framework-free [`@canvasforge/editor`](../editor/README.md) controller, plus storyboard cuts from [`@canvasforge/storyboard`](../storyboard/README.md). The Svelte counterpart, with the full Studio UI, is [`@canvasforge/svelte`](../svelte/README.md); this package is the stage and the hooks, and you build the toolbar.
 
-`react` and `react-dom` (`^18.2.0 || ^19.0.0`) and `pixi.js` (`^8.23.0`) are peer dependencies. Video export also needs the editor's `mediabunny` peer, 3D nodes its `three` peer.
+## Install
+
+```sh
+npm install @canvasforge/react@next pixi.js react react-dom
+```
+
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Peer dependencies: `pixi.js` (`^8.23.0`), `react` (`^18.2.0 || ^19.0.0`), `react-dom` (`^18.2.0 || ^19.0.0`); optional peer: `@types/react` (same range) for TypeScript projects, since React ships no declarations. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+
+`react` and `react-dom` (`^18.2.0 || ^19.0.0`) and `pixi.js` (`^8.23.0`) are peer dependencies. The editor's `mediabunny` and `three` peers are needed too (it loads them only for video and 3D).
 
 ```tsx
 import { useState } from 'react';

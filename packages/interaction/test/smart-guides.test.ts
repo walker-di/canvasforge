@@ -149,7 +149,7 @@ describe('snapMove', () => {
 	});
 });
 
-describe('smartSnap', () => {
+describe('smartSnap (RF-04: smart guides)', () => {
 	const targets = nodesOnly(collectSnapTargets(single([rect('b', { x: 400, y: 300 })]), 's1', 0, []));
 	const box = { x: 100, y: 100, width: 100, height: 50 };
 

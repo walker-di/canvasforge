@@ -79,7 +79,7 @@ describe('parseXml / serializeXml', () => {
 	});
 });
 
-describe('sanitizeSvg: abuse corpus', () => {
+describe('sanitizeSvg: abuse corpus (RF-05)', () => {
 	const XLINK = 'xmlns:xlink="http://www.w3.org/1999/xlink"';
 	/** Payloads that must come out without any active content. */
 	const corpus: [string, string][] = [
@@ -569,7 +569,7 @@ describe('colours', () => {
 	});
 });
 
-describe('importSvg', () => {
+describe('importSvg (RF-05: vector or texture mode, original kept)', () => {
 	it('sanitises, measures, classifies and builds an asset and a centred node', async () => {
 		const input = `<svg ${NS} width="24" height="12" viewBox="0 0 2 1"><title> Arrow  icon </title><path d="M0 0h2v1z" fill="#f00"/></svg>`;
 		const result = await importSvg(input, { center: { x: 100, y: 50 }, nodeId: 'n1' });

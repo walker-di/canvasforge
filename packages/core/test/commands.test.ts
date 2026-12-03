@@ -135,7 +135,7 @@ describe('CommandError', () => {
 	});
 });
 
-describe('scene commands', () => {
+describe('scene commands (RF-01: add, duplicate, delete, reorder, durations)', () => {
 	it('addScene appends with defaults and fresh ids', () => {
 		const store = makeStore();
 		const id = roundTrip(store, () => addScene(store), 'add-scene');
@@ -512,7 +512,7 @@ describe('setNodeProps', () => {
 	});
 });
 
-describe('z-order commands', () => {
+describe('z-order commands (RF-03)', () => {
 	it('reorderNode moves to the final index within the parent', () => {
 		const store = makeStore();
 		roundTrip(store, () => reorderNode(store, 'a', 2), 'reorder-node');

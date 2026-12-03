@@ -2,6 +2,14 @@
 
 The 3D bridge of CanvasForge (CF-308, plan section 2.4 and D18 phase 1): it draws the document's `model3d` nodes for a [`@canvasforge/renderer-pixi`](../renderer-pixi/README.md) renderer with [three.js](https://threejs.org) (MIT). One `THREE.WebGLRenderer` on an `OffscreenCanvas` serves every 3D node of one Pixi renderer; each frame is handed over as an `ImageBitmap` (`transferToImageBitmap`, no read-back to the CPU), which the Pixi renderer draws as a sprite over the node box. So a 3D node takes part in the 2D scene like any other node: z-order with 2D nodes and video, opacity, blend mode, filters, masks, clip windows and effects all apply.
 
+## Install
+
+```sh
+npm install @canvasforge/renderer-3d@next three
+```
+
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Peer dependencies: `three` (`>=0.185.0 <0.190.0`); optional peer: `@types/three` (same range), which TypeScript projects that type-check libraries (`skipLibCheck: false`) install, since three ships no declarations and this package's declarations use its types. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+
 three is a **peer dependency** (`>=0.185.0 <0.190.0`): the host installs it (`bun add three`). The editor loads this package and three with dynamic `import()`s only when a document has a 3D node or asset (or on a 3D insert), so a host whose documents have no 3D never downloads three.
 
 ```ts

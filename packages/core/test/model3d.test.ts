@@ -68,7 +68,7 @@ describe('model3dRotation (CF-308)', () => {
 	});
 });
 
-describe('model3d documents (CF-308)', () => {
+describe('model3d documents (CF-308, RF-14)', () => {
 	const asset: AssetRef = { id: 'm3d-1', kind: 'model3d', src: 'data:model/gltf-binary;base64,Z2xURg==', mime: 'model/gltf-binary', bytes: 4, sha256: 'a'.repeat(64) };
 
 	it('detects 3D nodes in groups and model3d assets', () => {

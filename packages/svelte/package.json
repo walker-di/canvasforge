@@ -2,10 +2,34 @@
   "name": "@canvasforge/svelte",
   "version": "0.0.0",
   "description": "Svelte 5 bindings for CanvasForge: Stage, SceneStrip, PlaybackBar, panels, the Board, Ekonte and Animatic storyboard views and a Studio shell.",
+  "keywords": [
+    "canvasforge",
+    "canvas",
+    "svelte",
+    "svelte5",
+    "components",
+    "design-editor"
+  ],
+  "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/svelte#readme",
+  "bugs": {
+    "url": "https://github.com/walker-di/canvasforge/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/svelte"
+  },
   "license": "MIT",
+  "author": "CanvasForge contributors",
   "type": "module",
-  "sideEffects": ["**/*.css"],
-  "files": ["dist", "!dist/**/*.test.*"],
+  "sideEffects": [
+    "**/*.css"
+  ],
+  "files": [
+    "dist",
+    "!dist/**/*.test.*",
+    "CHANGELOG.md"
+  ],
   "svelte": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -15,19 +39,20 @@
       "default": "./dist/index.js"
     }
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/walker-di/canvasforge.git",
-    "directory": "packages/svelte"
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
   },
   "scripts": {
     "build": "svelte-package -i src -o dist",
-    "prepack": "svelte-package -i src -o dist",
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings"
   },
   "dependencies": {
-    "@canvasforge/editor": "workspace:*",
-    "@canvasforge/storyboard": "workspace:*"
+    "@canvasforge/editor": "workspace:^",
+    "@canvasforge/storyboard": "workspace:^"
   },
   "peerDependencies": {
     "pixi.js": "^8.23.0",

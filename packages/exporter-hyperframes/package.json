@@ -2,10 +2,34 @@
   "name": "@canvasforge/exporter-hyperframes",
   "version": "0.0.0",
   "description": "CanvasForge HyperFrames export: an exact project that renders a document through window.__hyperframes.registerFrameSource (mode 1), or an editable HTML + GSAP composition (mode 2).",
+  "keywords": [
+    "canvasforge",
+    "canvas",
+    "hyperframes",
+    "export",
+    "gsap",
+    "video-rendering"
+  ],
+  "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/exporter-hyperframes#readme",
+  "bugs": {
+    "url": "https://github.com/walker-di/canvasforge/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/exporter-hyperframes"
+  },
   "license": "MIT",
+  "author": "CanvasForge contributors",
   "type": "module",
   "sideEffects": false,
-  "files": ["dist", "runtime/runtime-source.d.ts"],
+  "files": [
+    "dist",
+    "!dist/runtime/canvasforge-runtime-*.js",
+    "src",
+    "runtime/runtime-source.d.ts",
+    "CHANGELOG.md"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -22,16 +46,18 @@
       "default": "./dist/runtime/runtime-3d.js"
     }
   },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build:runtime": "bun ../../scripts/build-hyperframes-runtime.ts"
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/walker-di/canvasforge.git",
-    "directory": "packages/exporter-hyperframes"
-  },
   "dependencies": {
-    "@canvasforge/core": "workspace:*"
+    "@canvasforge/core": "workspace:^"
   },
   "devDependencies": {
     "@canvasforge/renderer-3d": "workspace:*",

@@ -204,7 +204,7 @@ describe('breakOpportunities', () => {
 	});
 });
 
-describe('layoutText', () => {
+describe('layoutText (RF-06: one shared layout)', () => {
 	it('lays out a single line with exact geometry', () => {
 		const layout = lay('hello', 100);
 		expect(layout.width).toBe(100);

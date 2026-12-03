@@ -73,7 +73,7 @@ function rasterAtRatio(calls: PdfRasterizeRequest[], maxSide = Number.POSITIVE_I
 	};
 }
 
-describe('pages', () => {
+describe('pages (RF-11: one PDF page per scene)', () => {
 	it('writes one page per scene, sized to the scene (1 px = 0.75 pt), in sceneIds order', async () => {
 		const result = await toPDFDetailed(threeScenes(), { dom: dom(), measurer });
 		const { pages, title } = await inspect(result.bytes);

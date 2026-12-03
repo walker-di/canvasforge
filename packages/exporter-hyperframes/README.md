@@ -2,6 +2,14 @@
 
 Exports a CanvasForge document as a [HyperFrames](https://www.npmjs.com/package/hyperframes) project (plan section 2.9). The project format targets HyperFrames **0.9.107**, and this package's tests and lint use that exact version.
 
+## Install
+
+```sh
+npm install @canvasforge/exporter-hyperframes@next
+```
+
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+
 Two modes:
 
 - **Mode 1, exact** (GPU fidelity, CF-401, `exportFrameSourceProject`). HyperFrames captures a `<canvas>` that the CanvasForge renderer draws, frame by frame, through a **frame source**, so anything the editor can draw exports, including procedural elements, masks, filters, chroma key, frame-exact video and 3D.

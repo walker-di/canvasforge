@@ -2,6 +2,14 @@
 
 PDF export for CanvasForge documents (plan section 2.8, CF-403). Each scene becomes one page of its own size. The page is the scene's [exporter-svg](../exporter-svg/README.md) SVG, with text as glyph outlines, drawn by [svg2pdf.js](https://github.com/yWorks/svg2pdf.js) on a [jsPDF](https://github.com/parallax/jsPDF) page. Shapes, paths, gradients, images, masks and text stay vector. What svg2pdf.js cannot draw comes from raster images at the export's `dpi`.
 
+## Install
+
+```sh
+npm install @canvasforge/exporter-pdf@next
+```
+
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+
 ```ts
 import { createCanvasMeasurer, createNodeRasterizer } from '@canvasforge/renderer-pixi';
 import { documentOutlineMeasurer, toPDF } from '@canvasforge/exporter-pdf';

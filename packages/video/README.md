@@ -2,6 +2,14 @@
 
 The media pipeline of CanvasForge: it supplies the frames of `video` nodes to a [`@canvasforge/renderer-pixi`](../renderer-pixi/README.md) renderer (CF-303), plays and mixes the document's sound through Web Audio (CF-304) and exports the whole document as an MP4 or WebM file with loudness-normalised sound (CF-305). Decoding uses [mediabunny](https://github.com/Vanilagy/mediabunny) (MPL-2.0) over WebCodecs. The editor loads this package with a dynamic `import()` only when a document has a video or audio, so hosts without media never download it or mediabunny.
 
+## Install
+
+```sh
+npm install @canvasforge/video@next mediabunny
+```
+
+ESM only, with TypeScript declarations; Node 22 or later outside the browser. Peer dependencies: `mediabunny` (`^1.61.0`). Versions before 1.0.0 are published under the `next` dist-tag ([releasing](https://github.com/walker-di/canvasforge/blob/main/docs/releasing.md)).
+
 mediabunny is a **peer dependency** (`^1.61.0`): the host installs it (`bun add mediabunny`), so a host that already pins it (for example at 1.61.4) ships one copy.
 
 ```ts

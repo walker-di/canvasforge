@@ -76,7 +76,7 @@ describe('transition easing', () => {
 	});
 });
 
-describe('transition ends are exact', () => {
+describe('transition ends are exact (RF-02)', () => {
 	it('shows A itself at progress 0 and B itself at progress 1, for every kind and direction', () => {
 		for (const transition of allTransitions()) {
 			for (const [u, v] of uvs) {

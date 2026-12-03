@@ -73,7 +73,7 @@ describe('toBeatSheet', () => {
 	});
 });
 
-describe('ekonteRows', () => {
+describe('ekonteRows (RF-15)', () => {
 	it('maps CUT, PICTURE, ACTION/CAMERA, DIALOGUE/SE/BGM and TIME', () => {
 		const rows = ekonteRows(sampleBoard());
 		expect(rows).toHaveLength(4);

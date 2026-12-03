@@ -7,7 +7,7 @@ function issuesOf(raw: unknown): string[] {
 	return result.ok ? [] : result.issues.map((issue) => `${issue.path}: ${issue.message}`);
 }
 
-describe('parseDocument', () => {
+describe('parseDocument (RF-03: node tree and types; RF-10: versioned schema)', () => {
 	it('accepts a minimal document and returns it unchanged', () => {
 		const input = doc([scene('s1', 4000, [rect('n1')])]);
 		const result = parseDocument(structuredClone(input));

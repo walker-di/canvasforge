@@ -67,14 +67,11 @@ jobs:
       - name: Determinism guard
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run check:determinism
-      - name: Guard script tests
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: bun run test:scripts
       # svelte-check reads the editor's declaration files, which `tsc -b` writes.
       - name: Type-check Svelte components (svelte-check)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run check:svelte
-      # The published shape of @canvasforge/svelte (exports -> dist/), as `prepack` builds it.
+      # The published shape of @canvasforge/svelte (exports -> dist/), as the release workflow builds it.
       - name: Package @canvasforge/svelte (svelte-package)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run build:svelte
@@ -86,6 +83,16 @@ jobs:
       - name: Build apps/studio (SvelteKit static)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run build:studio
+      # CF-506: the tarball of every public package as the release publishes it (bun pm pack: no workspace:
+      # ranges left, entry points and declarations present, only dist/src/README/LICENSE/CHANGELOG, declared
+      # imports). Reads the dist/ of every package, so it runs after the builds above.
+      - name: Package tarballs (check:pack)
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run check:pack
+      # The guard scripts' tests; the pack and tree-shaking tests (CF-506) bundle and pack the built packages.
+      - name: Guard script tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: bun run test:scripts
       # CF-504: the guides' samples (examples/guides) type-check and match the quoted blocks in docs/guides.
       - name: Guide samples (type-check and snippet sync)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
