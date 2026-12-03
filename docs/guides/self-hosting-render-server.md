@@ -147,7 +147,7 @@ export async function renderToFile(cfz: Uint8Array, signal?: AbortSignal): Promi
 
 ## On Cloudflare: `apps/render-worker`
 
-The repository has a reference deployment on Cloudflare Containers. A Worker takes signed job requests, a Durable Object per job starts a container from the same Dockerfile (`enableInternet: false`, a random token per job), streams the bundle from R2 into it and the output back into R2. Requests are signed with HMAC-SHA256 instead of a bearer token:
+The repository has a reference implementation for Cloudflare Containers (`apps/render-worker`; the project does not host it, you deploy it to your own account). A Worker takes signed job requests, a Durable Object per job starts a container from the same Dockerfile (`enableInternet: false`, a random token per job), streams the bundle from R2 into it and the output back into R2. Requests are signed with HMAC-SHA256 instead of a bearer token:
 
 <!-- snippet: examples/guides/src/server.ts#worker-client -->
 ```ts

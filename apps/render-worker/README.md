@@ -1,6 +1,6 @@
 # `apps/render-worker` — `canvasforge-render`
 
-The reference Cloudflare deployment of [`@canvasforge/render-server`](../../packages/render-server/README.md) (plan section 2.12, decisions D12–D14, CF-406). A Worker takes signed render jobs from a host application, and one `RenderJob` Durable Object per job runs the render-server image in a Cloudflare Container, polls it, and streams the output into R2.
+A reference Cloudflare deployment of [`@canvasforge/render-server`](../../packages/render-server/README.md) (plan section 2.12, decisions D12–D14, CF-406). The CanvasForge project does not host it: deploy it to your own Cloudflare account with the steps below (Containers are billed per second while a job runs). A Worker takes signed render jobs from a host application, and one `RenderJob` Durable Object per job runs the render-server image in a Cloudflare Container, polls it, and streams the output into R2.
 
 It is a private workspace app (not published to npm). The host application only needs an HTTPS URL, a shared secret and, for large bundles, write access to the same R2 bucket. It needs no service binding and no Durable Object class of its own (D12, D13).
 

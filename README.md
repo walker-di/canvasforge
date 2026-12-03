@@ -23,7 +23,7 @@ One JSON document describes pages, layers, text, vectors, images, video, audio a
 - **Time**: multi-page slideshows, keyframes, scene transitions (including 3D ones), video and audio tracks.
 - **Export in the browser**: PNG, JPEG, WebP, vector SVG, PDF, MP4 and WebM.
 - **HyperFrames**: export a project that [HyperFrames](https://github.com/heygen-com/hyperframes) can render or that agents can edit.
-- **Server rendering**: a container that renders the same document to video, with a Cloudflare reference deployment.
+- **Server rendering**: a container that renders the same document to video, plus a Cloudflare Worker reference implementation you can deploy to your own account (the project hosts no render service).
 - **Storyboard views**: board, ekonte sheet and animatic over the same document.
 
 ## Packages
