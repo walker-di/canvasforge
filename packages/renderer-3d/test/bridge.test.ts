@@ -3,6 +3,7 @@
 // material / camera / environment overrides, import limits and typed errors, disposal back to zero
 // GPU memory, and WebGL context loss.
 import { MODEL3D_PRIMITIVES } from '@canvasforge/core';
+import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SYNTHETIC_CLIPS, buildSyntheticGlb, buildSyntheticGltfText } from '../../../scripts/synthetic-gltf.js';
 import { Model3dError, type Model3dWarning } from '../src/index.js';
@@ -271,6 +272,37 @@ describe('resources (CF-308)', () => {
 		// Usable again afterwards.
 		await bridge.prepare(nodes[0]!, undefined, ctx);
 		expect(coverage(drawPixels(bridge, 'cube', 0))).toBeGreaterThan(100);
+	});
+
+	it('destroy() releases the models it still holds: geometries, materials, textures and their bitmaps, animation mixers', async () => {
+		// three's renderer.dispose() drops its own GPU buffers and zeroes renderer.info.memory without disposing the
+		// objects, so the counters cannot show this: spy on the objects' own release instead.
+		const geometryDispose = vi.spyOn(THREE.BufferGeometry.prototype, 'dispose');
+		const materialDispose = vi.spyOn(THREE.Material.prototype, 'dispose');
+		const textureDispose = vi.spyOn(THREE.Texture.prototype, 'dispose');
+		const bitmapClose = vi.spyOn(ImageBitmap.prototype, 'close');
+		const uncacheRoot = vi.spyOn(THREE.AnimationMixer.prototype, 'uncacheRoot');
+		try {
+			const bridge = makeBridge();
+			const ctx = context({ gem: glb, obj: utf8(OBJ), tex: await texturedQuad(32) });
+			await bridge.prepare(model('gem', { source: { kind: 'asset', assetId: 'gem' } }), modelAsset('gem'), ctx);
+			await bridge.prepare(model('obj', { source: { kind: 'asset', assetId: 'obj' } }), modelAsset('obj', 'model/obj', 'asset:a.obj'), ctx);
+			await bridge.prepare(model('tex', { source: { kind: 'asset', assetId: 'tex' } }), modelAsset('tex', 'model/gltf+json', 'asset:t.gltf'), ctx);
+			for (const id of ['gem', 'obj', 'tex']) drawPixels(bridge, id, 400);
+			const { geometries, textures } = bridge.stats();
+			expect(textures).toBeGreaterThanOrEqual(1);
+			for (const spy of [geometryDispose, materialDispose, textureDispose, bitmapClose, uncacheRoot]) spy.mockClear();
+
+			bridge.destroy();
+			expect(new Set(geometryDispose.mock.contexts).size, 'geometries disposed').toBeGreaterThanOrEqual(geometries);
+			expect(new Set(materialDispose.mock.contexts).size, 'materials disposed').toBeGreaterThanOrEqual(3);
+			expect(new Set(textureDispose.mock.contexts).size, 'textures disposed').toBeGreaterThanOrEqual(textures);
+			expect(bitmapClose, 'texture bitmaps closed').toHaveBeenCalled();
+			expect(uncacheRoot, 'the GLB mixer let go of its root').toHaveBeenCalledTimes(1);
+			expect(bridge.stats()).toMatchObject({ nodes: 0, environment: false });
+		} finally {
+			vi.restoreAllMocks();
+		}
 	});
 
 	it('draws nothing while the WebGL context is lost and draws again once restored, telling the host', async () => {
