@@ -1,6 +1,6 @@
 {
   "name": "@canvasforge/webmcp",
-  "version": "0.1.0",
+  "version": "0.0.0",
   "description": "W3C WebMCP toolset and ModelContext registration helpers for driving a CanvasForge editor from browser AI agents.",
   "keywords": [
     "canvasforge",
