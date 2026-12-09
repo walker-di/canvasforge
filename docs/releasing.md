@@ -4,7 +4,7 @@ How the `@canvasforge/*` packages reach npm (plan section 2.14, CF-506). Everyth
 
 ## What is published
 
-The 14 packages under `packages/`: `core`, `renderer-pixi`, `renderer-3d`, `interaction`, `video`, `editor`, `exporter-svg`, `exporter-pdf`, `exporter-hyperframes`, `storyboard`, `render-server`, `svelte`, `react` and `webmcp`. `@canvasforge/render-server` is published too: the PRD (RF-12) and plan section 2.12 describe it as a Node library (`renderBundle`, `createServer`) that also ships a container image; the image itself is built from this repository (`packages/render-server/Dockerfile`), not from npm. The apps (`apps/studio`, `apps/render-worker`), the examples and the test workspaces are private and never published.
+The 15 packages under `packages/`: `core`, `ai`, `renderer-pixi`, `renderer-3d`, `interaction`, `video`, `editor`, `exporter-svg`, `exporter-pdf`, `exporter-hyperframes`, `storyboard`, `render-server`, `svelte`, `react` and `webmcp`. `@canvasforge/render-server` is published too: the PRD (RF-12) and plan section 2.12 describe it as a Node library (`renderBundle`, `createServer`) that also ships a container image; the image itself is built from this repository (`packages/render-server/Dockerfile`), not from npm. The apps (`apps/studio`, `apps/render-worker`), the examples and the test workspaces are private and never published.
 
 Each tarball holds `dist/` (ESM JavaScript and `.d.ts` declarations), `src/` (what the source maps and declaration maps point to; no tests), `README.md`, the MIT `LICENSE` and `CHANGELOG.md`. `@canvasforge/exporter-hyperframes` also ships the licence texts of what its runtime modules bundle (`dist/runtime/LICENSES-2d.txt`, `LICENSES-3d.txt`) and leaves out the bare bundles nothing imports. Dependencies on other CanvasForge packages are written `workspace:^` in the repository and published as a caret range of the version they were built with (`^0.2.0`). Every package has `publishConfig: { access: "public", provenance: true }`.
 
@@ -46,7 +46,7 @@ Nothing is published until all of this is done.
 1. **npm organisation.** Done (2026-12-03): the organisation `canvasforge` (the `@canvasforge` scope, free plan for public packages) exists on npmjs.com.
 2. **npm credentials** for the workflow. Either:
    - **An automation token** (simplest for the first release): create a granular access token on npmjs.com with read and write access to the `@canvasforge` scope (packages and the organisation), a short expiry, and save it as the repository secret `NPM_TOKEN` (Settings → Secrets and variables → Actions → New repository secret).
-   - **Trusted publishing** (no long-lived token; recommended once the packages exist, because npm attaches a trusted publisher to an existing package): for each of the 14 packages, on npmjs.com → package → Settings → Trusted publishing, add GitHub Actions with organisation `walker-di`, repository `canvasforge` and workflow `release.yml` (no environment). Then set the repository variable `NPM_TRUSTED_PUBLISHING=true` (Settings → Secrets and variables → Actions → Variables), delete the `NPM_TOKEN` secret, and optionally set each package's publishing access to "Require two-factor authentication and disallow tokens". The workflow's `id-token: write` permission and Node 24 (npm 11.5.1 or later) are already in place.
+   - **Trusted publishing** (no long-lived token; recommended once the packages exist, because npm attaches a trusted publisher to an existing package): for each of the 15 packages, on npmjs.com → package → Settings → Trusted publishing, add GitHub Actions with organisation `walker-di`, repository `canvasforge` and workflow `release.yml` (no environment). Then set the repository variable `NPM_TRUSTED_PUBLISHING=true` (Settings → Secrets and variables → Actions → Variables), delete the `NPM_TOKEN` secret, and optionally set each package's publishing access to "Require two-factor authentication and disallow tokens". The workflow's `id-token: write` permission and Node 24 (npm 11.5.1 or later) are already in place.
 3. **Let Actions open pull requests.** Done (2026-12-03). Settings → Actions → General → Workflow permissions: "Allow GitHub Actions to create and approve pull requests" (the workflow sets its own job permissions, so the default can stay read-only). Without it the version step fails with "GitHub Actions is not permitted to create or approve pull requests".
 4. **Turn the workflow on:** set the repository variable `RELEASE_ENABLED=true`. The next push to `main` (or Actions → release → Run workflow with the branch `main`; any other branch is skipped) opens the "chore: version packages" pull request.
 
@@ -74,6 +74,7 @@ When every box of [plan section 5](implementation-plan.md#5-definition-of-done) 
 
    ```md
    ---
+   '@canvasforge/ai': major
    '@canvasforge/core': major
    '@canvasforge/editor': major
    '@canvasforge/exporter-hyperframes': major
@@ -93,7 +94,7 @@ When every box of [plan section 5](implementation-plan.md#5-definition-of-done) 
    CanvasForge 1.0.0: the first stable release of every public package (...).
    ```
 
-2. `bunx changeset status` lists all 14 packages under "major". Open a pull request with the file and merge it.
+2. `bunx changeset status` lists all 15 packages under "major". Open a pull request with the file and merge it.
 3. The workflow updates the "chore: version packages" pull request: every package at `1.0.0`. Review and merge it. The packages are published under `latest`, with provenance.
 4. If it is still open, tick "Packages published with provenance" in plan section 5; mark CF-506 done.
 

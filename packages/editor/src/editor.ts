@@ -1,9 +1,13 @@
 import {
 	CommandError,
+	SVG_LAYERED_LIMITS,
 	SVG_LIMITS,
+	addAssetsAndLayers as coreAddAssetsAndLayers,
 	applyTemplateVariables,
+	decomposeSvg,
 	resolveTemplate,
 	scenePosterMs,
+	swapNodeAsset as coreSwapNodeAsset,
 	bindColorVariable as coreBindColorVariable,
 	bindImageVariable as coreBindImageVariable,
 	defineVariable as coreDefineVariable,
@@ -116,6 +120,7 @@ import {
 } from '@canvasforge/core';
 import {
 	createInteraction,
+	nodeLocalRect,
 	removeSelection,
 	releaseSelectionMask,
 	resetCrop as resetNodeCrop,
@@ -145,6 +150,29 @@ import {
 	type ElementDefaults,
 	type ElementKind
 } from './elements.js';
+import {
+	computeAutoSwayOffset,
+	PARALLAX_3_DEPTHS,
+	PARALLAX_3_LABELS,
+	type EditorAiController,
+	type EditorAiCutoutOptions,
+	type EditorAiDecomposeLayersOptions,
+	type EditorAiEditLayerOptions,
+	type EditorAiEditOptions,
+	type EditorAiGenerateOptions,
+	type EditorAiInpaintMaskOptions,
+	type EditorAiLayeredSvgOptions,
+	type EditorAiLayersOutcome,
+	type EditorAiNodeOutcome,
+	type EditorAiPerceptionMapOptions,
+	type EditorAiProvider,
+	type EditorAiProviderLoader,
+	type EditorAiSessionState,
+	type EditorAiSessionTurn,
+	type EditorAiUpscaleOptions,
+	type EditorAiVariantsOptions,
+	type EditorAiVariantsResult
+} from './ai.js';
 import { MAX_MODEL3D_FILE_BYTES, MODEL3D_FILE_TYPES, createModel3dElement, loadModel3dModule, model3dFileType, type Model3dModule, type Model3dModuleLoader } from './model3d.js';
 import type { Model3dBridgeApi, Model3dInfo, Model3dWarning } from '@canvasforge/renderer-3d';
 import {
@@ -408,6 +436,22 @@ export interface EditorOptions {
 	 * `insertModel3dFile` rejects with code `unsupported`).
 	 */
 	model3d?: false | Model3dModuleLoader;
+	/** Defaults of {@link Editor.insertImage} limits: `maxBytes` (default `MAX_IMAGE_BYTES`, 25 MiB). */
+	imageLimits?: { maxBytes?: number };
+	/**
+	 * Optional external image storage hook used when `insertImage(..., { storage: 'external' })`
+	 * or `editor.ai` stores a large 4K/8K image outside `CFDocument` JSON. Returns
+	 * the `AssetRef.src` URI (e.g. R2/IndexedDB key) that `options.assets` can load.
+	 */
+	storeImageAsset?: (
+		bytes: Uint8Array,
+		meta: { readonly id: string; readonly mime: string; readonly sha256: string; readonly width: number; readonly height: number; readonly name?: string }
+	) => Promise<string> | string;
+	/**
+	 * Optional lazy AI provider (structurally matching `@canvasforge/ai`'s
+	 * `ImageGenerationProvider`) powering `editor.ai`.
+	 */
+	ai?: EditorAiProviderLoader;
 }
 
 /** Options of {@link Editor.insertAudio}. */
@@ -611,6 +655,44 @@ export interface VideoExportOptions {
 }
 
 /** Export helpers of {@link Editor.export}. */
+/** Options of {@link EditorExport.layerPng}. */
+export interface LayerPngExportOptions {
+	/** Scene containing the layer; default the active scene. */
+	sceneId?: string;
+	/** Output px per scene px. Default `1`. */
+	scale?: number;
+	/** Default `'png'`. */
+	format?: 'png' | 'jpeg' | 'webp';
+	/** `0..1` for jpeg/webp; ignored for png. */
+	quality?: number;
+	/** Scene-local time to draw (ms). Default: playhead for active scene, `0` otherwise. */
+	atMs?: number;
+	/** Whether to apply the scene camera rect. Default `false`. */
+	camera?: boolean;
+	/** Whether to include the scene background instead of clearing transparently. Default `false`. */
+	includeBackground?: boolean;
+}
+
+/** Options of {@link EditorExport.nodePng}. */
+export interface NodePngExportOptions {
+	/** Output px per node px. Default `1`. */
+	scale?: number;
+	/** Scene-local time to draw (ms). Default: playhead for active scene, `0` otherwise. */
+	atMs?: number;
+}
+
+/** Non-mutating interactive parallax preview controller exposed as {@link Editor.parallax}. */
+export interface EditorParallax {
+	/** Set a non-mutating parallax preview offset in normalised scene units and re-render. */
+	setPreviewOffset(dx: number, dy: number): void;
+	/** Reset the parallax preview offset to `(0, 0)` and re-render. */
+	resetPreviewOffset(): void;
+	/** Current parallax preview offset. */
+	getPreviewOffset(): { readonly x: number; readonly y: number };
+	/** Deterministic auto-sway offset for a host-driven `requestAnimationFrame` phase in radians. */
+	computeAutoSwayOffset(phaseRad: number, amplitude?: number): { readonly x: number; readonly y: number };
+}
+
 export interface EditorExport {
 	/**
 	 * Draw one scene (the active one at its current local time, any other at
@@ -620,6 +702,16 @@ export interface EditorExport {
 	 * @throws CommandError `not_found` (rejects) for an unknown `sceneId`; Error for an invalid `scale`.
 	 */
 	png(opts?: PngExportOptions): Promise<Blob>;
+	/**
+	 * Export one layer in isolation as a transparent PNG (or JPEG/WebP) `Blob`
+	 * without touching the stage.
+	 */
+	layerPng(layerId: string, opts?: LayerPngExportOptions): Promise<Blob>;
+	/**
+	 * Export one node in isolation as a transparent PNG `Blob` without touching
+	 * the stage.
+	 */
+	nodePng(nodeId: string, opts?: NodePngExportOptions): Promise<Blob>;
 	/** Whether {@link EditorExport.svg} can run (an `svgExporter` was passed). */
 	readonly svgAvailable: boolean;
 	/**
@@ -959,6 +1051,28 @@ export interface EditorVideoInsertOptions extends EditorInsertOptions {
 	maxDurationMs?: number;
 }
 
+/** Options of {@link Editor.insertImage}. */
+export interface EditorImageInsertOptions extends EditorInsertOptions {
+	/** Node name. Default the file name without extension. */
+	name?: string;
+	/** Largest file accepted (bytes). Default `imageLimits.maxBytes`, else `MAX_IMAGE_BYTES` (25 MiB). */
+	maxBytes?: number;
+	/**
+	 * `'inline'` (default): encode bytes as a `data:` URL inside `CFDocument`.
+	 * `'external'`: store raw bytes outside `CFDocument` JSON (via `EditorOptions.storeImageAsset`
+	 * or the editor's session image store) so 4K/8K assets do not bloat document JSON.
+	 */
+	storage?: 'inline' | 'external';
+}
+
+/** Options of {@link Editor.insertAssetImage}. */
+export interface EditorAssetImageInsertOptions extends EditorInsertOptions {
+	/** Node name. Default the asset id. */
+	name?: string;
+	/** Placement fit: `'contain'` (default, fitted to 80% of scene) or `'full-scene'` (exact scene bounds). */
+	fit?: 'contain' | 'full-scene';
+}
+
 /** Options of {@link Editor.importSvg}. */
 export interface EditorSvgImportOptions extends Pick<SvgImportOptions, 'mode' | 'limits'> {
 	/** Scene to add to. Default the active scene. */
@@ -975,6 +1089,11 @@ export interface EditorSvgImportOptions extends Pick<SvgImportOptions, 'mode' | 
 	name?: string;
 	/** Select the new node on the stage (when it is on the active scene). Default `true`. */
 	select?: boolean;
+	/**
+	 * When `true`, decompose the SVG via core `decomposeSvg` and insert the
+	 * resulting assets and native editable layers in one atomic undoable command.
+	 */
+	decompose?: boolean;
 }
 
 /** Result of {@link Editor.importSvg}. */
@@ -985,6 +1104,10 @@ export interface EditorSvgImport {
 	mode: 'vector' | 'texture';
 	/** Non-fatal notes from core `importSvg` (content removed, default size, vector fallback, downscaled). */
 	warnings: SvgImportWarning[];
+	/** Layer ids created when `decompose: true`. */
+	layerIds?: string[];
+	/** Node ids created when `decompose: true`. */
+	nodeIds?: string[];
 }
 
 /** What a timeline drag edits (CF-306, {@link EditorTimeline.beginDrag}). */
@@ -1354,6 +1477,11 @@ export interface Editor {
 	 */
 	importSvg(source: string | Blob, options?: EditorSvgImportOptions): Promise<EditorSvgImport>;
 	/**
+	 * Convert an existing `SvgNode` into native editable layers via core
+	 * `decomposeSvg` in one atomic undoable command.
+	 */
+	decomposeSvgNode(nodeId: string): Promise<EditorSvgImport>;
+	/**
 	 * The colours svg node `nodeId` paints with (core `listSvgColors` of its
 	 * sanitised markup, most used first), for a recolour palette. Keys of
 	 * `recolor` are these colours. Markup is read through the asset loader
@@ -1381,7 +1509,16 @@ export interface Editor {
 	 * routed to {@link Editor.importSvg}.
 	 * @throws (rejects) Error with `code` `'too_large'`, `'unsupported'` (not a raster image) or `'decode'` (the browser cannot decode it); CommandError as {@link Editor.insertElement}.
 	 */
-	insertImage(file: Blob, options?: EditorInsertOptions & { name?: string }): Promise<{ nodeId: string; assetId: string }>;
+	insertImage(file: Blob, options?: EditorImageInsertOptions): Promise<{ nodeId: string; assetId: string }>;
+	/**
+	 * Insert an already-stored external `AssetRef` (e.g. from IndexedDB, R2, or
+	 * AI generation) into the document without base64-encoding its bytes.
+	 */
+	insertAssetImage(assetRef: AssetRef, options?: EditorAssetImageInsertOptions): { nodeId: string; assetId: string };
+	/** Optional AI controller powered by `EditorOptions.ai`. */
+	readonly ai: EditorAiController;
+	/** Non-mutating interactive parallax preview controls. */
+	readonly parallax: EditorParallax;
 	/**
 	 * Make an image file (PNG, JPEG, GIF or WebP up to 25 MiB, read like
 	 * {@link Editor.insertImage}) the default of image variable `name` (core
@@ -1631,7 +1768,24 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	/** Video files inserted in this session (`blob:` sources; the pipeline reads the files themselves). */
 	const sessionVideos = new SessionVideos();
 	/** The host's loader, plus `data:` URLs decoded locally (imported SVGs) and session videos. */
-	const assets = sessionVideos.wrap(withDataUrlAssets(options.assets));
+	const sessionImages = new Map<string, Uint8Array>();
+	const baseAssets = sessionVideos.wrap(withDataUrlAssets(options.assets));
+	const assets: AssetLoader = {
+		loadBytes(asset: AssetRef): Promise<Uint8Array> {
+			const cached = sessionImages.get(asset.id);
+			if (cached) return Promise.resolve(cached);
+			return baseAssets.loadBytes(asset);
+		},
+		...(baseAssets.loadBlob
+			? {
+					loadBlob(asset: AssetRef): Promise<Blob> {
+						const cached = sessionImages.get(asset.id);
+						if (cached) return Promise.resolve(new Blob([new Uint8Array(cached)], { type: asset.mime }));
+						return baseAssets.loadBlob!(asset);
+					}
+				}
+			: {})
+	};
 	/** Sanitised SVG markup by asset id + src (for {@link Editor.svgPalette}). */
 	const svgMarkup = new Map<string, Promise<string>>();
 	let doc = store.get();
@@ -2334,12 +2488,42 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 
 	async function importSvgInto(source: string | Blob, opts: EditorSvgImportOptions = {}): Promise<EditorSvgImport> {
 		assertAlive();
-		const maxBytes = opts.limits?.maxBytes ?? SVG_LIMITS.maxBytes;
+		const maxBytes = opts.limits?.maxBytes ?? (opts.decompose ? SVG_LAYERED_LIMITS.maxBytes : SVG_LIMITS.maxBytes);
 		const text = await readSvgSource(source, maxBytes);
 		assertAlive();
 		const latest = store.get();
 		const sceneId = opts.sceneId ?? pendingSelectId ?? activeSceneId;
 		const scene = latest.scenes[requireSceneIndex(latest, sceneId)] as Scene;
+		if (opts.decompose) {
+			cancelDrag();
+			const decomposed = decomposeSvg(text, {
+				...(opts.limits ? { limits: opts.limits } : {}),
+				idPrefix: createId('svg')
+			});
+			for (const [assetId, payload] of Object.entries(decomposed.binaryPayloads)) {
+				sessionImages.set(assetId, payload);
+			}
+			const added = coreAddAssetsAndLayers(store, sceneId, {
+				assets: decomposed.assets,
+				layers: decomposed.layers,
+				label: 'import-svg-decompose'
+			});
+			const nodeIds: string[] = [];
+			for (const layer of decomposed.layers) {
+				for (const child of layer.children) nodeIds.push(child.id);
+			}
+			const firstNodeId = nodeIds[0] ?? '';
+			const firstAssetId = added.assetIds[0] ?? '';
+			if (opts.select !== false && firstNodeId && sceneId === activeSceneId) interaction?.setSelection([firstNodeId]);
+			return {
+				nodeId: firstNodeId,
+				assetId: firstAssetId,
+				mode: 'vector',
+				warnings: decomposed.warnings.map((w) => ({ code: w.code as SvgImportWarning['code'], message: w.message })),
+				layerIds: added.layerIds,
+				nodeIds
+			};
+		}
 		if (opts.layerId !== undefined && !scene.layers.some((item) => item.id === opts.layerId)) {
 			throw new CommandError('not_found', `layer "${opts.layerId}" not found in scene "${sceneId}"`);
 		}
@@ -2360,6 +2544,20 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		svgMarkup.set(`${imported.asset.id}|${imported.asset.src.length}|${imported.asset.sha256 ?? ''}`, Promise.resolve(imported.xml));
 		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
 		return { nodeId, assetId: imported.asset.id, mode: imported.node.mode, warnings: imported.warnings };
+	}
+
+	async function decomposeSvgNode(nodeId: string): Promise<EditorSvgImport> {
+		assertAlive();
+		const latest = store.get();
+		const found = findNode(latest, nodeId);
+		if (!found) throw new CommandError('not_found', `node "${nodeId}" not found`);
+		if (found.node.type !== 'svg') throw new CommandError('invalid', `node "${nodeId}" is not an svg node`);
+		const asset = latest.assets[found.node.assetId];
+		if (!asset) throw new CommandError('invalid', `svg node "${nodeId}" has no asset "${found.node.assetId}"`);
+		const bytes = await assets.loadBytes(asset);
+		const svgText = new TextDecoder().decode(bytes);
+		const scene = latest.scenes[found.sceneIndex] as Scene;
+		return importSvgInto(svgText, { sceneId: scene.id, decompose: true });
 	}
 
 	async function svgPalette(nodeId: string): Promise<SvgColorUse[]> {
@@ -2426,13 +2624,55 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		return id;
 	}
 
-	/** A PNG, JPEG, GIF or WebP file as a content-addressed `data:` image asset (errors carry `code`: unsupported, too_large, decode). */
-	async function readImageAsset(file: Blob): Promise<AssetRef> {
+	const imageLimits = Object.freeze({
+		maxBytes: options.imageLimits?.maxBytes ?? MAX_IMAGE_BYTES
+	});
+
+	/** Store raw raster bytes as an `AssetRef` (inline `data:` URL or external URI via `storeImageAsset` / session store). */
+	async function buildImageAssetRef(
+		bytes: Uint8Array,
+		mime: string,
+		width: number,
+		height: number,
+		storage: 'inline' | 'external' = 'inline',
+		name?: string,
+		meta?: Readonly<Record<string, unknown>>
+	): Promise<AssetRef> {
+		const sha256 = await sha256Hex(bytes);
+		const id = `img-${sha256.slice(0, 16)}`;
+		let src: string;
+		if (storage === 'external') {
+			sessionImages.set(id, bytes);
+			src = options.storeImageAsset
+				? await options.storeImageAsset(bytes, { id, mime, sha256, width, height, ...(name !== undefined ? { name } : {}) })
+				: `asset://${id}`;
+		} else {
+			src = `data:${mime};base64,${encodeBase64(bytes)}`;
+		}
+		return {
+			id,
+			kind: 'image',
+			src,
+			mime,
+			bytes: bytes.length,
+			sha256,
+			width,
+			height,
+			...(meta ? { meta: { ...meta } } : {})
+		};
+	}
+
+	/** A PNG, JPEG, GIF or WebP file as a content-addressed image asset (errors carry `code`: unsupported, too_large, decode). */
+	async function readImageAsset(
+		file: Blob,
+		opts: { maxBytes?: number; storage?: 'inline' | 'external'; name?: string } = {}
+	): Promise<AssetRef> {
 		const fail = (code: string, message: string): never => {
 			throw Object.assign(new Error(message), { code });
 		};
+		const maxBytes = opts.maxBytes ?? imageLimits.maxBytes;
 		if (!(IMAGE_MIME_TYPES as readonly string[]).includes(file.type)) fail('unsupported', `insertImage: "${file.type || 'unknown'}" is not a PNG, JPEG, GIF or WebP image`);
-		if (file.size > MAX_IMAGE_BYTES) fail('too_large', `insertImage: the image is larger than ${MAX_IMAGE_BYTES} bytes`);
+		if (file.size > maxBytes) fail('too_large', `insertImage: the image is larger than ${maxBytes} bytes`);
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		let width = 0;
 		let height = 0;
@@ -2445,18 +2685,21 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			fail('decode', 'insertImage: the image could not be decoded');
 		}
 		if (!(width > 0 && height > 0)) fail('decode', 'insertImage: the image has no size');
-		const sha256 = await sha256Hex(bytes);
-		return { id: `img-${sha256.slice(0, 16)}`, kind: 'image', src: `data:${file.type};base64,${encodeBase64(bytes)}`, mime: file.type, bytes: bytes.length, sha256, width, height };
+		return buildImageAssetRef(bytes, file.type, width, height, opts.storage ?? 'inline', opts.name);
 	}
 
-	async function insertImage(file: Blob, opts: EditorInsertOptions & { name?: string } = {}): Promise<{ nodeId: string; assetId: string }> {
+	async function insertImage(file: Blob, opts: EditorImageInsertOptions = {}): Promise<{ nodeId: string; assetId: string }> {
 		assertAlive();
 		const name = opts.name ?? fileStem(file);
 		if (file.type === 'image/svg+xml' || /\.svg$/iu.test((file as { name?: string }).name ?? '')) {
 			const imported = await importSvgInto(file, { ...opts, ...(name !== undefined ? { name } : {}) });
 			return { nodeId: imported.nodeId, assetId: imported.assetId };
 		}
-		const asset = await readImageAsset(file);
+		const asset = await readImageAsset(file, {
+			...(opts.maxBytes !== undefined ? { maxBytes: opts.maxBytes } : {}),
+			...(opts.storage !== undefined ? { storage: opts.storage } : {}),
+			...(name !== undefined ? { name } : {})
+		});
 		const { width = 0, height = 0, id: assetId } = asset;
 		assertAlive();
 		cancelDrag();
@@ -2465,6 +2708,44 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		const nodeId = coreAddImage(store, { sceneId: target.sceneId, layerId: target.layer.id }, { asset, node });
 		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
 		return { nodeId, assetId };
+	}
+
+	function insertAssetImage(assetRef: AssetRef, opts: EditorAssetImageInsertOptions = {}): { nodeId: string; assetId: string } {
+		assertAlive();
+		cancelDrag();
+		const target = insertTarget(opts);
+		const width = assetRef.width && assetRef.width > 0 ? assetRef.width : target.size.width;
+		const height = assetRef.height && assetRef.height > 0 ? assetRef.height : target.size.height;
+		const node =
+			opts.fit === 'full-scene'
+				? {
+						id: freshNodeId(),
+						type: 'image' as const,
+						name: opts.name ?? assetRef.id,
+						visible: true,
+						locked: false,
+						opacity: 1,
+						transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+						assetId: assetRef.id,
+						width: target.size.width,
+						height: target.size.height,
+						fit: 'cover' as const,
+						...(assetRef.meta ? { meta: { ...assetRef.meta } } : {})
+					}
+				: {
+						...createImageElement(
+							freshNodeId(),
+							assetRef.id,
+							{ width, height },
+							{ maxWidth: target.size.width * 0.8, maxHeight: target.size.height * 0.8 },
+							target.center,
+							opts.name ?? assetRef.id
+						),
+						...(assetRef.meta ? { meta: { ...assetRef.meta } } : {})
+					};
+		const nodeId = coreAddImage(store, { sceneId: target.sceneId, layerId: target.layer.id }, { asset: assetRef, node });
+		if (opts.select !== false && target.sceneId === activeSceneId) interaction?.setSelection([nodeId]);
+		return { nodeId, assetId: assetRef.id };
 	}
 
 	const videoLimits = Object.freeze({
@@ -2981,6 +3262,60 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			// Draw the stage view again afterwards (the export replaced the canvas content).
 			result.then(requestRender, requestRender);
 			return result;
+		},
+		async layerPng(layerId: string, opts: LayerPngExportOptions = {}) {
+			assertAlive();
+			const doc = store.get();
+			const sceneId = opts.sceneId ?? activeSceneId;
+			const sceneIndex = requireSceneIndex(doc, sceneId);
+			const scene = doc.scenes[sceneIndex] as Scene;
+			if (!scene.layers.some((layer) => layer.id === layerId)) {
+				throw new CommandError('not_found', `layer "${layerId}" not found in scene "${sceneId}"`);
+			}
+			const localMs = opts.atMs !== undefined ? Math.min(opts.atMs, scene.durationMs) : scene.id === activeSceneId ? sceneLocalMs : 0;
+			const rasterizer = createNodeRasterizer({
+				assets,
+				...(options.fonts ? { fonts: options.fonts } : {}),
+				measurer,
+				resolution: 1,
+				...(options.renderer ? { renderer: options.renderer } : {})
+			});
+			try {
+				return await rasterizer.rasterizeLayer(doc, sceneId, layerId, localMs, {
+					format: opts.format ?? 'png',
+					...(opts.quality !== undefined ? { quality: opts.quality } : {}),
+					...(opts.scale !== undefined ? { scale: opts.scale } : {}),
+					...(opts.camera !== undefined ? { camera: opts.camera } : {}),
+					...(opts.includeBackground !== undefined ? { includeBackground: opts.includeBackground } : {})
+				});
+			} finally {
+				rasterizer.destroy();
+			}
+		},
+		async nodePng(nodeId: string, opts: NodePngExportOptions = {}) {
+			assertAlive();
+			const doc = store.get();
+			const found = findNode(doc, nodeId);
+			if (!found) throw new CommandError('not_found', `node "${nodeId}" not found`);
+			const scene = doc.scenes[found.sceneIndex] as Scene;
+			const localMs = opts.atMs !== undefined ? Math.min(opts.atMs, scene.durationMs) : scene.id === activeSceneId ? sceneLocalMs : 0;
+			const box = nodeLocalRect(found.node, sceneSize(doc, scene), localMs, scene.durationMs, measurer);
+			if (!box) throw new CommandError('invalid', `node "${nodeId}" has no drawable bounds`);
+			const rasterizer = createNodeRasterizer({
+				assets,
+				...(options.fonts ? { fonts: options.fonts } : {}),
+				measurer,
+				resolution: 1,
+				...(options.renderer ? { renderer: options.renderer } : {})
+			});
+			try {
+				const dataUrl = await rasterizer.rasterize(doc, scene.id, nodeId, localMs, box, opts.scale ?? 1);
+				const decoded = decodeDataUrl(dataUrl);
+				if (!decoded) throw new Error('export.nodePng: rasterizer returned no PNG');
+				return new Blob([new Uint8Array(decoded.bytes)], { type: decoded.mime || 'image/png' });
+			} finally {
+				rasterizer.destroy();
+			}
 		},
 		pdfAvailable: options.pdf !== undefined,
 		async pdf(opts = {}) {
@@ -3887,6 +4222,533 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		}
 	};
 
+	const parallaxApi: EditorParallax = {
+		setPreviewOffset(dx: number, dy: number): void {
+			assertAlive();
+			renderer.setParallaxOffset(dx, dy);
+			requestRender();
+		},
+		resetPreviewOffset(): void {
+			assertAlive();
+			renderer.setParallaxOffset(0, 0);
+			requestRender();
+		},
+		getPreviewOffset(): { readonly x: number; readonly y: number } {
+			assertAlive();
+			return renderer.parallaxOffset();
+		},
+		computeAutoSwayOffset
+	};
+
+	let aiProviderInstance: EditorAiProvider | null = null;
+	let aiProviderLoading: Promise<EditorAiProvider> | null = null;
+	let aiInteractionId: string | null = null;
+	let aiTurns: EditorAiSessionTurn[] = [];
+
+	async function ensureAiProvider(): Promise<EditorAiProvider> {
+		assertAlive();
+		if (aiProviderInstance) return aiProviderInstance;
+		const configured = options.ai;
+		if (!configured) {
+			throw Object.assign(new Error('editor.ai: no AI provider was configured on EditorOptions.ai'), { code: 'unsupported' });
+		}
+		if (typeof configured === 'function') {
+			aiProviderLoading ??= configured().then((provider) => {
+				aiProviderInstance = provider;
+				aiProviderLoading = null;
+				return provider;
+			});
+			return aiProviderLoading;
+		}
+		aiProviderInstance = configured;
+		return configured;
+	}
+
+	function recordAiTurn(operation: string, prompt: string | undefined, interactionId: string | undefined): void {
+		if (interactionId !== undefined) aiInteractionId = interactionId;
+		aiTurns = [
+			...aiTurns,
+			{
+				index: aiTurns.length,
+				operation,
+				...(prompt !== undefined ? { prompt } : {}),
+				...(interactionId !== undefined ? { interactionId } : {})
+			}
+		];
+	}
+
+	async function readNodeOrSceneBytes(
+		nodeId: string | undefined,
+		sceneId: string | undefined
+	): Promise<{ bytes: Uint8Array; mime: string; sceneId: string }> {
+		const latest = store.get();
+		if (nodeId !== undefined) {
+			const found = findNode(latest, nodeId);
+			if (!found) throw new CommandError('not_found', `node "${nodeId}" not found`);
+			const scene = latest.scenes[found.sceneIndex] as Scene;
+			if (found.node.type === 'image' && typeof found.node.assetId === 'string') {
+				const asset = latest.assets[found.node.assetId];
+				if (asset) {
+					const bytes = await assets.loadBytes(asset);
+					return { bytes, mime: asset.mime, sceneId: scene.id };
+				}
+			}
+			const blob = await exporter.nodePng(nodeId);
+			return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: 'image/png', sceneId: scene.id };
+		}
+		const targetSceneId = sceneId ?? activeSceneId;
+		const blob = await exporter.png({ sceneId: targetSceneId, format: 'png' });
+		return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: 'image/png', sceneId: targetSceneId };
+	}
+
+	const aiApi: EditorAiController = {
+		available: options.ai !== undefined,
+		async generate(opts: EditorAiGenerateOptions): Promise<EditorAiNodeOutcome> {
+			const provider = await ensureAiProvider();
+			const result = await provider.generate({ ...opts });
+			assertAlive();
+			const meta = result.asset.meta ?? result.meta;
+			const asset = await buildImageAssetRef(
+				result.asset.bytes,
+				result.asset.mime,
+				result.asset.width,
+				result.asset.height,
+				opts.storage ?? 'external',
+				opts.name,
+				meta
+			);
+			const inserted = insertAssetImage(asset, {
+				...(opts.sceneId !== undefined ? { sceneId: opts.sceneId } : {}),
+				...(opts.layerId !== undefined ? { layerId: opts.layerId } : {}),
+				...(opts.name !== undefined ? { name: opts.name } : {}),
+				fit: 'full-scene'
+			});
+			recordAiTurn('generate', opts.prompt, result.interactionId);
+			return {
+				nodeId: inserted.nodeId,
+				assetId: inserted.assetId,
+				asset,
+				...(result.interactionId !== undefined ? { interactionId: result.interactionId } : {}),
+				...(result.text !== undefined ? { text: result.text } : {}),
+				...(result.grounding !== undefined ? { grounding: result.grounding } : {})
+			};
+		},
+		async edit(opts: EditorAiEditOptions): Promise<EditorAiNodeOutcome> {
+			const provider = await ensureAiProvider();
+			const base = opts.baseImage
+				? { bytes: opts.baseImage.bytes, mime: opts.baseImage.mime, sceneId: opts.sceneId ?? activeSceneId }
+				: await readNodeOrSceneBytes(opts.nodeId, opts.sceneId);
+			const result = await provider.edit({
+				...opts,
+				baseImage: { bytes: base.bytes, mime: base.mime },
+				previousInteractionId: opts.previousInteractionId ?? aiInteractionId ?? undefined
+			});
+			assertAlive();
+			const meta = result.asset.meta ?? result.meta;
+			const asset = await buildImageAssetRef(
+				result.asset.bytes,
+				result.asset.mime,
+				result.asset.width,
+				result.asset.height,
+				opts.storage ?? 'external',
+				undefined,
+				meta
+			);
+			recordAiTurn('edit', opts.prompt, result.interactionId);
+			if (opts.nodeId !== undefined && opts.mode !== 'new-layer') {
+				coreSwapNodeAsset(store, base.sceneId, opts.nodeId, {
+					newAsset: asset,
+					...(meta ? { meta: { ...meta } } : {}),
+					label: 'ai-edit'
+				});
+				return {
+					nodeId: opts.nodeId,
+					assetId: asset.id,
+					asset,
+					...(result.interactionId !== undefined ? { interactionId: result.interactionId } : {}),
+					...(result.text !== undefined ? { text: result.text } : {}),
+					...(result.grounding !== undefined ? { grounding: result.grounding } : {})
+				};
+			}
+			const inserted = insertAssetImage(asset, { sceneId: base.sceneId, fit: 'full-scene' });
+			return {
+				nodeId: inserted.nodeId,
+				assetId: inserted.assetId,
+				asset,
+				...(result.interactionId !== undefined ? { interactionId: result.interactionId } : {}),
+				...(result.text !== undefined ? { text: result.text } : {}),
+				...(result.grounding !== undefined ? { grounding: result.grounding } : {})
+			};
+		},
+		async editLayer(opts: EditorAiEditLayerOptions): Promise<EditorAiNodeOutcome> {
+			const provider = await ensureAiProvider();
+			const latest = store.get();
+			const sceneId = opts.sceneId ?? activeSceneId;
+			const scene = latest.scenes[requireSceneIndex(latest, sceneId)] as Scene;
+			const layerIndex = scene.layers.findIndex((item) => item.id === opts.layerId);
+			if (layerIndex < 0) throw new CommandError('not_found', `layer "${opts.layerId}" not found in scene "${sceneId}"`);
+			const layer = scene.layers[layerIndex] as Layer;
+			const layerBlob = await exporter.layerPng(opts.layerId, { sceneId, includeBackground: layerIndex === 0 });
+			const layerBytes = new Uint8Array(await layerBlob.arrayBuffer());
+			const call = provider.editLayer ?? provider.edit;
+			const result = await call.call(provider, {
+				...opts,
+				layerIndex,
+				background: layerIndex === 0 ? 'opaque' : 'transparent',
+				baseImage: { bytes: layerBytes, mime: 'image/png' },
+				previousInteractionId: opts.previousInteractionId ?? aiInteractionId ?? undefined
+			});
+			assertAlive();
+			const meta = result.asset.meta ?? result.meta;
+			const asset = await buildImageAssetRef(
+				result.asset.bytes,
+				result.asset.mime,
+				result.asset.width,
+				result.asset.height,
+				opts.storage ?? 'external',
+				layer.name,
+				meta
+			);
+			recordAiTurn('editLayer', opts.prompt, result.interactionId);
+			const singleImage = layer.children.length === 1 && layer.children[0]?.type === 'image' ? layer.children[0] : undefined;
+			if (singleImage) {
+				coreSwapNodeAsset(store, sceneId, singleImage.id, {
+					newAsset: asset,
+					...(meta ? { meta: { ...meta } } : {}),
+					label: 'ai-edit-layer'
+				});
+				return {
+					nodeId: singleImage.id,
+					assetId: asset.id,
+					asset,
+					...(result.interactionId !== undefined ? { interactionId: result.interactionId } : {})
+				};
+			}
+			const inserted = insertAssetImage(asset, { sceneId, layerId: opts.layerId, name: layer.name, fit: 'full-scene' });
+			return {
+				nodeId: inserted.nodeId,
+				assetId: inserted.assetId,
+				asset,
+				...(result.interactionId !== undefined ? { interactionId: result.interactionId } : {})
+			};
+		},
+		async decomposeLayers(opts: EditorAiDecomposeLayersOptions): Promise<EditorAiLayersOutcome> {
+			const provider = await ensureAiProvider();
+			if (!provider.decomposeLayers) {
+				throw Object.assign(new Error('editor.ai.decomposeLayers: provider does not support decomposeLayers'), { code: 'unsupported' });
+			}
+			const sceneId = opts.sceneId ?? activeSceneId;
+			let sourceBytes: Uint8Array;
+			let sourceMime: string;
+			if (opts.sourceImage) {
+				sourceBytes = opts.sourceImage.bytes;
+				sourceMime = opts.sourceImage.mime;
+			} else if (opts.layerId !== undefined) {
+				const blob = await exporter.layerPng(opts.layerId, { sceneId });
+				sourceBytes = new Uint8Array(await blob.arrayBuffer());
+				sourceMime = 'image/png';
+			} else {
+				const base = await readNodeOrSceneBytes(opts.nodeId, sceneId);
+				sourceBytes = base.bytes;
+				sourceMime = base.mime;
+			}
+			const result = await provider.decomposeLayers({
+				...opts,
+				baseImage: { bytes: sourceBytes, mime: sourceMime }
+			});
+			assertAlive();
+			const latest = store.get();
+			const scene = latest.scenes[requireSceneIndex(latest, sceneId)] as Scene;
+			const size = sceneSize(latest, scene);
+			const preset = opts.preset ?? 'parallax-3';
+			const newAssets: AssetRef[] = [];
+			const newLayers: Layer[] = [];
+			const nodeIds: string[] = [];
+			for (let i = 0; i < result.layers.length; i++) {
+				const item = result.layers[i]!;
+				const label = item.label ?? (preset === 'parallax-3' ? PARALLAX_3_LABELS[i] : undefined) ?? `Layer ${i + 1}`;
+				const parallax = item.parallax ?? (preset === 'parallax-3' ? PARALLAX_3_DEPTHS[i] ?? 1 : 1);
+				const asset = await buildImageAssetRef(
+					item.bytes,
+					item.mime,
+					item.width,
+					item.height,
+					opts.storage ?? 'external',
+					label,
+					item.meta ?? result.meta
+				);
+				newAssets.push(asset);
+				const nodeId = createId('n');
+				nodeIds.push(nodeId);
+				newLayers.push({
+					id: createId('l'),
+					name: label,
+					visible: true,
+					locked: false,
+					opacity: 1,
+					parallax,
+					...(item.meta ? { meta: { ...item.meta } } : {}),
+					children: [
+						{
+							id: nodeId,
+							type: 'image',
+							name: label,
+							visible: true,
+							locked: false,
+							opacity: 1,
+							transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+							assetId: asset.id,
+							width: size.width,
+							height: size.height,
+							fit: 'cover',
+							...(item.meta ? { meta: { ...item.meta } } : {})
+						}
+					]
+				});
+			}
+			const added = coreAddAssetsAndLayers(store, sceneId, {
+				assets: newAssets,
+				layers: newLayers,
+				label: 'ai-decompose-layers'
+			});
+			recordAiTurn('decomposeLayers', opts.prompt, result.interactionId);
+			return {
+				layerIds: added.layerIds,
+				nodeIds,
+				assetIds: added.assetIds,
+				...(result.interactionId !== undefined ? { interactionId: result.interactionId } : {})
+			};
+		},
+		async generateLayeredSvg(opts: EditorAiLayeredSvgOptions): Promise<EditorAiLayersOutcome> {
+			const provider = await ensureAiProvider();
+			if (!provider.generateLayeredSvg) {
+				throw Object.assign(new Error('editor.ai.generateLayeredSvg: provider does not support generateLayeredSvg'), { code: 'unsupported' });
+			}
+			const result = await provider.generateLayeredSvg({ ...opts });
+			assertAlive();
+			const imported = await importSvgInto(result.svg, {
+				...(opts.sceneId !== undefined ? { sceneId: opts.sceneId } : {}),
+				...(opts.name !== undefined ? { name: opts.name } : {}),
+				decompose: opts.decompose !== false
+			});
+			recordAiTurn('generateLayeredSvg', opts.prompt, result.interactionId);
+			return {
+				layerIds: imported.layerIds ?? [],
+				nodeIds: imported.nodeIds ?? (imported.nodeId ? [imported.nodeId] : []),
+				assetIds: imported.assetId ? [imported.assetId] : [],
+				...(result.interactionId !== undefined ? { interactionId: result.interactionId } : {})
+			};
+		},
+		async cutout(opts: EditorAiCutoutOptions): Promise<EditorAiNodeOutcome> {
+			const provider = await ensureAiProvider();
+			const fn = provider.cutout ?? provider.removeBackground;
+			if (!fn) {
+				throw Object.assign(new Error('editor.ai.cutout: provider does not support cutout/removeBackground'), { code: 'unsupported' });
+			}
+			const base = await readNodeOrSceneBytes(opts.nodeId, opts.sceneId);
+			const result = await fn.call(provider, {
+				...opts,
+				baseImage: { bytes: base.bytes, mime: base.mime }
+			});
+			assertAlive();
+			const meta = result.asset.meta ?? result.meta;
+			const asset = await buildImageAssetRef(
+				result.asset.bytes,
+				result.asset.mime,
+				result.asset.width,
+				result.asset.height,
+				opts.storage ?? 'external',
+				undefined,
+				meta
+			);
+			coreSwapNodeAsset(store, base.sceneId, opts.nodeId, {
+				newAsset: asset,
+				...(meta ? { meta: { ...meta } } : {}),
+				label: 'ai-cutout'
+			});
+			recordAiTurn('cutout', opts.prompt, result.interactionId);
+			return {
+				nodeId: opts.nodeId,
+				assetId: asset.id,
+				asset,
+				...(result.interactionId !== undefined ? { interactionId: result.interactionId } : {})
+			};
+		},
+		async inpaintMask(opts: EditorAiInpaintMaskOptions): Promise<EditorAiNodeOutcome> {
+			const provider = await ensureAiProvider();
+			if (!provider.inpaintMask) {
+				throw Object.assign(new Error('editor.ai.inpaintMask: provider does not support inpaintMask'), { code: 'unsupported' });
+			}
+			const base = await readNodeOrSceneBytes(opts.nodeId, opts.sceneId);
+			const latest = store.get();
+			const scene = latest.scenes[requireSceneIndex(latest, base.sceneId)] as Scene;
+			const size = sceneSize(latest, scene);
+			let maskPng = opts.maskPng;
+			if (!maskPng && interaction) {
+				maskPng =
+					opts.maskStyle === 'soft'
+						? await interaction.exportSoftAnnotationOverlay(size.width, size.height)
+						: await interaction.exportBinaryMaskPng(size.width, size.height);
+			}
+			if (!maskPng) throw new CommandError('invalid', 'editor.ai.inpaintMask: no mask PNG provided or painted');
+			const result = await provider.inpaintMask({
+				...opts,
+				baseImage: { bytes: base.bytes, mime: base.mime },
+				maskPng
+			});
+			assertAlive();
+			const meta = result.asset.meta ?? result.meta;
+			const asset = await buildImageAssetRef(
+				result.asset.bytes,
+				result.asset.mime,
+				result.asset.width,
+				result.asset.height,
+				opts.storage ?? 'external',
+				undefined,
+				meta
+			);
+			recordAiTurn('inpaintMask', opts.prompt, result.interactionId);
+			if (opts.nodeId !== undefined) {
+				coreSwapNodeAsset(store, base.sceneId, opts.nodeId, {
+					newAsset: asset,
+					...(meta ? { meta: { ...meta } } : {}),
+					label: 'ai-inpaint'
+				});
+				return {
+					nodeId: opts.nodeId,
+					assetId: asset.id,
+					asset,
+					...(result.interactionId !== undefined ? { interactionId: result.interactionId } : {})
+				};
+			}
+			const inserted = insertAssetImage(asset, { sceneId: base.sceneId, fit: 'full-scene' });
+			return {
+				nodeId: inserted.nodeId,
+				assetId: inserted.assetId,
+				asset,
+				...(result.interactionId !== undefined ? { interactionId: result.interactionId } : {})
+			};
+		},
+		async upscale(opts: EditorAiUpscaleOptions): Promise<EditorAiNodeOutcome> {
+			const provider = await ensureAiProvider();
+			if (!provider.upscale) {
+				throw Object.assign(new Error('editor.ai.upscale: provider does not support upscale'), { code: 'unsupported' });
+			}
+			const base = await readNodeOrSceneBytes(opts.nodeId, opts.sceneId);
+			const result = await provider.upscale({
+				...opts,
+				baseImage: { bytes: base.bytes, mime: base.mime }
+			});
+			assertAlive();
+			const meta = result.asset.meta ?? result.meta;
+			const asset = await buildImageAssetRef(
+				result.asset.bytes,
+				result.asset.mime,
+				result.asset.width,
+				result.asset.height,
+				opts.storage ?? 'external',
+				undefined,
+				meta
+			);
+			coreSwapNodeAsset(store, base.sceneId, opts.nodeId, {
+				newAsset: asset,
+				...(meta ? { meta: { ...meta } } : {}),
+				label: 'ai-upscale'
+			});
+			recordAiTurn('upscale', undefined, result.interactionId);
+			return {
+				nodeId: opts.nodeId,
+				assetId: asset.id,
+				asset,
+				...(result.interactionId !== undefined ? { interactionId: result.interactionId } : {})
+			};
+		},
+		async generatePerceptionMap(opts: EditorAiPerceptionMapOptions): Promise<EditorAiNodeOutcome> {
+			const provider = await ensureAiProvider();
+			if (!provider.generatePerceptionMap) {
+				throw Object.assign(new Error('editor.ai.generatePerceptionMap: provider does not support generatePerceptionMap'), { code: 'unsupported' });
+			}
+			const base = await readNodeOrSceneBytes(opts.nodeId, opts.sceneId);
+			const result = await provider.generatePerceptionMap({
+				...opts,
+				baseImage: { bytes: base.bytes, mime: base.mime }
+			});
+			assertAlive();
+			const meta = result.asset.meta ?? result.meta;
+			const asset = await buildImageAssetRef(
+				result.asset.bytes,
+				result.asset.mime,
+				result.asset.width,
+				result.asset.height,
+				opts.storage ?? 'external',
+				`Perception (${opts.kind})`,
+				meta
+			);
+			const latest = store.get();
+			const scene = latest.scenes[requireSceneIndex(latest, base.sceneId)] as Scene;
+			const size = sceneSize(latest, scene);
+			const nodeId = createId('n');
+			coreAddAssetsAndLayers(store, base.sceneId, {
+				assets: [asset],
+				layers: [
+					{
+						id: createId('l'),
+						name: `Perception: ${opts.kind}`,
+						visible: true,
+						locked: false,
+						opacity: 1,
+						role: 'guide',
+						children: [
+							{
+								id: nodeId,
+								type: 'image',
+								name: `Perception (${opts.kind})`,
+								visible: true,
+								locked: false,
+								opacity: 1,
+								transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+								assetId: asset.id,
+								width: size.width,
+								height: size.height,
+								fit: 'cover',
+								...(meta ? { meta: { ...meta } } : {})
+							}
+						]
+					}
+				],
+				label: 'ai-perception-map'
+			});
+			recordAiTurn('generatePerceptionMap', opts.prompt, result.interactionId);
+			return {
+				nodeId,
+				assetId: asset.id,
+				asset,
+				...(result.interactionId !== undefined ? { interactionId: result.interactionId } : {})
+			};
+		},
+		async generateVariants(opts: EditorAiVariantsOptions): Promise<EditorAiVariantsResult> {
+			const provider = await ensureAiProvider();
+			if (!provider.generateVariants) {
+				throw Object.assign(new Error('editor.ai.generateVariants: provider does not support generateVariants'), { code: 'unsupported' });
+			}
+			const result = await provider.generateVariants({ ...opts });
+			assertAlive();
+			recordAiTurn('generateVariants', opts.prompt, undefined);
+			return result;
+		},
+		getSession(): EditorAiSessionState {
+			return Object.freeze({
+				interactionId: aiInteractionId,
+				turns: Object.freeze([...aiTurns])
+			});
+		},
+		resetSession(): void {
+			aiInteractionId = null;
+			aiTurns = [];
+			aiProviderInstance?.resetSession?.();
+		}
+	};
+
 	const editor: Editor = {
 		store,
 		clock,
@@ -3966,9 +4828,13 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			return resetNodeCrop(store, target);
 		},
 		importSvg: importSvgInto,
+		decomposeSvgNode,
 		svgPalette,
 		insertElement,
 		insertImage,
+		insertAssetImage,
+		ai: aiApi,
+		parallax: parallaxApi,
 		insertVideo,
 		videoLimits,
 		get media() {

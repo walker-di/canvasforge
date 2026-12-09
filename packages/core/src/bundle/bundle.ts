@@ -106,8 +106,8 @@ function parseDocumentSafely(value: unknown, message: string): CFDocument {
 export const BUNDLE_LIMITS = {
 	/** Maximum number of zip entries, directories included. */
 	maxEntries: 2000,
-	/** Maximum sum of uncompressed entry sizes (150 MiB). */
-	maxExpandedBytes: 150 * 1024 * 1024,
+	/** Maximum sum of uncompressed entry sizes (512 MiB). */
+	maxExpandedBytes: 512 * 1024 * 1024,
 	/** Maximum entry name length, in UTF-16 code units. */
 	maxPathLength: 512,
 	/** Largest single asset file (100 MiB). */
@@ -133,9 +133,9 @@ export const BUNDLE_LIMITS = {
 	/** Most clips over all audio tracks (each one is a sound source of its own in the render). */
 	maxAudioClips: 5000,
 	/** Longest side of an image asset, px, read from its header before any decode. */
-	maxAssetSide: 16_384,
-	/** Most pixels of an image asset (40 MP: 7680 x 4320 fits), read from its header. */
-	maxAssetPixels: 40_000_000,
+	maxAssetSide: 24_576,
+	/** Most pixels of an image asset (70 MP: 8K ratios up to 67.11 MP fit), read from its header. */
+	maxAssetPixels: 70_000_000,
 	/** Largest font file (32 MiB; CJK fonts are big). */
 	maxFontBytes: 32 * 1024 * 1024
 } as const;

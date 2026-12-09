@@ -9,7 +9,7 @@
  */
 import { hasTranslucentPaint } from './colors.js';
 import { parseCssDeclarations } from './css.js';
-import { getAttribute, parseXml, SVG_LIMITS, walkElements, type XmlElement } from './xml.js';
+import { getAttribute, parseXml, SVG_LIMITS, walkElements, type SvgLimits, type XmlElement } from './xml.js';
 
 /** More path commands than this sends an SVG to texture mode. */
 export const SVG_VECTOR_MAX_PATH_COMMANDS = 2000;
@@ -219,9 +219,10 @@ function countElementCommands(element: XmlElement): number {
 	return 0;
 }
 
-function parseLenient(xml: string): XmlElement | null {
+function parseLenient(xml: string, limits?: Partial<SvgLimits>): XmlElement | null {
 	try {
-		return parseXml(xml, { ...SVG_LIMITS, maxBytes: Math.max(SVG_LIMITS.maxBytes, xml.length * 4) });
+		const merged = limits ? { ...SVG_LIMITS, ...limits } : SVG_LIMITS;
+		return parseXml(xml, { ...merged, maxBytes: Math.max(merged.maxBytes, xml.length * 4) });
 	} catch {
 		return null;
 	}
@@ -251,8 +252,8 @@ export interface SvgClassification {
 /**
  * {@link classifySvg} with the reasons. Run it on sanitised XML.
  */
-export function explainSvgClassification(xml: string): SvgClassification {
-	const root = parseLenient(xml);
+export function explainSvgClassification(xml: string, limits?: Partial<SvgLimits>): SvgClassification {
+	const root = parseLenient(xml, limits);
 	if (!root) return { mode: 'texture', reasons: ['not well-formed'] };
 	const reasons = new Set<string>();
 	let commands = 0;

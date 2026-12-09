@@ -39,7 +39,24 @@ export interface RasterBox {
 	height: number;
 }
 
-/** Draws single nodes in isolation (see {@link createNodeRasterizer}). */
+/** Options of {@link NodeRasterizer.rasterizeLayer}. */
+export interface RasterizeLayerOptions {
+	/** Output image format. Default `'png'`. */
+	format?: 'png' | 'jpeg' | 'webp';
+	/** `0..1` for jpeg/webp; ignored for png. */
+	quality?: number;
+	/** Output scale multiplier over the scene dimensions. Finite and `> 0`. Default `1`. */
+	scale?: number;
+	/** Whether to apply the scene's virtual camera rect. Default `false`. */
+	camera?: boolean;
+	/** Whether to include the scene background instead of clearing to transparent. Default `false`. */
+	includeBackground?: boolean;
+}
+
+/** Options of standalone {@link rasterizeLayer}. */
+export interface StandaloneRasterizeLayerOptions extends NodeRasterizerOptions, RasterizeLayerOptions {}
+
+/** Draws single nodes or layers in isolation (see {@link createNodeRasterizer}). */
 export interface NodeRasterizer {
 	/**
 	 * Draw node `nodeId` of scene `sceneId` at scene-local `localMs` alone,
@@ -64,6 +81,15 @@ export interface NodeRasterizer {
 	 * @throws Error (rejects) for an unknown scene or node, an empty box, an invalid `scale`, or after `destroy`.
 	 */
 	rasterize(doc: CFDocument, sceneId: string, nodeId: string, localMs: number, box: RasterBox, scale?: number): Promise<string>;
+	/**
+	 * Draw layer `layerId` of scene `sceneId` at scene-local `localMs` in
+	 * isolation over a transparent background (unless `opts.includeBackground`
+	 * is `true`) and resolve with the encoded image `Blob` (default PNG).
+	 * Suitable for per-layer PNG export and per-layer AI editing. Calls are
+	 * serialised with {@link NodeRasterizer.rasterize}.
+	 * @throws Error (rejects) for an unknown scene or layer, an invalid `scale`, or after `destroy`.
+	 */
+	rasterizeLayer(doc: CFDocument, sceneId: string, layerId: string, localMs: number, opts?: RasterizeLayerOptions): Promise<Blob>;
 	/** Resource counters of the internal renderer (zeros before the first raster). */
 	stats(): RendererStats;
 	/** Release the internal renderer (its GL context and every texture). Idempotent. */
@@ -191,9 +217,82 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 		}
 	}
 
+	async function runLayer(
+		doc: CFDocument,
+		sceneId: string,
+		layerId: string,
+		localMs: number,
+		opts: RasterizeLayerOptions = {}
+	): Promise<Blob> {
+		if (destroyed) throw new Error('node rasterizer destroyed');
+		const scale = opts.scale ?? 1;
+		if (!(Number.isFinite(scale) && scale > 0)) throw new Error(`rasterizeLayer: scale must be a finite number > 0, got ${scale}`);
+		const scene = doc.scenes.find((candidate) => candidate.id === sceneId);
+		if (!scene) throw new Error(`rasterizeLayer: scene "${sceneId}" is not in the document`);
+		const layer = scene.layers.find((candidate) => candidate.id === layerId);
+		if (!layer) throw new Error(`rasterizeLayer: layer "${layerId}" is not in scene "${sceneId}"`);
+		const width = scene.width ?? doc.width;
+		const height = scene.height ?? doc.height;
+		const background = opts.includeBackground ? (scene.background ?? doc.background) : '#00000000';
+		const bgLayer = opts.includeBackground
+			? [
+					{
+						id: 'cf-raster-bg-layer',
+						name: 'background',
+						visible: true,
+						locked: false,
+						opacity: 1,
+						children: [
+							{
+								id: 'cf-raster-bg-node',
+								type: 'shape' as const,
+								name: 'background',
+								visible: true,
+								locked: false,
+								opacity: 1,
+								transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+								shape: 'rect' as const,
+								width,
+								height,
+								fill: background
+							}
+						]
+					}
+				]
+			: [];
+		const isolatedScene: Scene = {
+			...scene,
+			width,
+			height,
+			background,
+			layers: [...bgLayer, { ...layer, visible: true }]
+		};
+		const target = await ensureRenderer(width, height);
+		try {
+			target.setDocument({ ...doc, scenes: [isolatedScene] });
+			await target.renderScene(scene.id, localMs, { camera: opts.camera ?? false });
+			return await target.extract({
+				format: opts.format ?? 'png',
+				...(opts.quality !== undefined ? { quality: opts.quality } : {}),
+				scale: scale / resolution
+			});
+		} finally {
+			if (!destroyed) {
+				const emptyDoc = { ...doc, scenes: [{ ...isolatedScene, layers: [] }] };
+				target.setDocument(emptyDoc);
+				await target.videoProvider()?.prepare([], emptyDoc).catch(() => undefined);
+			}
+		}
+	}
+
 	return {
 		rasterize(doc, sceneId, nodeId, localMs, box, scale = 1) {
 			const result = queue.then(() => run(doc, sceneId, nodeId, localMs, box, scale));
+			queue = result.catch(() => undefined);
+			return result;
+		},
+		rasterizeLayer(doc, sceneId, layerId, localMs, opts) {
+			const result = queue.then(() => runLayer(doc, sceneId, layerId, localMs, opts));
 			queue = result.catch(() => undefined);
 			return result;
 		},
@@ -211,4 +310,31 @@ export function createNodeRasterizer(options: NodeRasterizerOptions): NodeRaster
 			bridge = undefined;
 		}
 	};
+}
+
+/**
+ * Convenience one-shot helper that creates a {@link NodeRasterizer}, rasterises
+ * `layerId` of `sceneId` at `localMs`, and destroys the internal renderer.
+ */
+export async function rasterizeLayer(
+	doc: CFDocument,
+	sceneId: string,
+	layerId: string,
+	localMs: number,
+	opts: StandaloneRasterizeLayerOptions
+): Promise<Blob> {
+	const rasterizer = createNodeRasterizer({
+		assets: opts.assets,
+		...(opts.fonts ? { fonts: opts.fonts } : {}),
+		...(opts.measurer ? { measurer: opts.measurer } : {}),
+		resolution: opts.resolution ?? 1,
+		...(opts.renderer ? { renderer: opts.renderer } : {}),
+		...(opts.video ? { video: opts.video } : {}),
+		...(opts.model3d ? { model3d: opts.model3d } : {})
+	});
+	try {
+		return await rasterizer.rasterizeLayer(doc, sceneId, layerId, localMs, opts);
+	} finally {
+		rasterizer.destroy();
+	}
 }

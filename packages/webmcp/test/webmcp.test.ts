@@ -321,11 +321,11 @@ describe('validation & error formatting', () => {
 });
 
 describe('toolset creation, filtering, confirmation & lifecycle', () => {
-	it('builds all 52 tools across 8 categories with valid schemas', async () => {
+	it('builds all 53 default tools across 9 categories with valid schemas', async () => {
 		const editor = await makeTestEditor();
 		const tools = createWebMcpToolset(editor);
-		expect(WEBMCP_CATEGORIES).toHaveLength(8);
-		expect(tools).toHaveLength(52);
+		expect(WEBMCP_CATEGORIES).toHaveLength(9);
+		expect(tools).toHaveLength(53);
 		for (const tool of tools) {
 			expect(tool.name.startsWith('canvasforge_')).toBe(true);
 			expect(tool.description.length).toBeGreaterThan(5);
@@ -427,8 +427,8 @@ describe('toolset creation, filtering, confirmation & lifecycle', () => {
 		const reg = registerWebMcpTools(editor, { modelContext: mockCtx, onError });
 		expect(reg.supported).toBe(true);
 		expect(reg.disposed).toBe(false);
-		expect(reg.toolNames).toHaveLength(52);
-		expect(signals).toHaveLength(52);
+		expect(reg.toolNames).toHaveLength(53);
+		expect(signals).toHaveLength(53);
 		await Promise.resolve();
 		expect(onError).toHaveBeenCalledTimes(1);
 		expect(onError.mock.calls[0]?.[1]).toBe('canvasforge_undo');
@@ -438,7 +438,7 @@ describe('toolset creation, filtering, confirmation & lifecycle', () => {
 		await Promise.resolve();
 		expect(reg.disposed).toBe(true);
 		expect(signals.every((s) => s.aborted)).toBe(true);
-		expect(unregistered).toHaveLength(52);
+		expect(unregistered).toHaveLength(53);
 		// AbortError was suppressed, so onError still only saw the single real failure.
 		expect(onError).toHaveBeenCalledTimes(1);
 

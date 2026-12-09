@@ -19,7 +19,7 @@ on a flex column is enough). A stage sized by its content would grow with
 the canvas.
 -->
 <script lang="ts">
-	import type { Editor, EditorZoom } from '@canvasforge/editor';
+	import { colorAlpha, type Editor, type EditorZoom } from '@canvasforge/editor';
 	import CameraFrame from './CameraFrame.svelte';
 	import { formatMessage, resolveMessages, type MessageOverrides } from './messages.js';
 
@@ -45,6 +45,7 @@ the canvas.
 	const scene = $derived($editor.document.scenes[$editor.activeSceneIndex]);
 	const sceneName = $derived(scene?.name || formatMessage(m.untitledScene, { number: $editor.activeSceneIndex + 1 }));
 	const scrollable = $derived($editor.zoom !== 'fit');
+	const transparentScene = $derived(colorAlpha(scene?.background ?? $editor.document.background) < 1);
 
 	$effect(() => {
 		const target = host;
@@ -64,8 +65,13 @@ the canvas.
 	});
 </script>
 
-<div class="cf-stage" role="group" aria-label={label ?? formatMessage(m.stage, { scene: sceneName })}>
-	<div class="cf-stage__mount" class:cf-stage__mount--scroll={scrollable} bind:this={host}></div>
+<div class="cf-stage" role="group" aria-label={label ?? formatMessage(m.stage, { scene: sceneName })} data-cf-transparent={transparentScene ? 'true' : undefined}>
+	<div
+		class="cf-stage__mount"
+		class:cf-stage__mount--scroll={scrollable}
+		class:cf-stage__mount--transparent={transparentScene}
+		bind:this={host}
+	></div>
 	{#if overlay}
 		<CameraFrame {editor} {overlay} {m} />
 	{/if}
@@ -129,5 +135,11 @@ the canvas.
 		flex: none;
 		margin: auto;
 		box-shadow: 0 1px 3px rgb(0 0 0 / 0.25), 0 6px 24px rgb(0 0 0 / 0.12);
+	}
+
+	.cf-stage__mount--transparent :global(canvas) {
+		background-color: var(--cf-alpha-light, #ffffff);
+		background-image: conic-gradient(var(--cf-alpha-dark, #d0d5dd) 25%, transparent 0 50%, var(--cf-alpha-dark, #d0d5dd) 0 75%, transparent 0);
+		background-size: 16px 16px;
 	}
 </style>

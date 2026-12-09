@@ -89,7 +89,7 @@ describe('@canvasforge/webmcp browser end-to-end', () => {
 			maxSnapshotSide: 320
 		});
 		expect(registration.supported).toBe(true);
-		expect(registry.size).toBe(52);
+		expect(registry.size).toBe(53);
 
 		const call = async (rawName: string, input: unknown = {}): Promise<Record<string, unknown>> => {
 			const tool = registry.get(`canvasforge_${rawName}`);

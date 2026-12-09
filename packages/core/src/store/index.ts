@@ -17,6 +17,7 @@ export { cloneNodeWithNewIds, createId } from './ids.js';
 export { findLayer, findNode, findScene, iterateNodes, type NodeLocation } from './find.js';
 export {
 	CommandError,
+	addAssetsAndLayers,
 	addAudio,
 	addAudioClip,
 	addAudioTrack,
@@ -50,6 +51,7 @@ export {
 	removeNodes,
 	removeScene,
 	reorderNode,
+	replaceAsset,
 	sendBackward,
 	sendToBack,
 	setEffects,
@@ -62,18 +64,25 @@ export {
 	setNodeProps,
 	setNodesProps,
 	planNodesProps,
+	swapNodeAsset,
 	updateDocument,
+	updateDocumentMeta,
 	ungroup,
 	updateAudioClip,
 	updateEffect,
 	updateFilter,
 	updateLayer,
+	updateLayerMeta,
+	updateNodeMeta,
 	updateScene,
+	type AddAssetsAndLayersOptions,
+	type AddAssetsAndLayersResult,
 	type AnimatableProperty,
 	type CommandErrorCode,
 	type MaskBlocker,
 	type NodePropsEdit,
-	type NodeParent
+	type NodeParent,
+	type SwapNodeAssetOptions
 } from './commands.js';
 export {
 	bindColorVariable,

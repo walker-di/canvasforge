@@ -196,7 +196,7 @@ export async function importSvg(input: string | Uint8Array, options: SvgImportOp
 		warnings.push({ code: 'relative_size', message: `width="${rawWidth ?? ''}" height="${rawHeight ?? ''}": percentages and unknown units are ignored` });
 	}
 
-	const classification = explainSvgClassification(xml);
+	const classification = explainSvgClassification(xml, limits);
 	const requested = options.mode ?? 'auto';
 	let mode: SvgNode['mode'] = requested === 'texture' ? 'texture' : classification.mode;
 	if (requested === 'vector' && classification.mode === 'texture') {

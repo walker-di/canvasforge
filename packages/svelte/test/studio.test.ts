@@ -145,7 +145,7 @@ describe('<Studio>', () => {
 		await userEvent.keyboard(' ');
 		expect(editor.getState().playing).toBe(false);
 
-		const slider = host.querySelector<HTMLInputElement>('input[type="range"]');
+		const slider = host.querySelector<HTMLInputElement>('input[type="range"][aria-label="Playhead"]');
 		expect(slider?.getAttribute('aria-label')).toBe('Playhead');
 		expect(Number(slider?.max)).toBe(2000);
 		expect(Number(slider?.step)).toBeCloseTo(1000 / 30);

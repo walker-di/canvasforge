@@ -1,5 +1,6 @@
 export * from './types.js';
 export {
+	assetIssues,
 	audioClipIssues,
 	audioTrackFieldIssues,
 	COLOR_FILTER_RANGES,
@@ -145,6 +146,7 @@ export {
 	CAMERA_PRESETS,
 	CAMERA_PRESET_EASING,
 	CAMERA_PRESET_SCALE,
+	MAX_LAYER_PARALLAX,
 	MIN_CAMERA_SIZE,
 	cameraKeyframes,
 	cameraPresetForMove,
@@ -154,6 +156,7 @@ export {
 	cameraValueIssue,
 	clampCameraRect,
 	isCameraPreset,
+	layerCameraTransform,
 	planCameraDrag,
 	roundCameraRect,
 	sameCameraRect,

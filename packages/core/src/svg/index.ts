@@ -1,8 +1,10 @@
 // Barrel for the SVG module (CF-206): DOM-free XML reader, allow-list sanitiser, vector/texture
 // classification, viewport maths, paint colours and recolour, and importSvg.
 export {
+	SVG_LAYERED_LIMITS,
 	SVG_LIMITS,
 	SvgSanitizeError,
+	parseSvgXml,
 	parseXml,
 	serializeXml,
 	type SvgErrorCode,
@@ -64,3 +66,9 @@ export {
 	type SvgImportOptions,
 	type SvgImportWarning
 } from './import.js';
+export {
+	decomposeSvg,
+	type DecomposedSvgResult,
+	type DecomposedSvgWarning,
+	type DecomposeSvgOptions
+} from './decompose.js';

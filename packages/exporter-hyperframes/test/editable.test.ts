@@ -1224,6 +1224,92 @@ describe('regression fixes (mode 2)', () => {
 		expect(html).toContain('data-cf-event="drawn-audio-node"');
 		expect(html).toContain('data-cf-event="bg/0"');
 	});
+
+	it('emits per-layer parallax camera transforms in editable mode for static and animated cameras', async () => {
+		const box = (id: string, x: number, y: number, fill: string): Node => ({
+			id,
+			type: 'shape',
+			shape: 'rect',
+			visible: true,
+			locked: false,
+			transform: at(x, y),
+			opacity: 1,
+			width: 100,
+			height: 100,
+			fill
+		});
+		const doc: CFDocument = {
+			schemaVersion: '1.0',
+			id: 'parallax-doc',
+			title: 'Parallax',
+			width: 400,
+			height: 200,
+			fps: 30,
+			background: '#000000',
+			fonts: [],
+			assets: {},
+			variables: {},
+			audioTracks: [],
+			scenes: [
+				{
+					id: 's1',
+					name: 'Parallax',
+					durationMs: 2000,
+					camera: {
+						rect: {
+							keyframes: [
+								{ atMs: 0, value: { x: 0, y: 0, w: 1, h: 1 } },
+								{ atMs: 2000, value: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } }
+							]
+						}
+					},
+					layers: [
+						{
+							id: 'bg',
+							name: 'BG',
+							visible: true,
+							locked: false,
+							opacity: 1,
+							parallax: 0,
+							children: [box('r-bg', 0, 0, '#112233')]
+						},
+						{
+							id: 'mid',
+							name: 'Mid',
+							visible: true,
+							locked: false,
+							opacity: 1,
+							parallax: 0.5,
+							children: [box('r-mid', 20, 20, '#445566')]
+						},
+						{
+							id: 'fg',
+							name: 'FG',
+							visible: true,
+							locked: false,
+							opacity: 1,
+							parallax: 1.5,
+							children: [box('r-fg', 40, 40, '#778899')]
+						}
+					]
+				}
+			]
+		};
+		const project = await exportEditableProject(doc, { measurer });
+		const html = project.get('index.html') as string;
+		// Camera container itself stays neutral when per-layer parallax is active
+		expect(html).toContain('<div class="cf-cam" id="cf-cam-s1" style="width:400px;height:200px">');
+		// BG layer (parallax 0) stays pinned without camera transform animation
+		expect(html).toContain('<div class="cf-layer" id="cf-layer-bg" data-cf-layer="bg">');
+		// Mid and FG layers each have their own animated --cf-cx/cy/cw/ch camera transforms
+		expect(html).toContain('id="cf-layer-mid" data-cf-layer="mid" style="--cf-cx:');
+		expect(html).toContain('id="cf-layer-fg" data-cf-layer="fg" style="--cf-cx:');
+		// Mid zooms to effW = 0.75 (effX = 0.125) at end; FG zooms to effW = 0.25 (effX = 0.375) at end
+		expect(html).toContain('["cf-layer-mid", "--cf-cx", [[0, 0], [2000, 0.125]]]');
+		expect(html).toContain('["cf-layer-mid", "--cf-cw", [[0, 1], [2000, 0.75]]]');
+		expect(html).toContain('["cf-layer-fg", "--cf-cx", [[0, 0], [2000, 0.375]]]');
+		expect(html).toContain('["cf-layer-fg", "--cf-cw", [[0, 1], [2000, 0.25]]]');
+	});
 });
 
 void text;

@@ -1,0 +1,52 @@
+{
+  "name": "@canvasforge/ai",
+  "version": "0.1.0",
+  "description": "Provider-agnostic AI image generation and native Google Nano Banana 3 (gemini-nano-banana-3) adapter for CanvasForge. Zero runtime dependencies; works in browsers, Node 22+, Bun and Cloudflare Workers.",
+  "keywords": [
+    "canvasforge",
+    "canvas",
+    "ai",
+    "nano-banana-3",
+    "gemini",
+    "image-generation",
+    "layer-decomposition",
+    "svg-layering",
+    "upscale"
+  ],
+  "homepage": "https://github.com/walker-di/canvasforge/tree/main/packages/ai#readme",
+  "bugs": {
+    "url": "https://github.com/walker-di/canvasforge/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/walker-di/canvasforge.git",
+    "directory": "packages/ai"
+  },
+  "license": "MIT",
+  "author": "CanvasForge contributors",
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "src",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "dependencies": {
+    "@canvasforge/core": "workspace:^"
+  }
+}

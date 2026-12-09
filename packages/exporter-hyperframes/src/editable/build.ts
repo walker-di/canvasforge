@@ -4,12 +4,12 @@
 // resolveNodeState, localMatrix, placeImage, transitionUniforms / transition3dGeometry, cameraTransform).
 import {
 	EFFECT_PHASE_PRESETS,
+	MAX_LAYER_PARALLAX,
 	TRANSITION_3D_CAMERA_DISTANCE,
 	TRANSITION_3D_SHADE,
 	TRANSITION_SOFT_EDGE_PX,
 	ZOOM_TRANSITION_SCALE,
 	applyMatrix,
-	cameraTransform,
 	clampCornerRadius,
 	colorAdjustmentMatrix,
 	effectAmount,
@@ -17,6 +17,7 @@ import {
 	invertMatrix,
 	isAnimated,
 	isNeutralFilter,
+	layerCameraTransform,
 	layoutText,
 	linearGradientLine,
 	multiplyMatrix,
@@ -1207,15 +1208,16 @@ class Composition {
 		return { inStyle: inParts.join(';'), outStyle: outParts.join(';'), ...(overlay ? { overlay } : {}), ...(doors ? { doors } : {}) };
 	}
 
-	/** The camera element's style (core `cameraTransform`): static, or driven by `--cf-cx/cy/cw/ch` tweened between the camera keyframes. */
-	private cameraStyle(timing: SceneTiming, id: string): string {
+	/** The camera element's style (core `layerCameraTransform`): static, or driven by `--cf-cx/cy/cw/ch` tweened between the camera keyframes scaled by `parallax`. */
+	private cameraStyle(timing: SceneTiming, id: string, parallax = 1): string {
 		const scene = timing.scene;
 		const sw = scene.width ?? this.outWidth;
 		const sh = scene.height ?? this.outHeight;
 		const rect = scene.camera?.rect;
-		if (rect && isAnimated(rect) && rect.keyframes.length > 1) {
+		const p = Number.isFinite(parallax) ? Math.max(0, Math.min(MAX_LAYER_PARALLAX, parallax)) : 1;
+		if (rect && isAnimated(rect) && rect.keyframes.length > 1 && p !== 0) {
 			const frames = rect.keyframes;
-			const r0 = sampleNormRect(rect, 0);
+			const r0 = parallaxRect(sampleNormRect(rect, 0), p);
 			const components = [
 				['--cf-cx', 'x'],
 				['--cf-cy', 'y'],
@@ -1227,7 +1229,11 @@ class Composition {
 				this.keyframes(
 					id,
 					variable,
-					frames.map((frame) => ({ atMs: frame.atMs, value: frame.value[key], ...(frame.easing !== undefined ? { easing: frame.easing } : {}) })),
+					frames.map((frame) => ({
+						atMs: frame.atMs,
+						value: parallaxRect(frame.value, p)[key],
+						...(frame.easing !== undefined ? { easing: frame.easing } : {})
+					})),
 					timing.startMs,
 					r0[key]
 				);
@@ -1237,7 +1243,7 @@ class Composition {
 			return `--cf-cx:${num(r0.x, 6)};--cf-cy:${num(r0.y, 6)};--cf-cw:${num(r0.w, 6)};--cf-ch:${num(r0.h, 6)};transform:translate(calc(var(--cf-cx) * ${num(-W)}px / var(--cf-cw)), calc(var(--cf-cy) * ${num(-H)}px / var(--cf-ch))) scale(calc(${num(W / sw, 6)} / var(--cf-cw)), calc(${num(H / sh, 6)} / var(--cf-ch)))`;
 		}
 		const r = rect ? sampleNormRect(rect, 0) : { x: 0, y: 0, w: 1, h: 1 };
-		const c = cameraTransform(r, sw, sh, this.outWidth, this.outHeight);
+		const c = layerCameraTransform(r, { width: sw, height: sh }, { width: this.outWidth, height: this.outHeight }, p);
 		if (c.scaleX === 1 && c.scaleY === 1 && c.x === 0 && c.y === 0) return '';
 		return `transform:matrix(${num(c.scaleX, 6)}, 0, 0, ${num(c.scaleY, 6)}, ${num(c.x)}, ${num(c.y)})`;
 	}
@@ -1305,23 +1311,44 @@ class Composition {
 	private async sceneContent(timing: SceneTiming): Promise<string> {
 		const scene = timing.scene;
 		const camId = this.ids.id('cam', scene.id);
-		const camStyle = this.cameraStyle(timing, camId);
+		const visibleLayers = scene.layers.filter((layer) => layer.visible && layer.role !== 'guide');
+		const hasParallax = scene.camera !== undefined && visibleLayers.some((layer) => (layer.parallax ?? 1) !== 1);
+		const camStyle = hasParallax ? '' : this.cameraStyle(timing, camId);
 		const sceneSpan: Span = { start: timing.visibleStartMs, end: timing.endMs };
 		const { masks } = this.sceneMeta(scene);
 		let layers = '';
-		for (const layer of scene.layers) {
-			if (!layer.visible || layer.role === 'guide') continue;
+		for (const layer of visibleLayers) {
 			let children = '';
 			for (const node of layer.children) {
 				if (!node.visible || node.type === 'audio' || masks.targets.has(node.id)) continue;
 				children += await this.node(node, { timing, parentSpan: sceneSpan, parentWindow: { start: -Infinity, end: Infinity } });
 			}
 			const opacity = Math.min(1, Math.max(0, layer.opacity));
-			layers += `<div class="cf-layer" data-cf-layer="${html(layer.id)}"${opacity < 1 ? ` style="opacity:${num(opacity)}"` : ''}>${children}</div>`;
+			if (hasParallax) {
+				const layerElId = this.ids.id('layer', layer.id);
+				const layerCamStyle = this.cameraStyle(timing, layerElId, layer.parallax ?? 1);
+				const layerStyle = [opacity < 1 ? `opacity:${num(opacity)}` : '', layerCamStyle].filter(Boolean).join(';');
+				layers += `<div class="cf-layer" id="${layerElId}" data-cf-layer="${html(layer.id)}"${layerStyle ? ` style="${layerStyle}"` : ''}>${children}</div>`;
+			} else {
+				layers += `<div class="cf-layer" data-cf-layer="${html(layer.id)}"${opacity < 1 ? ` style="opacity:${num(opacity)}"` : ''}>${children}</div>`;
+			}
 		}
 		const background = scene.background ?? this.input.doc.background;
 		return `<div class="cf-cam" id="${camId}" style="width:${num(scene.width ?? this.outWidth)}px;height:${num(scene.height ?? this.outHeight)}px${camStyle ? `;${camStyle}` : ''}"><div class="cf-bg" style="background:${cssColor(background)}"></div>${layers}</div>`;
 	}
+}
+
+/** Effective normalised camera rect for a layer with parallax depth `parallax` (matches core `layerCameraTransform`). */
+function parallaxRect(rect: { x: number; y: number; w: number; h: number }, parallax: number): { x: number; y: number; w: number; h: number } {
+	const p = Number.isFinite(parallax) ? Math.max(0, Math.min(MAX_LAYER_PARALLAX, parallax)) : 1;
+	if (p === 1) return rect;
+	const cx = rect.x + rect.w / 2;
+	const cy = rect.y + rect.h / 2;
+	const effW = Math.max(1e-4, 1 + (rect.w - 1) * p);
+	const effH = Math.max(1e-4, 1 + (rect.h - 1) * p);
+	const effCx = 0.5 + (cx - 0.5) * p;
+	const effCy = 0.5 + (cy - 0.5) * p;
+	return { x: effCx - effW / 2, y: effCy - effH / 2, w: effW, h: effH };
 }
 
 /** The direction of a slide: B's top-left starts at `(dx, dy) * (p - 1)` of the frame (core `transitionPixel`). */

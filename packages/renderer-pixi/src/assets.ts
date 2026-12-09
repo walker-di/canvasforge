@@ -9,6 +9,22 @@ export interface AssetError {
 	message: string;
 }
 
+/** Default interactive preview texture clamp side, px. */
+export const DEFAULT_PREVIEW_MAX_TEXTURE_SIDE = 4096;
+
+/** Default intra-scene decoded image texture VRAM budget, bytes (512 MiB). */
+export const DEFAULT_TEXTURE_BYTE_BUDGET = 512 * 1024 * 1024;
+
+/** Tuning options for {@link AssetCache}. */
+export interface AssetCacheOptions {
+	/** Maximum decoded image texture side in px. Default {@link DEFAULT_PREVIEW_MAX_TEXTURE_SIDE}. */
+	maxTextureSide?: number;
+	/** Intra-scene RGBA byte budget for decoded image textures. Default {@link DEFAULT_TEXTURE_BYTE_BUDGET}. */
+	textureByteBudget?: number;
+	/** Called when an image texture is evicted by the byte-budget LRU. */
+	onEvictImage?: (assetId: string) => void;
+}
+
 type Slot<T> = { state: 'pending'; promise: Promise<void> } | { state: 'ready'; value: T } | { state: 'error'; message: string };
 
 function messageOf(error: unknown): string {
@@ -28,9 +44,34 @@ function destroyTexture(texture: Texture): void {
 	texture.destroy(true);
 }
 
-/** Decode raster image bytes into an `ImageBitmap` (browser only). */
-async function decodeBitmap(bytes: Uint8Array, mime: string): Promise<ImageBitmap> {
-	return createImageBitmap(new Blob([new Uint8Array(bytes)], { type: mime }));
+/** Decode raster image bytes into an `ImageBitmap` clamped to `maxSide` px (browser only). */
+async function decodeBitmap(
+	bytes: Uint8Array,
+	mime: string,
+	maxSide: number,
+	declaredWidth?: number,
+	declaredHeight?: number
+): Promise<ImageBitmap> {
+	const blob = new Blob([new Uint8Array(bytes)], { type: mime });
+	if (
+		declaredWidth !== undefined &&
+		declaredHeight !== undefined &&
+		declaredWidth > 0 &&
+		declaredHeight > 0 &&
+		Math.max(declaredWidth, declaredHeight) > maxSide
+	) {
+		const scale = maxSide / Math.max(declaredWidth, declaredHeight);
+		const resizeWidth = Math.max(1, Math.round(declaredWidth * scale));
+		const resizeHeight = Math.max(1, Math.round(declaredHeight * scale));
+		return createImageBitmap(blob, { resizeWidth, resizeHeight, resizeQuality: 'high' });
+	}
+	const bitmap = await createImageBitmap(blob);
+	if (bitmap.width <= maxSide && bitmap.height <= maxSide) return bitmap;
+	const scale = maxSide / Math.max(bitmap.width, bitmap.height);
+	const resizeWidth = Math.max(1, Math.round(bitmap.width * scale));
+	const resizeHeight = Math.max(1, Math.round(bitmap.height * scale));
+	bitmap.close();
+	return createImageBitmap(blob, { resizeWidth, resizeHeight, resizeQuality: 'high' });
 }
 
 /** Rasterise SVG markup at exactly `width` x `height` device px through an `Image` of a blob URL. */
@@ -61,13 +102,54 @@ export class AssetCache {
 	private assets: Readonly<Record<string, AssetRef>> = {};
 	private readonly bytes = new Map<string, Promise<Uint8Array>>();
 	private readonly images = new Map<string, Slot<Texture>>();
+	private readonly imageBytes = new Map<string, number>();
+	private totalImageBytes = 0;
 	private readonly svgs = new Map<string, Slot<string>>();
 	private readonly rasters = new Map<string, { assetId: string; slot: Slot<Texture> }>();
 	private readonly errors = new Map<string, string>();
 	private readonly pending = new Set<Promise<void>>();
 	private generation = 0;
+	private readonly maxTextureSide: number;
+	private readonly textureByteBudget: number;
+	private readonly onEvictImage: ((assetId: string) => void) | undefined;
 
-	constructor(private readonly loader: AssetLoader) {}
+	constructor(
+		private readonly loader: AssetLoader,
+		options: AssetCacheOptions = {}
+	) {
+		this.maxTextureSide = Math.max(1, Math.floor(options.maxTextureSide ?? DEFAULT_PREVIEW_MAX_TEXTURE_SIDE));
+		this.textureByteBudget = Math.max(1, Math.floor(options.textureByteBudget ?? DEFAULT_TEXTURE_BYTE_BUDGET));
+		this.onEvictImage = options.onEvictImage;
+	}
+
+	private dropImageBytes(assetId: string): void {
+		const size = this.imageBytes.get(assetId);
+		if (size !== undefined) {
+			this.totalImageBytes -= size;
+			this.imageBytes.delete(assetId);
+		}
+	}
+
+	private touchImageLru(assetId: string): void {
+		const size = this.imageBytes.get(assetId);
+		if (size === undefined) return;
+		this.imageBytes.delete(assetId);
+		this.imageBytes.set(assetId, size);
+	}
+
+	private enforceByteBudget(protectAssetId: string): void {
+		if (this.totalImageBytes <= this.textureByteBudget) return;
+		for (const [id, size] of [...this.imageBytes]) {
+			if (this.totalImageBytes <= this.textureByteBudget) break;
+			if (id === protectAssetId) continue;
+			const slot = this.images.get(id);
+			if (slot?.state === 'ready') destroyTexture(slot.value);
+			this.images.delete(id);
+			this.imageBytes.delete(id);
+			this.totalImageBytes -= size;
+			this.onEvictImage?.(id);
+		}
+	}
 
 	/**
 	 * Adopt the asset table of a new document and release everything no longer
@@ -90,6 +172,7 @@ export class AssetCache {
 			if (keep(id) && slot.state === 'ready') continue;
 			if (slot.state === 'ready') destroyTexture(slot.value);
 			this.images.delete(id);
+			this.dropImageBytes(id);
 		}
 		for (const [id, slot] of [...this.svgs]) if (!keep(id) || slot.state !== 'ready') this.svgs.delete(id);
 		for (const [key, entry] of [...this.rasters]) {
@@ -149,13 +232,24 @@ export class AssetCache {
 				try {
 					const asset = this.assets[assetId];
 					if (!asset) throw new Error(`unknown asset "${assetId}"`);
-					const bitmap = await decodeBitmap(await this.loadBytes(assetId), asset.mime);
+					const bitmap = await decodeBitmap(
+						await this.loadBytes(assetId),
+						asset.mime,
+						this.maxTextureSide,
+						asset.width,
+						asset.height
+					);
 					if (generation !== this.generation) {
 						bitmap.close();
 						return;
 					}
+					const byteSize = bitmap.width * bitmap.height * 4;
 					const texture = new Texture({ source: new ImageSource({ resource: bitmap }) });
 					this.images.set(assetId, { state: 'ready', value: texture });
+					this.dropImageBytes(assetId);
+					this.imageBytes.set(assetId, byteSize);
+					this.totalImageBytes += byteSize;
+					this.enforceByteBudget(assetId);
 				} catch (error) {
 					if (generation === this.generation) this.images.set(assetId, { state: 'error', message: this.fail(assetId, error) });
 				}
@@ -169,7 +263,11 @@ export class AssetCache {
 	getImage(assetId: string): Texture | 'error' | undefined {
 		const slot = this.images.get(assetId);
 		if (!slot || slot.state === 'pending') return undefined;
-		return slot.state === 'ready' ? slot.value : 'error';
+		if (slot.state === 'ready') {
+			this.touchImageLru(assetId);
+			return slot.value;
+		}
+		return 'error';
 	}
 
 	/** Start (or join) reading and sanitising SVG `assetId`. */
@@ -278,6 +376,7 @@ export class AssetCache {
 			if (keep.has(id) || slot.state !== 'ready') continue;
 			destroyTexture(slot.value);
 			this.images.delete(id);
+			this.dropImageBytes(id);
 			destroyed++;
 		}
 		for (const [key, entry] of [...this.rasters]) {
@@ -306,12 +405,19 @@ export class AssetCache {
 		return count;
 	}
 
+	/** Approximate RGBA VRAM bytes held by decoded image textures right now. */
+	liveImageBytes(): number {
+		return this.totalImageBytes;
+	}
+
 	/** Destroy every texture. The cache must not be used afterwards. */
 	destroy(): void {
 		this.generation++;
 		for (const slot of this.images.values()) if (slot.state === 'ready') destroyTexture(slot.value);
 		for (const entry of this.rasters.values()) if (entry.slot.state === 'ready') destroyTexture(entry.slot.value);
 		this.images.clear();
+		this.imageBytes.clear();
+		this.totalImageBytes = 0;
 		this.rasters.clear();
 		this.svgs.clear();
 		this.bytes.clear();

@@ -1,5 +1,6 @@
 import type { Editor } from '@canvasforge/editor';
 import { isWebMcpSupported, resolveModelContext } from './context.js';
+import { createAiTools } from './tools/ai.js';
 import { createElementTools } from './tools/elements.js';
 import { createExportTools } from './tools/export.js';
 import { createInspectTools } from './tools/inspect.js';
@@ -96,7 +97,8 @@ export function createWebMcpToolset(
 		...createTimelineTools(editor),
 		...createTemplateTools(editor),
 		...createStoryboardTools(editor),
-		...createExportTools(editor, maxSnapshotSide)
+		...createExportTools(editor, maxSnapshotSide),
+		...(editor.ai.available ? createAiTools(editor) : [])
 	];
 
 	const categoryFilter = options.categories ? new Set(options.categories) : null;

@@ -151,7 +151,8 @@ const nodeBase = {
 	filters: z.array(filterSchema).max(MAX_FILTERS).optional(),
 	mask: z.object({ nodeId: id, inverse: z.boolean().optional() }).optional(),
 	clip: z.object({ startMs: ms, durationMs: ms.min(1) }).optional(),
-	effects: z.array(effectSchema).max(8).optional()
+	effects: z.array(effectSchema).max(8).optional(),
+	meta: z.record(z.string(), z.unknown()).optional()
 };
 
 const textStyle = z.object({
@@ -349,6 +350,8 @@ const layerSchema: z.ZodType<Layer> = z.object({
 	locked: z.boolean(),
 	opacity: unit,
 	role: z.enum(['content', 'guide']).optional(),
+	parallax: z.number().min(0).max(4).optional(),
+	meta: z.record(z.string(), z.unknown()).optional(),
 	children: z.array(nodeSchema)
 });
 
@@ -409,7 +412,8 @@ const asset = z.object({
 	width: z.number().positive().optional(),
 	height: z.number().positive().optional(),
 	durationMs: ms.optional(),
-	hasAudio: z.boolean().optional()
+	hasAudio: z.boolean().optional(),
+	meta: z.record(z.string(), z.unknown()).optional()
 });
 
 const audioClip = z.object({
@@ -523,6 +527,11 @@ export function sceneFieldIssues(scene: unknown): ValidationIssue[] {
 export function layerFieldIssues(layer: unknown): ValidationIssue[] {
 	if (typeof layer !== 'object' || layer === null) return [{ path: '', message: 'expected an object' }];
 	return issuesOf(layerSchema.safeParse({ ...layer, children: [] }));
+}
+
+/** Field-level issues of an asset reference (`AssetRef`). Empty when valid. */
+export function assetIssues(value: unknown): ValidationIssue[] {
+	return issuesOf(asset.safeParse(value));
 }
 
 /** The document fields `updateDocument` may change. */

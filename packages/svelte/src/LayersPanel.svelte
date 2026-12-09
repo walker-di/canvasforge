@@ -56,9 +56,22 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		messages?: MessageOverrides;
 		/** Heading level of the panel title (1-6). Default 3. */
 		headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+		/** Optional callback to edit a layer with AI. */
+		onAiEditLayer?: (layerId: string) => void;
+		/** Optional callback to decompose a layer into sub-layers. */
+		onDecomposeLayer?: (layerId: string) => void;
+		/** Optional callback to export a layer as PNG. */
+		onExportLayerPng?: (layerId: string) => void;
 	}
 
-	const { editor: editorProp, messages, headingLevel = 3 }: Props = $props();
+	const {
+		editor: editorProp,
+		messages,
+		headingLevel = 3,
+		onAiEditLayer,
+		onDecomposeLayer,
+		onExportLayerPng
+	}: Props = $props();
 	const contextEditor = untrack(() => editorProp) === undefined ? useEditor() : undefined;
 	const editor = $derived(editorProp ?? contextEditor!);
 
@@ -441,6 +454,22 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		await tick();
 		if (selection[0] !== undefined) current = selection[0];
 	}
+
+	const activeLayer = $derived.by(() => {
+		if (!scene || scene.layers.length === 0) return undefined;
+		const row = rows.find((item) => item.id === current);
+		if (row?.layer) return row.layer;
+		if (row?.layerId) return scene.layers.find((item) => item.id === row.layerId);
+		return scene.layers[scene.layers.length - 1];
+	});
+
+	function setLayerParallax(layerId: string, value: number): void {
+		if (playing || !Number.isFinite(value)) return;
+		const clamped = Math.min(4, Math.max(0, Math.round(value * 100) / 100));
+		run(() => {
+			editor.commands.updateLayer(layerId, { parallax: clamped });
+		});
+	}
 </script>
 
 {#snippet typeIcon(row: LayerTreeRow)}
@@ -552,6 +581,9 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 					<span class="cf-layers__name" aria-hidden="true">{rowName(row)}</span>
 				{/if}
 				{#if row.guide && row.kind === 'layer'}<span class="cf-layers__badge" aria-hidden="true" title={m.guideLayerType}>G</span>{/if}
+				{#if row.kind === 'layer' && row.layer?.parallax !== undefined && row.layer.parallax !== 1}
+					<span class="cf-layers__badge cf-layers__badge--parallax" aria-hidden="true" title="{m.layerParallax}: {row.layer.parallax}">{row.layer.parallax}×</span>
+				{/if}
 				{#if row.masks > 0}<span class="cf-layers__badge" aria-hidden="true" title={formatMessage(m.stateMask, { count: row.masks })}>M</span>{/if}
 				{#if row.maskedBy !== null}<span class="cf-layers__badge cf-layers__badge--masked" aria-hidden="true" title={formatMessage(row.maskInverse ? m.stateMaskedInverse : m.stateMasked, { name: nodeNames.get(row.maskedBy) ?? row.maskedBy })}>◐</span>{/if}
 				<button
@@ -591,6 +623,82 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 			</div>
 		{/each}
 	</div>
+	{#if activeLayer}
+		{@const parallaxVal = activeLayer.parallax ?? 1}
+		<div class="cf-layers__controls" data-cf-layer-controls={activeLayer.id}>
+			<div class="cf-layers__parallax">
+				<label class="cf-layers__parallax-label" for="{uid}-parallax">{m.layerParallax}</label>
+				<input
+					id="{uid}-parallax"
+					class="cf-layers__parallax-range"
+					type="range"
+					min="0"
+					max="4"
+					step="0.1"
+					value={parallaxVal}
+					disabled={playing}
+					data-cf-layer-parallax=""
+					oninput={(event) => setLayerParallax(activeLayer.id, Number((event.currentTarget as HTMLInputElement).value))}
+				/>
+				<input
+					class="cf-layers__parallax-number"
+					type="number"
+					min="0"
+					max="4"
+					step="0.1"
+					aria-label={m.layerParallax}
+					value={parallaxVal}
+					disabled={playing}
+					onchange={(event) => setLayerParallax(activeLayer.id, Number((event.currentTarget as HTMLInputElement).value))}
+				/>
+			</div>
+			<div class="cf-layers__presets" role="group" aria-label={m.layerParallax}>
+				<button
+					type="button"
+					class="cf-layers__preset"
+					class:cf-layers__preset--active={Math.abs(parallaxVal - 0.3) < 0.01}
+					disabled={playing}
+					data-cf-parallax-preset="bg"
+					onclick={() => setLayerParallax(activeLayer.id, 0.3)}>{m.parallaxBgPreset} 0.3</button
+				>
+				<button
+					type="button"
+					class="cf-layers__preset"
+					class:cf-layers__preset--active={Math.abs(parallaxVal - 0.7) < 0.01}
+					disabled={playing}
+					data-cf-parallax-preset="mg"
+					onclick={() => setLayerParallax(activeLayer.id, 0.7)}>{m.parallaxMgPreset} 0.7</button
+				>
+				<button
+					type="button"
+					class="cf-layers__preset"
+					class:cf-layers__preset--active={Math.abs(parallaxVal - 1.1) < 0.01}
+					disabled={playing}
+					data-cf-parallax-preset="fg"
+					onclick={() => setLayerParallax(activeLayer.id, 1.1)}>{m.parallaxFgPreset} 1.1</button
+				>
+			</div>
+			{#if onAiEditLayer || onDecomposeLayer || onExportLayerPng}
+				<div class="cf-layers__actions">
+					{#if onAiEditLayer}
+						<button type="button" class="cf-layers__action" disabled={playing} data-cf-layer-action="ai-edit" onclick={() => onAiEditLayer(activeLayer.id)}>
+							{m.layerAiEdit}
+						</button>
+					{/if}
+					{#if onDecomposeLayer}
+						<button type="button" class="cf-layers__action" disabled={playing} data-cf-layer-action="decompose" onclick={() => onDecomposeLayer(activeLayer.id)}>
+							{m.layerDecompose}
+						</button>
+					{/if}
+					{#if onExportLayerPng}
+						<button type="button" class="cf-layers__action" disabled={playing} data-cf-layer-action="export-png" onclick={() => onExportLayerPng(activeLayer.id)}>
+							{m.layerExportPng}
+						</button>
+					{/if}
+				</div>
+			{/if}
+		</div>
+	{/if}
 	<p id="{uid}-help" class="cf-layers__hidden">{m.layersHelp}</p>
 	<p class="cf-layers__status" role="status">{status}</p>
 </section>
@@ -616,6 +724,65 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		display: flex;
 		flex-wrap: wrap;
 		gap: 4px;
+	}
+
+	.cf-layers__controls {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+		padding-top: 6px;
+		border-top: 1px solid var(--cf-border, #d8dce3);
+	}
+
+	.cf-layers__parallax {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 0.75rem;
+	}
+
+	.cf-layers__parallax-label {
+		color: var(--cf-muted, #575d6b);
+		white-space: nowrap;
+	}
+
+	.cf-layers__parallax-range {
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+
+	.cf-layers__parallax-number {
+		width: 48px;
+		font: inherit;
+		padding: 2px 4px;
+		border: 1px solid var(--cf-border, #d8dce3);
+		border-radius: 4px;
+		background: var(--cf-surface, #ffffff);
+		color: inherit;
+	}
+
+	.cf-layers__presets,
+	.cf-layers__actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+
+	.cf-layers__preset,
+	.cf-layers__action {
+		font: inherit;
+		font-size: 0.75rem;
+		padding: 2px 6px;
+		border: 1px solid var(--cf-border, #d8dce3);
+		border-radius: 4px;
+		background: var(--cf-surface, #ffffff);
+		color: inherit;
+		cursor: pointer;
+	}
+
+	.cf-layers__preset--active {
+		border-color: var(--cf-focus, #1a5fd1);
+		font-weight: 600;
 	}
 
 	.cf-layers__tool {

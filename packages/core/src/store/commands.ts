@@ -1,4 +1,5 @@
 import {
+	assetIssues,
 	audioClipIssues,
 	audioTrackFieldIssues,
 	MAX_FILTERS,
@@ -2030,5 +2031,306 @@ export function removeAudioClip(store: DocumentStore, trackId: string, index: nu
 	if (!Number.isInteger(index) || index < 0 || index >= clips.length) fail('not_found', `audio clip ${index} of track "${trackId}" not found`);
 	store.transact('remove-audio-clip', (draft) => {
 		(draftDoc(draft).audioTracks[trackIndex] as AudioTrack).clips.splice(index, 1);
+	});
+}
+
+// ---------------------------------------------------------------------------
+// Batch assets/layers, asset replacement, node asset swap, and metadata
+
+const REQUIRED_ASSET_KEYS: ReadonlySet<string> = new Set(['kind', 'src', 'mime']);
+
+function sameAssetContent(existing: AssetRef, incoming: AssetRef): boolean {
+	return (
+		existing.kind === incoming.kind &&
+		(existing.sha256 !== undefined && incoming.sha256 !== undefined ? existing.sha256 === incoming.sha256 : existing.src === incoming.src)
+	);
+}
+
+function mergeMetaRecord(
+	current: Record<string, unknown> | undefined,
+	patch: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+	if (patch === undefined) return undefined;
+	const next: Record<string, unknown> = { ...(current ? cloneJson(current) : {}) };
+	for (const [key, value] of Object.entries(patch)) {
+		if (value === undefined) delete next[key];
+		else next[key] = cloneJson(value);
+	}
+	return Object.keys(next).length > 0 ? next : undefined;
+}
+
+/** Input of {@link addAssetsAndLayers}. */
+export interface AddAssetsAndLayersOptions {
+	/** Standalone assets to register (array or id-keyed map). Identical existing assets are reused. */
+	readonly assets?: readonly AssetRef[] | Readonly<Record<string, AssetRef>> | undefined;
+	/** Layers (with optional child nodes) to append or insert into the scene. */
+	readonly layers: readonly Partial<Layer>[];
+	/** Insert position `0..scene.layers.length` (default appends on top). */
+	readonly index?: number | undefined;
+	/** Undo history label (default `'add-assets-and-layers'`). */
+	readonly label?: string | undefined;
+}
+
+/** Return value of {@link addAssetsAndLayers}. */
+export interface AddAssetsAndLayersResult {
+	/** Asset ids registered or reused in this transaction. */
+	assetIds: string[];
+	/** Layer ids inserted into the scene, in order. */
+	layerIds: string[];
+}
+
+/**
+ * Atomically register `assets` and insert `layers` into `sceneId` in ONE
+ * undoable transaction (e.g. AI layer decomposition or decomposed SVG import).
+ *
+ * Existing assets with the same id are reused when their content matches
+ * (`kind` + `sha256`, or `src` when either lacks a hash) and refused otherwise.
+ * All layers and descendant nodes are validated against the schema before
+ * mutating state.
+ *
+ * @throws CommandError `not_found` (scene missing) or `invalid` (duplicate id,
+ * conflicting asset content, schema issues, or out-of-range index).
+ */
+export function addAssetsAndLayers(
+	store: DocumentStore,
+	sceneId: string,
+	options: AddAssetsAndLayersOptions
+): AddAssetsAndLayersResult {
+	const doc = store.get();
+	const { scene, index: sceneIndex } = requireScene(doc, sceneId);
+	const at = options.index ?? scene.layers.length;
+	checkIndex(at, scene.layers.length, 'layer index');
+
+	const rawAssets: AssetRef[] = options.assets
+		? Array.isArray(options.assets)
+			? [...options.assets]
+			: Object.values(options.assets)
+		: [];
+
+	const stagedAssets = new Map<string, AssetRef>();
+	const assetIds: string[] = [];
+	for (const rawAsset of rawAssets) {
+		const assetValue = cloneJson(rawAsset);
+		checkIssues(assetIssues(assetValue), `asset "${assetValue.id}"`);
+		const existing = stagedAssets.get(assetValue.id) ?? (Object.hasOwn(doc.assets, assetValue.id) ? doc.assets[assetValue.id] : undefined);
+		if (existing !== undefined) {
+			if (!sameAssetContent(existing, assetValue)) {
+				fail('invalid', `asset id "${assetValue.id}" is already used by other content`);
+			}
+		} else {
+			stagedAssets.set(assetValue.id, assetValue);
+		}
+		assetIds.push(assetValue.id);
+	}
+
+	const used = collectIds(doc);
+	const preparedLayers: Layer[] = [];
+	const layerIds: string[] = [];
+	for (let i = 0; i < options.layers.length; i++) {
+		const input = stripUndefined(cloneJson(options.layers[i]!));
+		let id: string;
+		if (input.id !== undefined) {
+			claim(used, input.id, 'layer');
+			id = input.id;
+		} else {
+			id = freshId(used, 'l');
+		}
+		if (input.children !== undefined) claimNodes(used, input.children, 1);
+		const value: Layer = { ...defaultLayer(id, `Layer ${scene.layers.length + i + 1}`), ...input, id };
+		checkIssues(layerFieldIssues(value), `layer "${id}"`);
+		for (const child of value.children) checkIssues(nodeIssues(child), `node "${child.id}"`);
+		preparedLayers.push(value);
+		layerIds.push(id);
+	}
+
+	store.transact(options.label ?? 'add-assets-and-layers', (draft) => {
+		const root = draftDoc(draft);
+		for (const [assetId, assetValue] of stagedAssets) {
+			root.assets[assetId] = assetValue;
+		}
+		root.scenes[sceneIndex]!.layers.splice(at, 0, ...preparedLayers);
+	});
+
+	return { assetIds, layerIds };
+}
+
+/**
+ * Atomically shallow-merge `patch` into an existing asset (`undefined` removes
+ * optional keys). Label `label ?? 'replace-asset'`.
+ *
+ * @throws CommandError `not_found` (asset missing) or `invalid` (patch touches
+ * `id`, deletes a required field, or fails schema validation).
+ */
+export function replaceAsset(
+	store: DocumentStore,
+	assetId: string,
+	patch: Partial<Omit<AssetRef, 'id'>>,
+	label?: string
+): void {
+	const doc = store.get();
+	if (!Object.hasOwn(doc.assets, assetId)) fail('not_found', `asset "${assetId}" not found`);
+	const current = doc.assets[assetId]!;
+	checkPatch(patch, ['id'], REQUIRED_ASSET_KEYS, 'asset field');
+	const next = merged(current, patch);
+	checkIssues(assetIssues(next), `asset "${assetId}"`);
+	store.transact(label ?? 'replace-asset', (draft) => {
+		assignShallow(draftDoc(draft).assets[assetId] as unknown as AnyRecord, cloneJson(patch));
+	});
+}
+
+/** Input of {@link swapNodeAsset}. */
+export interface SwapNodeAssetOptions {
+	/** Replacement asset to register (or reuse if identical) and bind to the node. */
+	readonly newAsset: AssetRef;
+	/** Optional metadata shallow-merged into `node.meta` (`undefined` values delete keys). */
+	readonly meta?: Record<string, unknown> | undefined;
+	/** Undo history label (default `'swap-node-asset'`). */
+	readonly label?: string | undefined;
+}
+
+/**
+ * Atomically register `newAsset` and swap a node's asset reference in place
+ * while preserving its transform, crop, filters, masks, and animations.
+ * Optionally shallow-merges `meta` into `node.meta`.
+ *
+ * Supports `image`, `svg`, `video`, `audio`, and asset-backed `model3d` nodes.
+ * Label `options.label ?? 'swap-node-asset'`.
+ *
+ * @returns The new asset id.
+ * @throws CommandError `not_found` (scene or node missing in that scene) or
+ * `invalid` (node does not hold an asset of `newAsset.kind`, conflicting asset
+ * id, or schema issues).
+ */
+export function swapNodeAsset(
+	store: DocumentStore,
+	sceneId: string,
+	nodeId: string,
+	options: SwapNodeAssetOptions
+): string {
+	const doc = store.get();
+	const { index: sceneIndex } = requireScene(doc, sceneId);
+	const location = requireNode(doc, nodeId);
+	if (location.sceneIndex !== sceneIndex) fail('not_found', `node "${nodeId}" not found in scene "${sceneId}"`);
+	const node = location.node;
+
+	const expectedKind =
+		node.type === 'image' || node.type === 'svg' || node.type === 'video' || node.type === 'audio'
+			? node.type
+			: node.type === 'model3d' && node.source.kind === 'asset'
+				? 'model3d'
+				: null;
+	if (expectedKind === null) {
+		fail('invalid', `node "${nodeId}" of type "${node.type}" does not reference an asset`);
+	}
+
+	const assetValue = cloneJson(options.newAsset);
+	checkIssues(assetIssues(assetValue), `asset "${assetValue.id}"`);
+	if (assetValue.kind !== expectedKind) {
+		fail('invalid', `swapNodeAsset expected a "${expectedKind}" asset for node "${nodeId}", got "${assetValue.kind}"`);
+	}
+
+	const existing = Object.hasOwn(doc.assets, assetValue.id) ? doc.assets[assetValue.id] : undefined;
+	if (existing !== undefined && !sameAssetContent(existing, assetValue)) {
+		fail('invalid', `asset id "${assetValue.id}" is already used by other content`);
+	}
+
+	if (options.meta !== undefined && !isPlainObject(options.meta)) {
+		fail('invalid', 'node meta must be a plain object');
+	}
+	const nextMeta = options.meta !== undefined ? mergeMetaRecord(node.meta, options.meta) : undefined;
+
+	store.transact(options.label ?? 'swap-node-asset', (draft) => {
+		const root = draftDoc(draft);
+		if (existing === undefined) root.assets[assetValue.id] = assetValue;
+		const draftNode = getAt(root, location.path) as Node;
+		if (draftNode.type === 'model3d' && draftNode.source.kind === 'asset') {
+			draftNode.source.assetId = assetValue.id;
+		} else if (draftNode.type === 'image' || draftNode.type === 'svg' || draftNode.type === 'video' || draftNode.type === 'audio') {
+			draftNode.assetId = assetValue.id;
+		}
+		if (options.meta !== undefined) {
+			if (nextMeta === undefined) delete draftNode.meta;
+			else draftNode.meta = nextMeta;
+		}
+	});
+
+	return assetValue.id;
+}
+
+/**
+ * Atomically shallow-merge `meta` into `layer.meta` (`undefined` clears
+ * `layer.meta`; key values of `undefined` remove those keys).
+ * Label `label ?? 'update-layer-meta'`.
+ *
+ * @throws CommandError `not_found` (scene or layer missing in that scene) or
+ * `invalid` (`meta` is not a plain object or `undefined`).
+ */
+export function updateLayerMeta(
+	store: DocumentStore,
+	sceneId: string,
+	layerId: string,
+	meta: Record<string, unknown> | undefined,
+	label?: string
+): void {
+	const doc = store.get();
+	const { index: sceneIndex } = requireScene(doc, sceneId);
+	const found = requireLayer(doc, layerId);
+	if (found.sceneIndex !== sceneIndex) fail('not_found', `layer "${layerId}" not found in scene "${sceneId}"`);
+	if (meta !== undefined && !isPlainObject(meta)) fail('invalid', 'layer meta must be a plain object or undefined');
+	const nextMeta = mergeMetaRecord(found.layer.meta, meta);
+	store.transact(label ?? 'update-layer-meta', (draft) => {
+		const target = draftDoc(draft).scenes[found.sceneIndex]!.layers[found.index]!;
+		if (nextMeta === undefined) delete target.meta;
+		else target.meta = nextMeta;
+	});
+}
+
+/**
+ * Atomically shallow-merge `meta` into `node.meta` (`undefined` clears
+ * `node.meta`; key values of `undefined` remove those keys).
+ * Label `label ?? 'update-node-meta'`.
+ *
+ * @throws CommandError `not_found` (scene or node missing in that scene) or
+ * `invalid` (`meta` is not a plain object or `undefined`).
+ */
+export function updateNodeMeta(
+	store: DocumentStore,
+	sceneId: string,
+	nodeId: string,
+	meta: Record<string, unknown> | undefined,
+	label?: string
+): void {
+	const doc = store.get();
+	const { index: sceneIndex } = requireScene(doc, sceneId);
+	const location = requireNode(doc, nodeId);
+	if (location.sceneIndex !== sceneIndex) fail('not_found', `node "${nodeId}" not found in scene "${sceneId}"`);
+	if (meta !== undefined && !isPlainObject(meta)) fail('invalid', 'node meta must be a plain object or undefined');
+	const nextMeta = mergeMetaRecord(location.node.meta, meta);
+	store.transact(label ?? 'update-node-meta', (draft) => {
+		const target = getAt(draftDoc(draft), location.path) as Node;
+		if (nextMeta === undefined) delete target.meta;
+		else target.meta = nextMeta;
+	});
+}
+
+/**
+ * Atomically shallow-merge `patch` into `document.meta` (`undefined` clears
+ * `document.meta`; key values of `undefined` remove those keys).
+ * Label `label ?? 'update-document-meta'`.
+ *
+ * @throws CommandError `invalid` (`patch` is not a plain object or `undefined`).
+ */
+export function updateDocumentMeta(
+	store: DocumentStore,
+	patch: Record<string, unknown> | undefined,
+	label?: string
+): void {
+	const doc = store.get();
+	if (patch !== undefined && !isPlainObject(patch)) fail('invalid', 'document meta patch must be a plain object or undefined');
+	const nextMeta = mergeMetaRecord(doc.meta, patch);
+	store.transact(label ?? 'update-document-meta', (draft) => {
+		const root = draftDoc(draft);
+		if (nextMeta === undefined) delete root.meta;
+		else root.meta = nextMeta;
 	});
 }

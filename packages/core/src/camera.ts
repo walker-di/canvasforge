@@ -1,4 +1,5 @@
 import { isAnimated, sampleNormRect } from './animate.js';
+import { cameraTransform } from './scene/shapes.js';
 import { FULL_NORM_RECT } from './time.js';
 import type { Animatable, CameraMoveType, Easing, Keyframe, Ms, NormRect, Scene } from './types.js';
 
@@ -20,6 +21,9 @@ import type { Animatable, CameraMoveType, Easing, Keyframe, Ms, NormRect, Scene 
 
 /** Smallest camera width or height the editing commands accept (5 % of the scene side, a 20x zoom). */
 export const MIN_CAMERA_SIZE = 0.05;
+
+/** Largest parallax factor accepted by {@link layerCameraTransform} and the document schema. */
+export const MAX_LAYER_PARALLAX = 4;
 
 /** Tolerance of the bounds checks, so rects computed in floating point (0.1 + 0.8) are accepted. */
 export const CAMERA_EPSILON = 1e-9;
@@ -282,4 +286,55 @@ export function planCameraDrag(start: NormRect, handle: CameraHandle, dx: number
 	const x = fromCentre ? anchorX - w / 2 : west ? anchorX - w : anchorX;
 	const y = fromCentre ? anchorY - h / 2 : north ? anchorY - h : anchorY;
 	return clampCameraRect({ x, y, w, h });
+}
+
+/**
+ * Per-layer camera transform with parallax depth scaling and optional preview
+ * offset. Shared by `renderer-pixi`, `exporter-svg`, and `exporter-hyperframes`
+ * so live rendering and exports produce identical parallax framing.
+ *
+ * Relative to the neutral full-frame camera `{ x: 0, y: 0, w: 1, h: 1 }`:
+ * - Camera pan `(cx - 0.5, cy - 0.5)` and zoom `(w - 1, h - 1)` are scaled by
+ *   `parallax` (default `1`, clamped to `0..MAX_LAYER_PARALLAX` if finite, else `1`).
+ * - `previewOffset` (`{ x, y }` in normalised scene units, default `0`) is
+ *   added to the panned centre scaled by `parallax`, enabling interactive
+ *   parallax preview / sway without mutating the document.
+ * - When `parallax === 1` and `previewOffset` is absent or `{ x: 0, y: 0 }`,
+ *   this returns the exact same transform as {@link cameraTransform}.
+ *
+ * Effective `w` and `h` are floored at `1e-4` so `parallax > 1` with deep zoom
+ * never divides by zero or inverts the frame.
+ */
+export function layerCameraTransform(
+	rect: NormRect,
+	sceneSize: { readonly width: number; readonly height: number },
+	outSize: { readonly width: number; readonly height: number },
+	parallax = 1,
+	previewOffset?: { readonly x: number; readonly y: number }
+): { scaleX: number; scaleY: number; x: number; y: number } {
+	const p = Number.isFinite(parallax) ? Math.max(0, Math.min(MAX_LAYER_PARALLAX, parallax)) : 1;
+	const ox = previewOffset && Number.isFinite(previewOffset.x) ? previewOffset.x : 0;
+	const oy = previewOffset && Number.isFinite(previewOffset.y) ? previewOffset.y : 0;
+	if (p === 1 && ox === 0 && oy === 0) {
+		return cameraTransform(rect, sceneSize.width, sceneSize.height, outSize.width, outSize.height);
+	}
+	const cx = rect.x + rect.w / 2;
+	const cy = rect.y + rect.h / 2;
+	const effW = Math.max(1e-4, 1 + (rect.w - 1) * p);
+	const effH = Math.max(1e-4, 1 + (rect.h - 1) * p);
+	const effCx = 0.5 + (cx - 0.5 + ox) * p;
+	const effCy = 0.5 + (cy - 0.5 + oy) * p;
+	const t = cameraTransform(
+		{
+			x: effCx - effW / 2,
+			y: effCy - effH / 2,
+			w: effW,
+			h: effH
+		},
+		sceneSize.width,
+		sceneSize.height,
+		outSize.width,
+		outSize.height
+	);
+	return { scaleX: t.scaleX, scaleY: t.scaleY, x: t.x + 0, y: t.y + 0 };
 }
