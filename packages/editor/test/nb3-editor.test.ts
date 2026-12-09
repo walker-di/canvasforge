@@ -1,3 +1,4 @@
+import { createNanoBanana3Provider, type ImageGenerationProvider } from '@canvasforge/ai';
 import type { AssetRef, CFDocument } from '@canvasforge/core';
 import type { Renderer, RendererOptions } from '@canvasforge/renderer-pixi';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -174,29 +175,31 @@ describe('Phase 1C editor features (external assets, SVG decompose, AI, parallax
 		const mockProvider: EditorAiProvider = {
 			generate: vi.fn(async () => ({
 				interactionId: 'int_1',
-				asset: {
-					bytes: TINY_PNG_BYTES,
-					mime: 'image/png',
-					width: 1024,
-					height: 1024,
-					meta: { ai: { model: 'gemini-nano-banana-3', prompt: 'cyberpunk city', resolution: '2K' } }
-				}
+				assets: [
+					{
+						bytes: TINY_PNG_BYTES,
+						mimeType: 'image/png',
+						width: 1024,
+						height: 1024,
+						provenance: { provider: 'nano-banana-3', model: 'gemini-nano-banana-3', operation: 'generate', prompt: 'cyberpunk city', resolution: '2K' }
+					}
+				]
 			})),
 			edit: vi.fn(async () => ({
 				interactionId: 'int_2',
-				asset: { bytes: TINY_PNG_BYTES, mime: 'image/png', width: 1024, height: 1024 }
+				assets: [{ bytes: TINY_PNG_BYTES, mimeType: 'image/png', width: 1024, height: 1024 }]
 			})),
 			decomposeLayers: vi.fn(async () => ({
 				interactionId: 'int_3',
-				layers: [
-					{ bytes: TINY_PNG_BYTES, mime: 'image/png', width: 1024, height: 1024, label: 'BG' },
-					{ bytes: TINY_PNG_BYTES, mime: 'image/png', width: 1024, height: 1024, label: 'MG' },
-					{ bytes: TINY_PNG_BYTES, mime: 'image/png', width: 1024, height: 1024, label: 'FG' }
+				assets: [
+					{ bytes: TINY_PNG_BYTES, mimeType: 'image/png', width: 1024, height: 1024, label: 'BG' },
+					{ bytes: TINY_PNG_BYTES, mimeType: 'image/png', width: 1024, height: 1024, label: 'MG' },
+					{ bytes: TINY_PNG_BYTES, mimeType: 'image/png', width: 1024, height: 1024, label: 'FG' }
 				]
 			})),
 			upscale: vi.fn(async () => ({
 				interactionId: 'int_4',
-				asset: { bytes: TINY_PNG_BYTES, mime: 'image/png', width: 4096, height: 4096 }
+				assets: [{ bytes: TINY_PNG_BYTES, mimeType: 'image/png', width: 4096, height: 4096 }]
 			}))
 		};
 		const loader = vi.fn(async () => mockProvider);
@@ -218,6 +221,7 @@ describe('Phase 1C editor features (external assets, SVG decompose, AI, parallax
 		const gen = await editor.ai.generate({ prompt: 'cyberpunk city', resolution: '2K' });
 		expect(loader).toHaveBeenCalledTimes(1);
 		expect(gen.interactionId).toBe('int_1');
+		expect(gen.asset.meta?.ai).toMatchObject({ model: 'gemini-nano-banana-3', resolution: '2K' });
 		expect(editor.ai.getSession().interactionId).toBe('int_1');
 		expect(editor.ai.getSession().turns).toHaveLength(1);
 
@@ -233,5 +237,50 @@ describe('Phase 1C editor features (external assets, SVG decompose, AI, parallax
 		editor.ai.resetSession();
 		expect(editor.ai.getSession().interactionId).toBeNull();
 		expect(editor.ai.getSession().turns).toHaveLength(0);
+	});
+
+	it('accepts createNanoBanana3Provider directly with zero adapter (compile-time + runtime parity)', async () => {
+		const fake = makeFakeRenderer();
+		const b64Png = Buffer.from(TINY_PNG_BYTES).toString('base64');
+		const mockFetch: typeof fetch = vi.fn(async () => {
+			return new Response(
+				JSON.stringify({
+					id: 'inter_nb3_direct',
+					outputs: [{ type: 'image', mime_type: 'image/png', data: b64Png }]
+				}),
+				{ status: 200, headers: { 'Content-Type': 'application/json' } }
+			);
+		}) as unknown as typeof fetch;
+
+		// Compile-time check: ImageGenerationProvider is directly assignable to EditorAiProvider without cast/adapter.
+		const nb3Provider: ImageGenerationProvider = createNanoBanana3Provider({
+			transport: 'direct',
+			apiKey: 'test-key',
+			fetch: mockFetch
+		});
+		const assignableCheck: EditorAiProvider = nb3Provider;
+
+		const editor = await createEditor({
+			document: makeDoc(),
+			assets: createMemoryAssetLoader({}),
+			renderer: fake.factory,
+			ai: assignableCheck,
+			audio: false,
+			media: false,
+			model3d: false
+		});
+		editors.push(editor);
+
+		const generated = await editor.ai.generate({ prompt: 'sunrise over mt fuji', aspectRatio: '16:9', resolution: '1K' });
+		expect(generated.interactionId).toBe('inter_nb3_direct');
+		expect(generated.asset.mime).toBe('image/png');
+		expect(generated.asset.meta?.ai).toMatchObject({ provider: 'nano-banana-3', model: 'gemini-nano-banana-3' });
+
+		const edited = await editor.ai.edit({ nodeId: generated.nodeId, prompt: 'add cherry blossoms' });
+		expect(edited.nodeId).toBe(generated.nodeId);
+
+		const upscaled = await editor.ai.upscale({ nodeId: generated.nodeId, targetResolution: '2K' });
+		expect(upscaled.nodeId).toBe(generated.nodeId);
+		expect(mockFetch).toHaveBeenCalledTimes(3);
 	});
 });

@@ -4280,41 +4280,91 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 	async function readNodeOrSceneBytes(
 		nodeId: string | undefined,
 		sceneId: string | undefined
-	): Promise<{ bytes: Uint8Array; mime: string; sceneId: string }> {
+	): Promise<{ bytes: Uint8Array; mimeType: string; width: number; height: number; sceneId: string }> {
 		const latest = store.get();
 		if (nodeId !== undefined) {
 			const found = findNode(latest, nodeId);
 			if (!found) throw new CommandError('not_found', `node "${nodeId}" not found`);
 			const scene = latest.scenes[found.sceneIndex] as Scene;
+			const fallbackSize = sceneSize(latest, scene);
 			if (found.node.type === 'image' && typeof found.node.assetId === 'string') {
 				const asset = latest.assets[found.node.assetId];
 				if (asset) {
 					const bytes = await assets.loadBytes(asset);
-					return { bytes, mime: asset.mime, sceneId: scene.id };
+					return {
+						bytes,
+						mimeType: asset.mime,
+						width: asset.width ?? Math.round(found.node.width),
+						height: asset.height ?? Math.round(found.node.height),
+						sceneId: scene.id
+					};
 				}
 			}
 			const blob = await exporter.nodePng(nodeId);
-			return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: 'image/png', sceneId: scene.id };
+			return {
+				bytes: new Uint8Array(await blob.arrayBuffer()),
+				mimeType: 'image/png',
+				width: fallbackSize.width,
+				height: fallbackSize.height,
+				sceneId: scene.id
+			};
 		}
 		const targetSceneId = sceneId ?? activeSceneId;
+		const scene = latest.scenes[requireSceneIndex(latest, targetSceneId)] as Scene;
+		const size = sceneSize(latest, scene);
 		const blob = await exporter.png({ sceneId: targetSceneId, format: 'png' });
-		return { bytes: new Uint8Array(await blob.arrayBuffer()), mime: 'image/png', sceneId: targetSceneId };
+		return {
+			bytes: new Uint8Array(await blob.arrayBuffer()),
+			mimeType: 'image/png',
+			width: size.width,
+			height: size.height,
+			sceneId: targetSceneId
+		};
+	}
+
+	function firstGeneratedAsset(
+		result: { readonly assets: readonly { readonly bytes: Uint8Array; readonly mimeType: string; readonly width?: number | undefined; readonly height?: number | undefined; readonly label?: string | undefined; readonly provenance?: Readonly<Record<string, unknown>> | undefined }[] },
+		op: string
+	) {
+		const first = result.assets[0];
+		if (!first) throw new Error(`editor.ai.${op}: provider returned no assets`);
+		return first;
+	}
+
+	function provenanceMeta(provenance: Readonly<Record<string, unknown>> | undefined): Readonly<Record<string, unknown>> | undefined {
+		return provenance ? { ai: provenance } : undefined;
 	}
 
 	const aiApi: EditorAiController = {
 		available: options.ai !== undefined,
 		async generate(opts: EditorAiGenerateOptions): Promise<EditorAiNodeOutcome> {
 			const provider = await ensureAiProvider();
-			const result = await provider.generate({ ...opts });
+			const result = await provider.generate({
+				prompt: opts.prompt,
+				...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
+				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
+				...(opts.background !== undefined ? { background: opts.background } : {}),
+				...(opts.mimeType !== undefined ? { mimeType: opts.mimeType } : {}),
+				...(opts.thinkingLevel !== undefined ? { thinkingLevel: opts.thinkingLevel } : {}),
+				...(opts.references !== undefined ? { references: opts.references } : {}),
+				...(opts.palette !== undefined ? { palette: opts.palette } : {}),
+				...(opts.grounding !== undefined ? { grounding: opts.grounding } : {}),
+				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+				...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {})
+			});
 			assertAlive();
-			const meta = result.asset.meta ?? result.meta;
+			const generated = firstGeneratedAsset(result, 'generate');
+			const latest = store.get();
+			const targetSceneId = opts.sceneId ?? activeSceneId;
+			const size = sceneSize(latest, latest.scenes[requireSceneIndex(latest, targetSceneId)] as Scene);
+			const meta = provenanceMeta(generated.provenance);
 			const asset = await buildImageAssetRef(
-				result.asset.bytes,
-				result.asset.mime,
-				result.asset.width,
-				result.asset.height,
+				generated.bytes,
+				generated.mimeType,
+				generated.width ?? size.width,
+				generated.height ?? size.height,
 				opts.storage ?? 'external',
-				opts.name,
+				opts.name ?? generated.label,
 				meta
 			);
 			const inserted = insertAssetImage(asset, {
@@ -4335,23 +4385,52 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		},
 		async edit(opts: EditorAiEditOptions): Promise<EditorAiNodeOutcome> {
 			const provider = await ensureAiProvider();
-			const base = opts.baseImage
-				? { bytes: opts.baseImage.bytes, mime: opts.baseImage.mime, sceneId: opts.sceneId ?? activeSceneId }
+			const base = opts.image
+				? {
+						bytes: opts.image.bytes ?? new Uint8Array(),
+						mimeType: opts.image.mimeType,
+						width: opts.image.width,
+						height: opts.image.height,
+						uri: opts.image.uri,
+						base64: opts.image.base64,
+						sceneId: opts.sceneId ?? activeSceneId
+					}
 				: await readNodeOrSceneBytes(opts.nodeId, opts.sceneId);
 			const result = await provider.edit({
-				...opts,
-				baseImage: { bytes: base.bytes, mime: base.mime },
-				previousInteractionId: opts.previousInteractionId ?? aiInteractionId ?? undefined
+				image: {
+					...(base.bytes.length > 0 ? { bytes: base.bytes } : {}),
+					...('uri' in base && base.uri !== undefined ? { uri: base.uri } : {}),
+					...('base64' in base && base.base64 !== undefined ? { base64: base.base64 } : {}),
+					mimeType: base.mimeType,
+					...(base.width !== undefined ? { width: base.width } : {}),
+					...(base.height !== undefined ? { height: base.height } : {})
+				},
+				prompt: opts.prompt,
+				...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
+				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
+				...(opts.background !== undefined ? { background: opts.background } : {}),
+				...(opts.mimeType !== undefined ? { mimeType: opts.mimeType } : {}),
+				...(opts.thinkingLevel !== undefined ? { thinkingLevel: opts.thinkingLevel } : {}),
+				...(opts.previousInteractionId !== undefined
+					? { previousInteractionId: opts.previousInteractionId }
+					: aiInteractionId !== null
+						? { previousInteractionId: aiInteractionId }
+						: {}),
+				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+				...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {})
 			});
 			assertAlive();
-			const meta = result.asset.meta ?? result.meta;
+			const generated = firstGeneratedAsset(result, 'edit');
+			const latest = store.get();
+			const size = sceneSize(latest, latest.scenes[requireSceneIndex(latest, base.sceneId)] as Scene);
+			const meta = provenanceMeta(generated.provenance);
 			const asset = await buildImageAssetRef(
-				result.asset.bytes,
-				result.asset.mime,
-				result.asset.width,
-				result.asset.height,
+				generated.bytes,
+				generated.mimeType,
+				generated.width ?? base.width ?? size.width,
+				generated.height ?? base.height ?? size.height,
 				opts.storage ?? 'external',
-				undefined,
+				generated.label,
 				meta
 			);
 			recordAiTurn('edit', opts.prompt, result.interactionId);
@@ -4385,26 +4464,46 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			const latest = store.get();
 			const sceneId = opts.sceneId ?? activeSceneId;
 			const scene = latest.scenes[requireSceneIndex(latest, sceneId)] as Scene;
+			const size = sceneSize(latest, scene);
 			const layerIndex = scene.layers.findIndex((item) => item.id === opts.layerId);
 			if (layerIndex < 0) throw new CommandError('not_found', `layer "${opts.layerId}" not found in scene "${sceneId}"`);
 			const layer = scene.layers[layerIndex] as Layer;
 			const layerBlob = await exporter.layerPng(opts.layerId, { sceneId, includeBackground: layerIndex === 0 });
 			const layerBytes = new Uint8Array(await layerBlob.arrayBuffer());
-			const call = provider.editLayer ?? provider.edit;
-			const result = await call.call(provider, {
-				...opts,
-				layerIndex,
-				background: layerIndex === 0 ? 'opaque' : 'transparent',
-				baseImage: { bytes: layerBytes, mime: 'image/png' },
-				previousInteractionId: opts.previousInteractionId ?? aiInteractionId ?? undefined
-			});
+			const prevId = opts.previousInteractionId ?? aiInteractionId ?? undefined;
+			const result = provider.editLayer
+				? await provider.editLayer({
+						layerImage: { bytes: layerBytes, mimeType: 'image/png', width: size.width, height: size.height, label: layer.name },
+						layerIndex,
+						layerName: layer.name,
+						prompt: opts.prompt,
+						...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
+						...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
+						...(opts.mimeType !== undefined ? { mimeType: opts.mimeType } : {}),
+						...(opts.thinkingLevel !== undefined ? { thinkingLevel: opts.thinkingLevel } : {}),
+						...(prevId !== undefined ? { previousInteractionId: prevId } : {}),
+						...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+						...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {})
+					})
+				: await provider.edit({
+						image: { bytes: layerBytes, mimeType: 'image/png', width: size.width, height: size.height, label: layer.name },
+						prompt: opts.prompt,
+						background: layerIndex === 0 ? 'opaque' : 'transparent',
+						...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
+						...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
+						...(opts.thinkingLevel !== undefined ? { thinkingLevel: opts.thinkingLevel } : {}),
+						...(prevId !== undefined ? { previousInteractionId: prevId } : {}),
+						...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+						...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {})
+					});
 			assertAlive();
-			const meta = result.asset.meta ?? result.meta;
+			const generated = firstGeneratedAsset(result, 'editLayer');
+			const meta = provenanceMeta(generated.provenance);
 			const asset = await buildImageAssetRef(
-				result.asset.bytes,
-				result.asset.mime,
-				result.asset.width,
-				result.asset.height,
+				generated.bytes,
+				generated.mimeType,
+				generated.width ?? size.width,
+				generated.height ?? size.height,
 				opts.storage ?? 'external',
 				layer.name,
 				meta
@@ -4438,23 +4537,35 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				throw Object.assign(new Error('editor.ai.decomposeLayers: provider does not support decomposeLayers'), { code: 'unsupported' });
 			}
 			const sceneId = opts.sceneId ?? activeSceneId;
-			let sourceBytes: Uint8Array;
-			let sourceMime: string;
-			if (opts.sourceImage) {
-				sourceBytes = opts.sourceImage.bytes;
-				sourceMime = opts.sourceImage.mime;
+			const latestBefore = store.get();
+			const sceneBefore = latestBefore.scenes[requireSceneIndex(latestBefore, sceneId)] as Scene;
+			const sizeBefore = sceneSize(latestBefore, sceneBefore);
+			let imageInput: { bytes?: Uint8Array; base64?: string; uri?: string; mimeType: string; width?: number; height?: number };
+			if (opts.image) {
+				imageInput = {
+					...(opts.image.bytes !== undefined ? { bytes: opts.image.bytes } : {}),
+					...(opts.image.base64 !== undefined ? { base64: opts.image.base64 } : {}),
+					...(opts.image.uri !== undefined ? { uri: opts.image.uri } : {}),
+					mimeType: opts.image.mimeType,
+					...(opts.image.width !== undefined ? { width: opts.image.width } : {}),
+					...(opts.image.height !== undefined ? { height: opts.image.height } : {})
+				};
 			} else if (opts.layerId !== undefined) {
 				const blob = await exporter.layerPng(opts.layerId, { sceneId });
-				sourceBytes = new Uint8Array(await blob.arrayBuffer());
-				sourceMime = 'image/png';
+				imageInput = { bytes: new Uint8Array(await blob.arrayBuffer()), mimeType: 'image/png', width: sizeBefore.width, height: sizeBefore.height };
 			} else {
 				const base = await readNodeOrSceneBytes(opts.nodeId, sceneId);
-				sourceBytes = base.bytes;
-				sourceMime = base.mime;
+				imageInput = { bytes: base.bytes, mimeType: base.mimeType, width: base.width, height: base.height };
 			}
 			const result = await provider.decomposeLayers({
-				...opts,
-				baseImage: { bytes: sourceBytes, mime: sourceMime }
+				image: imageInput,
+				...(opts.preset !== undefined ? { preset: opts.preset } : {}),
+				...(opts.layerNames !== undefined ? { layerNames: opts.layerNames } : {}),
+				...(opts.prompt !== undefined ? { prompt: opts.prompt } : {}),
+				...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
+				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
+				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+				...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {})
 			});
 			assertAlive();
 			const latest = store.get();
@@ -4464,18 +4575,19 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			const newAssets: AssetRef[] = [];
 			const newLayers: Layer[] = [];
 			const nodeIds: string[] = [];
-			for (let i = 0; i < result.layers.length; i++) {
-				const item = result.layers[i]!;
+			for (let i = 0; i < result.assets.length; i++) {
+				const item = result.assets[i]!;
 				const label = item.label ?? (preset === 'parallax-3' ? PARALLAX_3_LABELS[i] : undefined) ?? `Layer ${i + 1}`;
-				const parallax = item.parallax ?? (preset === 'parallax-3' ? PARALLAX_3_DEPTHS[i] ?? 1 : 1);
+				const parallax = preset === 'parallax-3' ? (PARALLAX_3_DEPTHS[i] ?? 1) : 1;
+				const meta = provenanceMeta(item.provenance);
 				const asset = await buildImageAssetRef(
 					item.bytes,
-					item.mime,
-					item.width,
-					item.height,
+					item.mimeType,
+					item.width ?? size.width,
+					item.height ?? size.height,
 					opts.storage ?? 'external',
 					label,
-					item.meta ?? result.meta
+					meta
 				);
 				newAssets.push(asset);
 				const nodeId = createId('n');
@@ -4487,7 +4599,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 					locked: false,
 					opacity: 1,
 					parallax,
-					...(item.meta ? { meta: { ...item.meta } } : {}),
+					...(meta ? { meta: { ...meta } } : {}),
 					children: [
 						{
 							id: nodeId,
@@ -4501,7 +4613,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 							width: size.width,
 							height: size.height,
 							fit: 'cover',
-							...(item.meta ? { meta: { ...item.meta } } : {})
+							...(meta ? { meta: { ...meta } } : {})
 						}
 					]
 				});
@@ -4524,9 +4636,17 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			if (!provider.generateLayeredSvg) {
 				throw Object.assign(new Error('editor.ai.generateLayeredSvg: provider does not support generateLayeredSvg'), { code: 'unsupported' });
 			}
-			const result = await provider.generateLayeredSvg({ ...opts });
+			const result = await provider.generateLayeredSvg({
+				prompt: opts.prompt,
+				...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
+				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
+				...(opts.thinkingLevel !== undefined ? { thinkingLevel: opts.thinkingLevel } : {}),
+				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+				...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {})
+			});
 			assertAlive();
-			const imported = await importSvgInto(result.svg, {
+			const svgText = result.svgAsset.svgText ?? new TextDecoder().decode(result.svgAsset.bytes);
+			const imported = await importSvgInto(svgText, {
 				...(opts.sceneId !== undefined ? { sceneId: opts.sceneId } : {}),
 				...(opts.name !== undefined ? { name: opts.name } : {}),
 				decompose: opts.decompose !== false
@@ -4541,24 +4661,31 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 		},
 		async cutout(opts: EditorAiCutoutOptions): Promise<EditorAiNodeOutcome> {
 			const provider = await ensureAiProvider();
-			const fn = provider.cutout ?? provider.removeBackground;
-			if (!fn) {
-				throw Object.assign(new Error('editor.ai.cutout: provider does not support cutout/removeBackground'), { code: 'unsupported' });
+			if (!provider.removeBackground) {
+				throw Object.assign(new Error('editor.ai.cutout: provider does not support removeBackground'), { code: 'unsupported' });
 			}
 			const base = await readNodeOrSceneBytes(opts.nodeId, opts.sceneId);
-			const result = await fn.call(provider, {
-				...opts,
-				baseImage: { bytes: base.bytes, mime: base.mime }
+			const result = await provider.removeBackground({
+				image: { bytes: base.bytes, mimeType: base.mimeType, width: base.width, height: base.height },
+				...(opts.annotationOverlayPng !== undefined
+					? { annotatedImage: { bytes: opts.annotationOverlayPng, mimeType: 'image/png', width: base.width, height: base.height } }
+					: {}),
+				...(opts.prompt !== undefined ? { subject: opts.prompt } : {}),
+				...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
+				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
+				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+				...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {})
 			});
 			assertAlive();
-			const meta = result.asset.meta ?? result.meta;
+			const generated = firstGeneratedAsset(result, 'cutout');
+			const meta = provenanceMeta(generated.provenance);
 			const asset = await buildImageAssetRef(
-				result.asset.bytes,
-				result.asset.mime,
-				result.asset.width,
-				result.asset.height,
+				generated.bytes,
+				generated.mimeType,
+				generated.width ?? base.width,
+				generated.height ?? base.height,
 				opts.storage ?? 'external',
-				undefined,
+				generated.label,
 				meta
 			);
 			coreSwapNodeAsset(store, base.sceneId, opts.nodeId, {
@@ -4587,24 +4714,30 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			if (!maskPng && interaction) {
 				maskPng =
 					opts.maskStyle === 'soft'
-						? await interaction.exportSoftAnnotationOverlay(size.width, size.height)
-						: await interaction.exportBinaryMaskPng(size.width, size.height);
+						? await interaction.exportSoftAnnotationOverlay(base.width, base.height)
+						: await interaction.exportBinaryMaskPng(base.width, base.height);
 			}
 			if (!maskPng) throw new CommandError('invalid', 'editor.ai.inpaintMask: no mask PNG provided or painted');
 			const result = await provider.inpaintMask({
-				...opts,
-				baseImage: { bytes: base.bytes, mime: base.mime },
-				maskPng
+				baseImage: { bytes: base.bytes, mimeType: base.mimeType, width: base.width, height: base.height },
+				maskImage: { bytes: maskPng, mimeType: 'image/png', width: base.width, height: base.height },
+				mode: opts.maskStyle === 'soft' ? 'soft' : 'hard',
+				prompt: opts.prompt,
+				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
+				...(opts.mimeType !== undefined ? { mimeType: opts.mimeType } : {}),
+				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+				...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {})
 			});
 			assertAlive();
-			const meta = result.asset.meta ?? result.meta;
+			const generated = firstGeneratedAsset(result, 'inpaintMask');
+			const meta = provenanceMeta(generated.provenance);
 			const asset = await buildImageAssetRef(
-				result.asset.bytes,
-				result.asset.mime,
-				result.asset.width,
-				result.asset.height,
+				generated.bytes,
+				generated.mimeType,
+				generated.width ?? size.width,
+				generated.height ?? size.height,
 				opts.storage ?? 'external',
-				undefined,
+				generated.label,
 				meta
 			);
 			recordAiTurn('inpaintMask', opts.prompt, result.interactionId);
@@ -4636,18 +4769,23 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			}
 			const base = await readNodeOrSceneBytes(opts.nodeId, opts.sceneId);
 			const result = await provider.upscale({
-				...opts,
-				baseImage: { bytes: base.bytes, mime: base.mime }
+				images: [{ bytes: base.bytes, mimeType: base.mimeType, width: base.width, height: base.height }],
+				targetResolution: opts.targetResolution,
+				...(opts.mimeType !== undefined ? { mimeType: opts.mimeType } : {}),
+				...(opts.autoTwoHopFor8K !== undefined ? { autoTwoHopFor8K: opts.autoTwoHopFor8K } : {}),
+				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+				...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {})
 			});
 			assertAlive();
-			const meta = result.asset.meta ?? result.meta;
+			const generated = firstGeneratedAsset(result, 'upscale');
+			const meta = provenanceMeta(generated.provenance);
 			const asset = await buildImageAssetRef(
-				result.asset.bytes,
-				result.asset.mime,
-				result.asset.width,
-				result.asset.height,
+				generated.bytes,
+				generated.mimeType,
+				generated.width ?? base.width,
+				generated.height ?? base.height,
 				opts.storage ?? 'external',
-				undefined,
+				generated.label,
 				meta
 			);
 			coreSwapNodeAsset(store, base.sceneId, opts.nodeId, {
@@ -4670,16 +4808,23 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			}
 			const base = await readNodeOrSceneBytes(opts.nodeId, opts.sceneId);
 			const result = await provider.generatePerceptionMap({
-				...opts,
-				baseImage: { bytes: base.bytes, mime: base.mime }
+				image: { bytes: base.bytes, mimeType: base.mimeType, width: base.width, height: base.height },
+				kind: opts.kind,
+				...(opts.depthMode !== undefined ? { depthMode: opts.depthMode } : {}),
+				...(opts.prompt !== undefined ? { prompt: opts.prompt } : {}),
+				...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
+				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
+				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+				...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {})
 			});
 			assertAlive();
-			const meta = result.asset.meta ?? result.meta;
+			const generated = firstGeneratedAsset(result, 'generatePerceptionMap');
+			const meta = provenanceMeta(generated.provenance);
 			const asset = await buildImageAssetRef(
-				result.asset.bytes,
-				result.asset.mime,
-				result.asset.width,
-				result.asset.height,
+				generated.bytes,
+				generated.mimeType,
+				generated.width ?? base.width,
+				generated.height ?? base.height,
 				opts.storage ?? 'external',
 				`Perception (${opts.kind})`,
 				meta
@@ -4731,7 +4876,21 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			if (!provider.generateVariants) {
 				throw Object.assign(new Error('editor.ai.generateVariants: provider does not support generateVariants'), { code: 'unsupported' });
 			}
-			const result = await provider.generateVariants({ ...opts });
+			const result = await provider.generateVariants({
+				prompt: opts.prompt,
+				count: opts.count,
+				...(opts.concurrency !== undefined ? { concurrency: opts.concurrency } : {}),
+				...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
+				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
+				...(opts.background !== undefined ? { background: opts.background } : {}),
+				...(opts.mimeType !== undefined ? { mimeType: opts.mimeType } : {}),
+				...(opts.thinkingLevel !== undefined ? { thinkingLevel: opts.thinkingLevel } : {}),
+				...(opts.references !== undefined ? { references: opts.references } : {}),
+				...(opts.palette !== undefined ? { palette: opts.palette } : {}),
+				...(opts.grounding !== undefined ? { grounding: opts.grounding } : {}),
+				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+				...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {})
+			});
 			assertAlive();
 			recordAiTurn('generateVariants', opts.prompt, undefined);
 			return result;

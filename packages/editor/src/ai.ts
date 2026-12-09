@@ -1,64 +1,123 @@
 import type { AssetRef } from '@canvasforge/core';
 
-/** Generated binary asset returned by an {@link EditorAiProvider}. */
+/** Aspect ratios supported by structurally compatible AI providers (e.g. `@canvasforge/ai`). */
+export type EditorAiAspectRatio =
+	| '1:1'
+	| '3:2'
+	| '2:3'
+	| '4:3'
+	| '3:4'
+	| '5:4'
+	| '4:5'
+	| '16:9'
+	| '9:16'
+	| '21:9'
+	| '4:1'
+	| '1:4'
+	| '8:1'
+	| '1:8';
+
+/** Output resolution tiers. */
+export type EditorAiResolution = '1K' | '2K' | '4K' | '8K';
+
+/** Supported output MIME types. */
+export type EditorAiOutputMimeType = 'image/png' | 'image/jpeg';
+
+/** Supported thinking levels. */
+export type EditorAiThinkingLevel = 'minimal' | 'medium' | 'high';
+
+/** Supported background transparency modes. */
+export type EditorAiBackground = 'auto' | 'transparent' | 'opaque';
+
+/** Binary or URI-backed image input passed to an {@link EditorAiProvider}. */
+export interface EditorAiImageInput {
+	readonly bytes?: Uint8Array | undefined;
+	readonly base64?: string | undefined;
+	readonly uri?: string | undefined;
+	readonly mimeType: string;
+	readonly width?: number | undefined;
+	readonly height?: number | undefined;
+	readonly label?: string | undefined;
+}
+
+/** Reference image input for an {@link EditorAiProvider}. */
+export interface EditorAiReferenceImage extends EditorAiImageInput {
+	readonly role: 'object' | 'character' | 'style';
+}
+
+/** Prompt-level palette and typography specification. */
+export interface EditorAiPaletteSpec {
+	readonly hexColors?: readonly string[] | undefined;
+	readonly fonts?: readonly string[] | undefined;
+	readonly notes?: string | undefined;
+}
+
+/** Grounding configuration for an {@link EditorAiProvider}. */
+export interface EditorAiGroundingConfig {
+	readonly webSearch?: boolean | undefined;
+	readonly imageSearch?: boolean | undefined;
+}
+
+/** Generated binary or SVG asset returned by an {@link EditorAiProvider} (matches `@canvasforge/ai` `AiGeneratedAsset`). */
 export interface EditorAiGeneratedAsset {
+	readonly mimeType: string;
 	readonly bytes: Uint8Array;
-	readonly mime: string;
-	readonly width: number;
-	readonly height: number;
-	readonly label?: string;
-	readonly parallax?: number;
-	readonly meta?: Readonly<Record<string, unknown>>;
+	readonly width?: number | undefined;
+	readonly height?: number | undefined;
+	readonly svgText?: string | undefined;
+	readonly label?: string | undefined;
+	readonly role?: string | undefined;
+	readonly layerIndex?: number | undefined;
+	readonly thoughtSignature?: string | undefined;
+	readonly provenance?: Readonly<Record<string, unknown>> | undefined;
 }
 
 /** Progress event emitted during long-running AI operations. */
 export interface EditorAiProgressEvent {
 	readonly stage: string;
-	readonly message?: string;
-	readonly progress?: number;
+	readonly message?: string | undefined;
+	readonly progress?: number | undefined;
+	readonly thoughtSummary?: string | undefined;
+	readonly hop?: number | undefined;
+	readonly totalHops?: number | undefined;
+	readonly variantIndex?: number | undefined;
 }
 
 /** Grounding citation metadata returned by AI generation. */
 export interface EditorAiGroundingResult {
-	readonly citations?: readonly { readonly title?: string; readonly uri?: string }[];
-	readonly searchSuggestionsHtml?: string;
+	readonly citations: readonly { readonly uri: string; readonly title?: string | undefined }[];
+	readonly searchSuggestionsHtml?: string | undefined;
 }
 
-/** Result returned by single-image AI operations (`generate`, `edit`, `editLayer`, `cutout`, `inpaintMask`, `upscale`, `generatePerceptionMap`). */
-export interface EditorAiImageResult {
-	readonly asset: EditorAiGeneratedAsset;
-	readonly interactionId?: string;
-	readonly text?: string;
-	readonly grounding?: EditorAiGroundingResult;
-	readonly meta?: Readonly<Record<string, unknown>>;
+/** Common operation result returned by an {@link EditorAiProvider} (matches `@canvasforge/ai` `AiOperationResult`). */
+export interface EditorAiOperationResult {
+	readonly assets: readonly EditorAiGeneratedAsset[];
+	readonly interactionId?: string | undefined;
+	readonly thoughtSignature?: string | undefined;
+	readonly text?: string | undefined;
+	readonly thoughtSummary?: string | undefined;
+	readonly grounding?: EditorAiGroundingResult | undefined;
+	readonly estimatedMicroUsd?: number | undefined;
 }
 
-/** Result returned by multi-layer decomposition (`decomposeLayers`). */
-export interface EditorAiDecomposeResult {
-	readonly layers: readonly EditorAiGeneratedAsset[];
-	readonly interactionId?: string;
-	readonly meta?: Readonly<Record<string, unknown>>;
+/** Result returned by layered SVG generation (matches `@canvasforge/ai` `AiLayeredSvgResult`). */
+export interface EditorAiLayeredSvgResult extends EditorAiOperationResult {
+	readonly svgAsset: EditorAiGeneratedAsset;
+	readonly previewAsset?: EditorAiGeneratedAsset | undefined;
 }
 
-/** Result returned by layered SVG generation (`generateLayeredSvg`). */
-export interface EditorAiSvgResult {
-	readonly svg: string;
-	readonly preview?: EditorAiGeneratedAsset;
-	readonly interactionId?: string;
-	readonly meta?: Readonly<Record<string, unknown>>;
-}
-
-/** Result returned by parallel variant generation (`generateVariants`). */
+/** Result returned by parallel variant generation (matches `@canvasforge/ai` `AiVariantsResult`). */
 export interface EditorAiVariantsResult {
-	readonly variants: readonly EditorAiImageResult[];
+	readonly variants: readonly EditorAiOperationResult[];
+	readonly totalEstimatedMicroUsd?: number | undefined;
 }
 
 /** Turn record stored in an {@link EditorAiSessionState}. */
 export interface EditorAiSessionTurn {
 	readonly index: number;
 	readonly operation: string;
-	readonly prompt?: string;
-	readonly interactionId?: string;
+	readonly prompt?: string | undefined;
+	readonly interactionId?: string | undefined;
 }
 
 /** Serializable AI session state exposed by {@link EditorAiController.getSession}. */
@@ -67,149 +126,285 @@ export interface EditorAiSessionState {
 	readonly turns: readonly EditorAiSessionTurn[];
 }
 
-/** Structural input for `generate`. */
-export interface EditorAiGenerateOptions {
+/** Structural request passed to `EditorAiProvider.generate`. */
+export interface EditorAiProviderGenerateRequest {
 	readonly prompt: string;
-	readonly aspectRatio?: string;
-	readonly resolution?: '1K' | '2K' | '4K' | '8K';
-	readonly background?: 'auto' | 'transparent' | 'opaque';
-	readonly mimeType?: string;
-	readonly thinkingLevel?: 'minimal' | 'medium' | 'high';
-	readonly references?: readonly { readonly bytes: Uint8Array; readonly mime: string; readonly role?: string; readonly label?: string }[];
-	readonly palette?: { readonly hexColors?: readonly string[]; readonly fonts?: readonly string[] };
-	readonly grounding?: Readonly<Record<string, unknown>>;
-	readonly sceneId?: string;
-	readonly layerId?: string;
-	readonly name?: string;
-	readonly storage?: 'inline' | 'external';
-	readonly signal?: AbortSignal;
-	readonly onProgress?: (event: EditorAiProgressEvent) => void;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly background?: EditorAiBackground | undefined;
+	readonly mimeType?: EditorAiOutputMimeType | undefined;
+	readonly thinkingLevel?: EditorAiThinkingLevel | undefined;
+	readonly references?: readonly EditorAiReferenceImage[] | undefined;
+	readonly palette?: EditorAiPaletteSpec | undefined;
+	readonly grounding?: EditorAiGroundingConfig | undefined;
+	readonly previousInteractionId?: string | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
 }
 
-/** Structural input for `edit`. */
-export interface EditorAiEditOptions {
+/** Structural request passed to `EditorAiProvider.edit`. */
+export interface EditorAiProviderEditRequest {
+	readonly image: EditorAiImageInput;
 	readonly prompt: string;
-	readonly nodeId?: string;
-	readonly baseImage?: { readonly bytes: Uint8Array; readonly mime: string };
-	readonly resolution?: '1K' | '2K' | '4K' | '8K';
-	readonly background?: 'auto' | 'transparent' | 'opaque';
-	readonly thinkingLevel?: 'minimal' | 'medium' | 'high';
-	readonly previousInteractionId?: string;
-	readonly mode?: 'replace' | 'new-layer';
-	readonly sceneId?: string;
-	readonly storage?: 'inline' | 'external';
-	readonly signal?: AbortSignal;
-	readonly onProgress?: (event: EditorAiProgressEvent) => void;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly background?: EditorAiBackground | undefined;
+	readonly mimeType?: EditorAiOutputMimeType | undefined;
+	readonly thinkingLevel?: EditorAiThinkingLevel | undefined;
+	readonly previousInteractionId?: string | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
 }
 
-/** Structural input for `editLayer`. */
-export interface EditorAiEditLayerOptions {
+/** Structural request passed to `EditorAiProvider.editLayer`. */
+export interface EditorAiProviderEditLayerRequest {
+	readonly layerImage: EditorAiImageInput;
+	readonly layerIndex: number;
+	readonly layerName?: string | undefined;
 	readonly prompt: string;
-	readonly layerId: string;
-	readonly sceneId?: string;
-	readonly resolution?: '1K' | '2K' | '4K' | '8K';
-	readonly thinkingLevel?: 'minimal' | 'medium' | 'high';
-	readonly previousInteractionId?: string;
-	readonly storage?: 'inline' | 'external';
-	readonly signal?: AbortSignal;
-	readonly onProgress?: (event: EditorAiProgressEvent) => void;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly mimeType?: EditorAiOutputMimeType | undefined;
+	readonly thinkingLevel?: EditorAiThinkingLevel | undefined;
+	readonly previousInteractionId?: string | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
 }
 
-/** Structural input for `decomposeLayers`. */
-export interface EditorAiDecomposeLayersOptions {
-	readonly prompt?: string;
-	readonly preset?: 'parallax-3' | 'design-split' | 'custom';
-	readonly layerNames?: readonly string[];
-	readonly nodeId?: string;
-	readonly layerId?: string;
-	readonly sceneId?: string;
-	readonly sourceImage?: { readonly bytes: Uint8Array; readonly mime: string };
-	readonly resolution?: '1K' | '2K' | '4K' | '8K';
-	readonly storage?: 'inline' | 'external';
-	readonly signal?: AbortSignal;
-	readonly onProgress?: (event: EditorAiProgressEvent) => void;
+/** Structural request passed to `EditorAiProvider.decomposeLayers`. */
+export interface EditorAiProviderDecomposeRequest {
+	readonly image: EditorAiImageInput;
+	readonly preset?: 'parallax-3' | 'design-split' | 'custom' | undefined;
+	readonly layerNames?: readonly string[] | undefined;
+	readonly prompt?: string | undefined;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
 }
 
-/** Structural input for `generateLayeredSvg`. */
-export interface EditorAiLayeredSvgOptions {
+/** Structural request passed to `EditorAiProvider.generateLayeredSvg`. */
+export interface EditorAiProviderLayeredSvgRequest {
 	readonly prompt: string;
-	readonly aspectRatio?: string;
-	readonly sceneId?: string;
-	readonly decompose?: boolean;
-	readonly name?: string;
-	readonly signal?: AbortSignal;
-	readonly onProgress?: (event: EditorAiProgressEvent) => void;
+	readonly images?: readonly EditorAiImageInput[] | undefined;
+	readonly palette?: EditorAiPaletteSpec | undefined;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly thinkingLevel?: EditorAiThinkingLevel | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
 }
 
-/** Structural input for `cutout` / `removeBackground`. */
-export interface EditorAiCutoutOptions {
-	readonly nodeId: string;
-	readonly prompt?: string;
-	readonly annotationOverlayPng?: Uint8Array;
-	readonly sceneId?: string;
-	readonly storage?: 'inline' | 'external';
-	readonly signal?: AbortSignal;
-	readonly onProgress?: (event: EditorAiProgressEvent) => void;
+/** Structural request passed to `EditorAiProvider.removeBackground`. */
+export interface EditorAiProviderCutoutRequest {
+	readonly image: EditorAiImageInput;
+	readonly annotatedImage?: EditorAiImageInput | undefined;
+	readonly subject?: string | undefined;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
 }
 
-/** Structural input for `inpaintMask`. */
-export interface EditorAiInpaintMaskOptions {
+/** Structural request passed to `EditorAiProvider.inpaintMask`. */
+export interface EditorAiProviderInpaintMaskRequest {
+	readonly baseImage: EditorAiImageInput;
+	readonly maskImage: EditorAiImageInput;
+	readonly mode?: 'hard' | 'soft' | undefined;
 	readonly prompt: string;
-	readonly nodeId?: string;
-	readonly layerId?: string;
-	readonly sceneId?: string;
-	readonly maskPng?: Uint8Array;
-	readonly maskStyle?: 'binary' | 'soft';
-	readonly resolution?: '1K' | '2K' | '4K' | '8K';
-	readonly storage?: 'inline' | 'external';
-	readonly signal?: AbortSignal;
-	readonly onProgress?: (event: EditorAiProgressEvent) => void;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly mimeType?: EditorAiOutputMimeType | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
 }
 
-/** Structural input for `upscale`. */
-export interface EditorAiUpscaleOptions {
-	readonly nodeId: string;
-	readonly targetResolution: '2K' | '4K' | '8K';
-	readonly sceneId?: string;
-	readonly storage?: 'inline' | 'external';
-	readonly signal?: AbortSignal;
-	readonly onProgress?: (event: EditorAiProgressEvent) => void;
+/** Structural request passed to `EditorAiProvider.upscale`. */
+export interface EditorAiProviderUpscaleRequest {
+	readonly images: readonly EditorAiImageInput[];
+	readonly targetResolution?: '2K' | '4K' | '8K' | undefined;
+	readonly mimeType?: EditorAiOutputMimeType | undefined;
+	readonly autoTwoHopFor8K?: boolean | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
 }
 
-/** Structural input for `generatePerceptionMap`. */
-export interface EditorAiPerceptionMapOptions {
+/** Structural request passed to `EditorAiProvider.generatePerceptionMap`. */
+export interface EditorAiProviderPerceptionMapRequest {
+	readonly image: EditorAiImageInput;
 	readonly kind: 'segmentation' | 'depth' | 'normals';
-	readonly prompt?: string;
-	readonly nodeId?: string;
-	readonly sceneId?: string;
-	readonly storage?: 'inline' | 'external';
-	readonly signal?: AbortSignal;
-	readonly onProgress?: (event: EditorAiProgressEvent) => void;
+	readonly depthMode?: 'first-surface' | 'through-glass' | undefined;
+	readonly prompt?: string | undefined;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
 }
 
-/** Structural input for `generateVariants`. */
-export interface EditorAiVariantsOptions extends EditorAiGenerateOptions {
-	readonly count: number;
+/** Structural request passed to `EditorAiProvider.generateVariants`. */
+export interface EditorAiProviderVariantsRequest extends EditorAiProviderGenerateRequest {
+	readonly count?: number | undefined;
+	readonly concurrency?: number | undefined;
 }
 
 /**
  * Provider-agnostic structural interface matching `@canvasforge/ai`'s
  * `ImageGenerationProvider`. Keeping this structural lets `@canvasforge/editor`
- * stay decoupled with zero mandatory runtime dependency on `@canvasforge/ai`.
+ * stay decoupled with zero runtime dependency on `@canvasforge/ai` while
+ * accepting `createNanoBanana3Provider(...)` directly with zero adapter.
  */
 export interface EditorAiProvider {
-	generate(request: Record<string, unknown>): Promise<EditorAiImageResult>;
-	edit(request: Record<string, unknown>): Promise<EditorAiImageResult>;
-	editLayer?(request: Record<string, unknown>): Promise<EditorAiImageResult>;
-	decomposeLayers?(request: Record<string, unknown>): Promise<EditorAiDecomposeResult>;
-	generateLayeredSvg?(request: Record<string, unknown>): Promise<EditorAiSvgResult>;
-	removeBackground?(request: Record<string, unknown>): Promise<EditorAiImageResult>;
-	cutout?(request: Record<string, unknown>): Promise<EditorAiImageResult>;
-	inpaintMask?(request: Record<string, unknown>): Promise<EditorAiImageResult>;
-	upscale?(request: Record<string, unknown>): Promise<EditorAiImageResult>;
-	generatePerceptionMap?(request: Record<string, unknown>): Promise<EditorAiImageResult>;
-	generateVariants?(request: Record<string, unknown>): Promise<EditorAiVariantsResult>;
+	generate(request: EditorAiProviderGenerateRequest): Promise<EditorAiOperationResult>;
+	edit(request: EditorAiProviderEditRequest): Promise<EditorAiOperationResult>;
+	editLayer?(request: EditorAiProviderEditLayerRequest): Promise<EditorAiOperationResult>;
+	decomposeLayers?(request: EditorAiProviderDecomposeRequest): Promise<EditorAiOperationResult>;
+	generateLayeredSvg?(request: EditorAiProviderLayeredSvgRequest): Promise<EditorAiLayeredSvgResult>;
+	removeBackground?(request: EditorAiProviderCutoutRequest): Promise<EditorAiOperationResult>;
+	inpaintMask?(request: EditorAiProviderInpaintMaskRequest): Promise<EditorAiOperationResult>;
+	upscale?(request: EditorAiProviderUpscaleRequest): Promise<EditorAiOperationResult>;
+	generatePerceptionMap?(request: EditorAiProviderPerceptionMapRequest): Promise<EditorAiOperationResult>;
+	generateVariants?(request: EditorAiProviderVariantsRequest): Promise<EditorAiVariantsResult>;
 	resetSession?(): void;
+}
+
+/** Structural input for `editor.ai.generate`. */
+export interface EditorAiGenerateOptions {
+	readonly prompt: string;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly background?: EditorAiBackground | undefined;
+	readonly mimeType?: EditorAiOutputMimeType | undefined;
+	readonly thinkingLevel?: EditorAiThinkingLevel | undefined;
+	readonly references?: readonly EditorAiReferenceImage[] | undefined;
+	readonly palette?: EditorAiPaletteSpec | undefined;
+	readonly grounding?: EditorAiGroundingConfig | undefined;
+	readonly sceneId?: string | undefined;
+	readonly layerId?: string | undefined;
+	readonly name?: string | undefined;
+	readonly storage?: 'inline' | 'external' | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
+}
+
+/** Structural input for `editor.ai.edit`. */
+export interface EditorAiEditOptions {
+	readonly prompt: string;
+	readonly nodeId?: string | undefined;
+	readonly image?: EditorAiImageInput | undefined;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly background?: EditorAiBackground | undefined;
+	readonly mimeType?: EditorAiOutputMimeType | undefined;
+	readonly thinkingLevel?: EditorAiThinkingLevel | undefined;
+	readonly previousInteractionId?: string | undefined;
+	readonly mode?: 'replace' | 'new-layer' | undefined;
+	readonly sceneId?: string | undefined;
+	readonly storage?: 'inline' | 'external' | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
+}
+
+/** Structural input for `editor.ai.editLayer`. */
+export interface EditorAiEditLayerOptions {
+	readonly prompt: string;
+	readonly layerId: string;
+	readonly sceneId?: string | undefined;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly mimeType?: EditorAiOutputMimeType | undefined;
+	readonly thinkingLevel?: EditorAiThinkingLevel | undefined;
+	readonly previousInteractionId?: string | undefined;
+	readonly storage?: 'inline' | 'external' | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
+}
+
+/** Structural input for `editor.ai.decomposeLayers`. */
+export interface EditorAiDecomposeLayersOptions {
+	readonly prompt?: string | undefined;
+	readonly preset?: 'parallax-3' | 'design-split' | 'custom' | undefined;
+	readonly layerNames?: readonly string[] | undefined;
+	readonly nodeId?: string | undefined;
+	readonly layerId?: string | undefined;
+	readonly sceneId?: string | undefined;
+	readonly image?: EditorAiImageInput | undefined;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly storage?: 'inline' | 'external' | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
+}
+
+/** Structural input for `editor.ai.generateLayeredSvg`. */
+export interface EditorAiLayeredSvgOptions {
+	readonly prompt: string;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly thinkingLevel?: EditorAiThinkingLevel | undefined;
+	readonly sceneId?: string | undefined;
+	readonly decompose?: boolean | undefined;
+	readonly name?: string | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
+}
+
+/** Structural input for `editor.ai.cutout`. */
+export interface EditorAiCutoutOptions {
+	readonly nodeId: string;
+	readonly prompt?: string | undefined;
+	readonly annotationOverlayPng?: Uint8Array | undefined;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly sceneId?: string | undefined;
+	readonly storage?: 'inline' | 'external' | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
+}
+
+/** Structural input for `editor.ai.inpaintMask`. */
+export interface EditorAiInpaintMaskOptions {
+	readonly prompt: string;
+	readonly nodeId?: string | undefined;
+	readonly layerId?: string | undefined;
+	readonly sceneId?: string | undefined;
+	readonly maskPng?: Uint8Array | undefined;
+	readonly maskStyle?: 'binary' | 'soft' | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly mimeType?: EditorAiOutputMimeType | undefined;
+	readonly storage?: 'inline' | 'external' | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
+}
+
+/** Structural input for `editor.ai.upscale`. */
+export interface EditorAiUpscaleOptions {
+	readonly nodeId: string;
+	readonly targetResolution: '2K' | '4K' | '8K';
+	readonly mimeType?: EditorAiOutputMimeType | undefined;
+	readonly autoTwoHopFor8K?: boolean | undefined;
+	readonly sceneId?: string | undefined;
+	readonly storage?: 'inline' | 'external' | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
+}
+
+/** Structural input for `editor.ai.generatePerceptionMap`. */
+export interface EditorAiPerceptionMapOptions {
+	readonly kind: 'segmentation' | 'depth' | 'normals';
+	readonly depthMode?: 'first-surface' | 'through-glass' | undefined;
+	readonly prompt?: string | undefined;
+	readonly nodeId?: string | undefined;
+	readonly aspectRatio?: EditorAiAspectRatio | undefined;
+	readonly resolution?: EditorAiResolution | undefined;
+	readonly sceneId?: string | undefined;
+	readonly storage?: 'inline' | 'external' | undefined;
+	readonly signal?: AbortSignal | undefined;
+	readonly onProgress?: ((event: EditorAiProgressEvent) => void) | undefined;
+}
+
+/** Structural input for `editor.ai.generateVariants`. */
+export interface EditorAiVariantsOptions extends EditorAiGenerateOptions {
+	readonly count: number;
+	readonly concurrency?: number | undefined;
 }
 
 /** Lazy loader or direct instance accepted by `EditorOptions.ai`. */
@@ -220,9 +415,9 @@ export interface EditorAiNodeOutcome {
 	readonly nodeId: string;
 	readonly assetId: string;
 	readonly asset: AssetRef;
-	readonly interactionId?: string;
-	readonly text?: string;
-	readonly grounding?: EditorAiGroundingResult;
+	readonly interactionId?: string | undefined;
+	readonly text?: string | undefined;
+	readonly grounding?: EditorAiGroundingResult | undefined;
 }
 
 /** Result of an AI operation that inserted multiple layers (decompose / layered SVG). */
@@ -230,7 +425,7 @@ export interface EditorAiLayersOutcome {
 	readonly layerIds: readonly string[];
 	readonly nodeIds: readonly string[];
 	readonly assetIds: readonly string[];
-	readonly interactionId?: string;
+	readonly interactionId?: string | undefined;
 }
 
 /** Optional AI controller exposed as `editor.ai`. */

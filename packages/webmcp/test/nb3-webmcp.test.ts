@@ -120,11 +120,11 @@ describe('Phase 1C WebMCP tools (insert_image, parallax, decompose, conditional 
 		const mockAi: EditorAiProvider = {
 			generate: async () => ({
 				interactionId: 'int_ai_1',
-				asset: { bytes: TINY_PNG_BYTES, mime: 'image/png', width: 1024, height: 1024 }
+				assets: [{ bytes: TINY_PNG_BYTES, mimeType: 'image/png', width: 1024, height: 1024 }]
 			}),
 			edit: async () => ({
 				interactionId: 'int_ai_2',
-				asset: { bytes: TINY_PNG_BYTES, mime: 'image/png', width: 1024, height: 1024 }
+				assets: [{ bytes: TINY_PNG_BYTES, mimeType: 'image/png', width: 1024, height: 1024 }]
 			})
 		};
 		const editor = await createEditor({

@@ -13,6 +13,7 @@ import {
 } from '../validate.js';
 import { defineTool, type BuiltTool } from './shared.js';
 
+const ASPECT_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '21:9', '4:1', '1:4', '8:1', '1:8'] as const;
 const RESOLUTIONS = ['1K', '2K', '4K', '8K'] as const;
 const UPSCALE_RESOLUTIONS = ['2K', '4K', '8K'] as const;
 const BACKGROUNDS = ['auto', 'transparent', 'opaque'] as const;
@@ -32,7 +33,7 @@ export function createAiTools(editor: Editor): BuiltTool[] {
 				type: 'object',
 				properties: {
 					prompt: { type: 'string', minLength: 1 },
-					aspectRatio: { type: 'string' },
+					aspectRatio: { type: 'string', enum: [...ASPECT_RATIOS] },
 					resolution: { type: 'string', enum: [...RESOLUTIONS] },
 					background: { type: 'string', enum: [...BACKGROUNDS] },
 					thinkingLevel: { type: 'string', enum: [...THINKING_LEVELS] },
@@ -46,7 +47,7 @@ export function createAiTools(editor: Editor): BuiltTool[] {
 			annotations: { openWorldHint: true },
 			async execute(input) {
 				const prompt = reqString(input, 'prompt', { minLength: 1 });
-				const aspectRatio = optString(input, 'aspectRatio');
+				const aspectRatio = optEnum(input, 'aspectRatio', ASPECT_RATIOS);
 				const resolution = optEnum(input, 'resolution', RESOLUTIONS);
 				const background = optEnum(input, 'background', BACKGROUNDS);
 				const thinkingLevel = optEnum(input, 'thinkingLevel', THINKING_LEVELS);
@@ -202,7 +203,7 @@ export function createAiTools(editor: Editor): BuiltTool[] {
 				type: 'object',
 				properties: {
 					prompt: { type: 'string', minLength: 1 },
-					aspectRatio: { type: 'string' },
+					aspectRatio: { type: 'string', enum: [...ASPECT_RATIOS] },
 					sceneId: { type: 'string' },
 					decompose: { type: 'boolean' },
 					name: { type: 'string', maxLength: 200 }
@@ -213,7 +214,7 @@ export function createAiTools(editor: Editor): BuiltTool[] {
 			annotations: { openWorldHint: true },
 			async execute(input) {
 				const prompt = reqString(input, 'prompt', { minLength: 1 });
-				const aspectRatio = optString(input, 'aspectRatio');
+				const aspectRatio = optEnum(input, 'aspectRatio', ASPECT_RATIOS);
 				const sceneId = optString(input, 'sceneId');
 				const decompose = optBoolean(input, 'decompose');
 				const name = optString(input, 'name', { maxLength: 200 });
