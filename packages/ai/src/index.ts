@@ -8,6 +8,22 @@
  */
 
 export {
+	GEMINI_IMAGE_MODELS,
+	GEMINI_IMAGE_MODEL_IDS,
+	GEMINI_IMAGE_RESOLUTIONS,
+	adaptRequestForModel,
+	getGeminiImageModelSpec,
+	isGeminiImageModelId,
+	type AdaptRequestOptions,
+	type AdaptedRequestResult,
+	type GeminiImageApiMode,
+	type GeminiImageGroundingTool,
+	type GeminiImageModelId,
+	type GeminiImageModelSpec,
+	type GeminiImageResolution
+} from './models.js';
+
+export {
 	AiError,
 	NB3_ASPECT_RATIOS,
 	NB3_BACKGROUNDS,
@@ -19,6 +35,9 @@ export {
 	type AiAssetRole,
 	type AiCapabilities,
 	type AiCommonRequestOptions,
+	type AiCompareModelEntry,
+	type AiCompareRequest,
+	type AiCompareResult,
 	type AiCutoutRequest,
 	type AiDecomposeLayersRequest,
 	type AiEditLayerRequest,
@@ -61,6 +80,7 @@ export {
 } from './types.js';
 
 export {
+	GEMINI_IMAGE_MICRO_USD,
 	NB3_8K_MIN_LONG_SIDE_PX,
 	NB3_8K_MIN_PATCHES,
 	NB3_ASPECT_DIMENSIONS,
@@ -69,9 +89,13 @@ export {
 	NB3_INPUT_IMAGE_MICRO_USD,
 	NB3_PATCH_SIZE_PX,
 	NB3_THINKING_HEADROOM_MICRO_USD,
+	estimateCompareMicroUsd,
+	estimateGeminiImageMicroUsd,
 	estimateNanoBanana3MicroUsd,
+	getGeminiImageDimensions,
 	getNanoBanana3Dimensions,
 	isInputEligibleFor8KUpscale,
+	type GeminiImageCostEstimateInput,
 	type Nb3CostEstimateInput,
 	type Nb3Dimensions
 } from './pricing.js';
@@ -116,6 +140,7 @@ export {
 	NB3_MAX_OBJECT_REFERENCES,
 	NB3_MAX_REFERENCES,
 	NB3_MODEL_ID,
+	createGeminiImageProvider,
 	createNanoBanana3Provider,
 	decodeBase64Bytes,
 	encodeBase64Bytes,
@@ -125,6 +150,7 @@ export {
 } from './nano-banana-3.js';
 
 export {
+	applyComparisonLayers,
 	applyDensePerceptionMap,
 	applyGeneratedImage,
 	applyLayerDecomposition,
@@ -132,6 +158,8 @@ export {
 	applySvgLayering,
 	applyUpscale,
 	type ApplyAiCommonOptions,
+	type ApplyComparisonLayersOptions,
+	type ApplyComparisonLayersResult,
 	type ApplyDensePerceptionMapOptions,
 	type ApplyGeneratedImageOptions,
 	type ApplyGeneratedImageResult,

@@ -5,6 +5,8 @@
  * Zero DOM or Node dependencies; safe in browsers, Node 22+, Bun and Cloudflare Workers.
  */
 
+import type { GeminiImageModelId, GeminiImageResolution } from './models.js';
+
 /** All 14 aspect ratios supported by Google Nano Banana 3 (`gemini-nano-banana-3`). */
 export const NB3_ASPECT_RATIOS = [
 	'1:1',
@@ -79,7 +81,8 @@ export type AiOperationKind =
 	| 'inpaint_mask'
 	| 'upscale'
 	| 'perception'
-	| 'variants';
+	| 'variants'
+	| 'compare';
 
 /**
  * Binary or URI-backed image input passed to an AI operation.
@@ -160,7 +163,7 @@ export interface AiCapabilities {
 	/** Supported aspect ratios. */
 	readonly aspectRatios: readonly Nb3AspectRatio[];
 	/** Supported output resolution tiers. */
-	readonly resolutions: readonly Nb3Resolution[];
+	readonly resolutions: readonly GeminiImageResolution[];
 	/** Native RGBA alpha transparency support. */
 	readonly transparency: boolean;
 	/** Prompt-driven multi-layer raster decomposition support. */
@@ -198,7 +201,7 @@ export interface AiGenerationProvenance {
 	/** Prompt used for generation or editing, when applicable. */
 	readonly prompt?: string | undefined;
 	/** Output resolution tier requested or achieved. */
-	readonly resolution?: Nb3Resolution | undefined;
+	readonly resolution?: GeminiImageResolution | undefined;
 	/** Output aspect ratio requested or inferred. */
 	readonly aspectRatio?: Nb3AspectRatio | undefined;
 	/** Interactions API interaction ID for multi-turn continuation. */
@@ -264,12 +267,15 @@ export interface AiProgressEvent {
 	readonly totalHops?: number | undefined;
 	/** 0-based variant index during parallel variant generation. */
 	readonly variantIndex?: number | undefined;
+	/** Model identifier during multi-model comparison. */
+	readonly model?: GeminiImageModelId | undefined;
 }
 
 /** Structured error codes thrown by {@link AiError}. */
 export type AiErrorCode =
 	| 'INVALID_ARGUMENT'
 	| 'UNSUPPORTED_PARAMETER'
+	| 'UNSUPPORTED_OPERATION'
 	| 'TRANSPARENT_JPEG_CONFLICT'
 	| 'REFERENCE_LIMIT_EXCEEDED'
 	| 'MASK_DIMENSION_MISMATCH'
@@ -329,7 +335,7 @@ export interface AiSessionTurn {
 	/** Prompt text sent on this turn, when applicable. */
 	readonly prompt?: string | undefined;
 	/** Output resolution tier used on this turn. */
-	readonly resolution?: Nb3Resolution | undefined;
+	readonly resolution?: GeminiImageResolution | undefined;
 	/** Output aspect ratio used on this turn. */
 	readonly aspectRatio?: Nb3AspectRatio | undefined;
 	/** ISO-8601 UTC timestamp for this turn. */
@@ -377,7 +383,7 @@ export interface StylePreset {
 	/** Optional default aspect ratio. */
 	readonly defaultAspectRatio?: Nb3AspectRatio | undefined;
 	/** Optional default resolution tier. */
-	readonly defaultResolution?: Nb3Resolution | undefined;
+	readonly defaultResolution?: GeminiImageResolution | undefined;
 	/** Optional default thinking level. */
 	readonly defaultThinkingLevel?: Nb3ThinkingLevel | undefined;
 }
@@ -392,6 +398,8 @@ export interface AiTokenUsage {
 
 /** Base options shared by generation and editing operations. */
 export interface AiCommonRequestOptions {
+	/** Optional Gemini image model override for this request (defaults to the provider's model). */
+	readonly model?: GeminiImageModelId | undefined;
 	/** Abort signal to cancel in-flight HTTP or streaming requests. */
 	readonly signal?: AbortSignal | undefined;
 	/** Optional progress callback for streaming and multi-hop operations. */
@@ -426,8 +434,8 @@ export interface AiGenerateRequest extends AiCommonRequestOptions {
 	readonly prompt: string;
 	/** Output aspect ratio. */
 	readonly aspectRatio?: Nb3AspectRatio | undefined;
-	/** Output resolution tier (`1K`, `2K`, `4K`, `8K`). Default `'1K'`. */
-	readonly resolution?: Nb3Resolution | undefined;
+	/** Output resolution tier (`512`, `1K`, `2K`, `4K`, `8K`). Default `'1K'`. */
+	readonly resolution?: GeminiImageResolution | undefined;
 	/** Native background transparency mode (`auto`, `transparent`, `opaque`). */
 	readonly background?: Nb3Background | undefined;
 	/** Output MIME type (`image/png` or `image/jpeg`). Cannot pair `image/jpeg` with `transparent`. */
@@ -442,8 +450,8 @@ export interface AiEditRequest extends AiCommonRequestOptions {
 	readonly prompt: string;
 	/** Optional output aspect ratio (omit to preserve source aspect ratio). */
 	readonly aspectRatio?: Nb3AspectRatio | undefined;
-	/** Output resolution tier. */
-	readonly resolution?: Nb3Resolution | undefined;
+	/** Output resolution tier (`512`, `1K`, `2K`, `4K`, `8K`). */
+	readonly resolution?: GeminiImageResolution | undefined;
 	/** Native background transparency mode. */
 	readonly background?: Nb3Background | undefined;
 	/** Output MIME type. */
@@ -486,6 +494,8 @@ export interface AiEditLayerRequest extends AiCommonRequestOptions {
 
 /** Request for native layered SVG generation (`provider.generateLayeredSvg`, `task: 'svg_layering'`). */
 export interface AiGenerateLayeredSvgRequest {
+	/** Optional Gemini image model override (layered SVG is only supported on `gemini-nano-banana-3`). */
+	readonly model?: GeminiImageModelId | undefined;
 	/** Natural-language prompt describing the layered graphic / poster / diagram. */
 	readonly prompt: string;
 	/** Optional source or style-guide image(s) (single-turn only; no tools supported). */
@@ -550,6 +560,8 @@ export interface AiInpaintMaskRequest extends AiCommonRequestOptions {
 
 /** Request for direct upsampling (`provider.upscale`, `task: 'upscale'`). */
 export interface AiUpscaleRequest {
+	/** Optional Gemini image model override (upscale is only supported on `gemini-nano-banana-3`). */
+	readonly model?: GeminiImageModelId | undefined;
 	/** One to 14 images to upsample (image-only: no user text, no aspect_ratio, no tools). */
 	readonly images: readonly Nb3ImageInput[];
 	/** Target resolution tier (`'2K' | '4K' | '8K'`). Default `'2K'`. */
@@ -590,6 +602,45 @@ export interface AiVariantsRequest extends AiGenerateRequest {
 	readonly count?: number | undefined;
 	/** Maximum concurrent in-flight requests. Default `4`. */
 	readonly concurrency?: number | undefined;
+}
+
+/** Request for parallel multi-model side-by-side comparison (`provider.compare`). */
+export interface AiCompareRequest extends Omit<AiGenerateRequest, 'model'> {
+	/** Ordered list of Gemini image models to compare (at least 1). */
+	readonly models: readonly GeminiImageModelId[];
+	/** Optional base image to compare image editing (`edit`) instead of text-to-image (`generate`). */
+	readonly image?: Nb3ImageInput | undefined;
+	/** Maximum concurrent in-flight model calls. Default `4`. */
+	readonly concurrency?: number | undefined;
+}
+
+/** One model's outcome inside an {@link AiCompareResult}. */
+export interface AiCompareModelEntry {
+	/** Model identifier that was invoked. */
+	readonly model: GeminiImageModelId;
+	/** Operation result when this model succeeded; `undefined` on failure. */
+	readonly result?: AiOperationResult | undefined;
+	/** Structured error summary when this model failed; `undefined` on success. */
+	readonly error?:
+		| {
+				readonly code: AiErrorCode;
+				readonly message: string;
+		  }
+		| undefined;
+	/** Wall-clock latency in milliseconds for this model's call. */
+	readonly latencyMs: number;
+	/** Human-readable ASCII notes for any parameters clamped, mapped or omitted for this model. */
+	readonly adaptations: readonly string[];
+}
+
+/** Result of `provider.compare`. */
+export interface AiCompareResult {
+	/** Prompt used for comparison. */
+	readonly prompt: string;
+	/** Per-model outcomes in the same order as `request.models`. */
+	readonly entries: readonly AiCompareModelEntry[];
+	/** Sum of `estimatedMicroUsd` across all successful entries. */
+	readonly totalEstimatedMicroUsd: number;
 }
 
 /** Common result fields returned by every single-call AI operation. */
@@ -665,4 +716,6 @@ export interface ImageGenerationProvider {
 	generatePerceptionMap(request: AiPerceptionMapRequest): Promise<AiOperationResult>;
 	/** Generate multiple independent image variants in parallel with bounded concurrency. */
 	generateVariants(request: AiVariantsRequest): Promise<AiVariantsResult>;
+	/** Compare multiple Gemini image models side by side in parallel with automatic parameter adaptation. */
+	compare(request: AiCompareRequest): Promise<AiCompareResult>;
 }

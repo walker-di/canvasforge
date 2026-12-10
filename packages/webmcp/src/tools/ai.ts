@@ -14,7 +14,7 @@ import {
 import { defineTool, type BuiltTool } from './shared.js';
 
 const ASPECT_RATIOS = ['1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '21:9', '4:1', '1:4', '8:1', '1:8'] as const;
-const RESOLUTIONS = ['1K', '2K', '4K', '8K'] as const;
+const RESOLUTIONS = ['512', '1K', '2K', '4K', '8K'] as const;
 const UPSCALE_RESOLUTIONS = ['2K', '4K', '8K'] as const;
 const BACKGROUNDS = ['auto', 'transparent', 'opaque'] as const;
 const THINKING_LEVELS = ['minimal', 'medium', 'high'] as const;
@@ -33,6 +33,7 @@ export function createAiTools(editor: Editor): BuiltTool[] {
 				type: 'object',
 				properties: {
 					prompt: { type: 'string', minLength: 1 },
+					model: { type: 'string', minLength: 1 },
 					aspectRatio: { type: 'string', enum: [...ASPECT_RATIOS] },
 					resolution: { type: 'string', enum: [...RESOLUTIONS] },
 					background: { type: 'string', enum: [...BACKGROUNDS] },
@@ -47,6 +48,7 @@ export function createAiTools(editor: Editor): BuiltTool[] {
 			annotations: { openWorldHint: true },
 			async execute(input) {
 				const prompt = reqString(input, 'prompt', { minLength: 1 });
+				const model = optString(input, 'model', { minLength: 1 });
 				const aspectRatio = optEnum(input, 'aspectRatio', ASPECT_RATIOS);
 				const resolution = optEnum(input, 'resolution', RESOLUTIONS);
 				const background = optEnum(input, 'background', BACKGROUNDS);
@@ -56,6 +58,7 @@ export function createAiTools(editor: Editor): BuiltTool[] {
 				const name = optString(input, 'name', { maxLength: 200 });
 				const outcome = await editor.ai.generate({
 					prompt,
+					...(model !== undefined ? { model } : {}),
 					...(aspectRatio !== undefined ? { aspectRatio } : {}),
 					...(resolution !== undefined ? { resolution } : {}),
 					...(background !== undefined ? { background } : {}),
@@ -80,6 +83,7 @@ export function createAiTools(editor: Editor): BuiltTool[] {
 				type: 'object',
 				properties: {
 					prompt: { type: 'string', minLength: 1 },
+					model: { type: 'string', minLength: 1 },
 					nodeId: { type: 'string' },
 					sceneId: { type: 'string' },
 					resolution: { type: 'string', enum: [...RESOLUTIONS] },
@@ -93,6 +97,7 @@ export function createAiTools(editor: Editor): BuiltTool[] {
 			annotations: { openWorldHint: true },
 			async execute(input) {
 				const prompt = reqString(input, 'prompt', { minLength: 1 });
+				const model = optString(input, 'model', { minLength: 1 });
 				const nodeId = optString(input, 'nodeId');
 				const sceneId = optString(input, 'sceneId');
 				const resolution = optEnum(input, 'resolution', RESOLUTIONS);
@@ -101,6 +106,7 @@ export function createAiTools(editor: Editor): BuiltTool[] {
 				const mode = optEnum(input, 'mode', ['replace', 'new-layer'] as const);
 				const outcome = await editor.ai.edit({
 					prompt,
+					...(model !== undefined ? { model } : {}),
 					...(nodeId !== undefined ? { nodeId } : {}),
 					...(sceneId !== undefined ? { sceneId } : {}),
 					...(resolution !== undefined ? { resolution } : {}),
@@ -415,6 +421,69 @@ export function createAiTools(editor: Editor): BuiltTool[] {
 					mime,
 					bytes: bytes.length,
 					dataUrl: `data:${mime};base64,${encodeBase64(bytes)}`
+				});
+			}
+		}),
+		defineTool('ai', {
+			name: 'compare_models',
+			title: 'Compare Models (AI)',
+			description: 'Run the same image prompt across multiple AI models side by side and optionally insert successful outputs as named layers.',
+			inputSchema: {
+				type: 'object',
+				properties: {
+					models: { type: 'array', items: { type: 'string', minLength: 1 }, minItems: 1 },
+					prompt: { type: 'string', minLength: 1 },
+					aspectRatio: { type: 'string', enum: [...ASPECT_RATIOS] },
+					resolution: { type: 'string', enum: [...RESOLUTIONS] },
+					thinkingLevel: { type: 'string', enum: [...THINKING_LEVELS] },
+					insertAsLayers: { type: 'boolean' },
+					sceneId: { type: 'string' }
+				},
+				required: ['models', 'prompt'],
+				additionalProperties: false
+			},
+			annotations: { openWorldHint: true },
+			async execute(input) {
+				const models = optStringArray(input, 'models', { minLength: 1, nonEmptyItems: true });
+				if (!models) throw new WebMcpInputError('"models" is required', { field: 'models' });
+				const prompt = reqString(input, 'prompt', { minLength: 1 });
+				const aspectRatio = optEnum(input, 'aspectRatio', ASPECT_RATIOS);
+				const resolution = optEnum(input, 'resolution', RESOLUTIONS);
+				const thinkingLevel = optEnum(input, 'thinkingLevel', THINKING_LEVELS);
+				const insertAsLayers = optBoolean(input, 'insertAsLayers');
+				const sceneId = optString(input, 'sceneId');
+				const comparison = await editor.ai.compare({
+					models,
+					prompt,
+					...(aspectRatio !== undefined ? { aspectRatio } : {}),
+					...(resolution !== undefined ? { resolution } : {}),
+					...(thinkingLevel !== undefined ? { thinkingLevel } : {})
+				});
+				const inserted = insertAsLayers
+					? await editor.ai.insertComparisonLayers(comparison.entries, {
+							...(sceneId !== undefined ? { sceneId } : {})
+						})
+					: undefined;
+				return ok({
+					prompt: comparison.prompt,
+					totalEstimatedMicroUsd: comparison.totalEstimatedMicroUsd,
+					entries: comparison.entries.map((entry) => ({
+						model: entry.model,
+						ok: entry.error === undefined && (entry.result?.assets.length ?? 0) > 0,
+						latencyMs: entry.latencyMs,
+						adaptations: entry.adaptations,
+						assetCount: entry.result?.assets.length ?? 0,
+						...(entry.result?.estimatedMicroUsd !== undefined ? { estimatedMicroUsd: entry.result.estimatedMicroUsd } : {}),
+						...(entry.error !== undefined ? { error: entry.error } : {})
+					})),
+					...(inserted
+						? {
+								layerIds: inserted.layerIds,
+								nodeIds: inserted.nodeIds,
+								assetIds: inserted.assetIds,
+								appliedModels: inserted.appliedModels
+							}
+						: {})
 				});
 			}
 		})

@@ -5,7 +5,8 @@
  * Pure immutable data functions — safe to serialize directly into `CFDocument.meta`.
  */
 
-import type { AiOperationKind, AiSessionState, AiSessionTurn, Nb3AspectRatio, Nb3Resolution, StylePreset } from './types.js';
+import type { GeminiImageResolution } from './models.js';
+import type { AiOperationKind, AiSessionState, AiSessionTurn, Nb3AspectRatio, StylePreset } from './types.js';
 
 /** Options for {@link createAiSession}. */
 export interface CreateAiSessionOptions {
@@ -45,7 +46,7 @@ export interface AppendAiSessionTurnInput {
 	/** Prompt text sent on this turn. */
 	readonly prompt?: string | undefined;
 	/** Resolution tier used on this turn. */
-	readonly resolution?: Nb3Resolution | undefined;
+	readonly resolution?: GeminiImageResolution | undefined;
 	/** Aspect ratio used on this turn. */
 	readonly aspectRatio?: Nb3AspectRatio | undefined;
 	/** ISO-8601 UTC timestamp for this turn. */

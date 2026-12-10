@@ -8,6 +8,12 @@
  * - Dimensions are integer pixels (`width`, `height`).
  */
 
+import {
+	adaptRequestForModel,
+	getGeminiImageModelSpec,
+	type GeminiImageModelId,
+	type GeminiImageResolution
+} from './models.js';
 import type { AiOperationKind, Nb3AspectRatio, Nb3Resolution, Nb3ThinkingLevel } from './types.js';
 
 /** Pixel dimensions for one aspect ratio and resolution tier. */
@@ -270,4 +276,151 @@ export function estimateNanoBanana3MicroUsd(input: Nb3CostEstimateInput): number
 	}
 
 	return input.batch ? Math.round(total * 0.5) : Math.round(total);
+}
+
+/**
+ * Per-model, per-resolution standard-tier output image pricing in integer micro-USD
+ * (`1_000_000` micro-USD = `$1.00 USD`) across all 6 supported Gemini image models.
+ */
+export const GEMINI_IMAGE_MICRO_USD: Readonly<
+	Record<GeminiImageModelId, Readonly<Partial<Record<GeminiImageResolution, number>>>>
+> = Object.freeze({
+	'gemini-nano-banana-3': Object.freeze({
+		'1K': 33_600,
+		'2K': 50_400,
+		'4K': 113_400,
+		'8K': 340_200
+	}),
+	'gemini-nano-banana-2.1': Object.freeze({
+		'1K': 33_600,
+		'2K': 50_400,
+		'4K': 113_400
+	}),
+	'gemini-3-pro-image': Object.freeze({
+		'1K': 134_000,
+		'2K': 134_000,
+		'4K': 240_000
+	}),
+	'gemini-3.1-flash-image': Object.freeze({
+		'512': 45_000,
+		'1K': 67_000,
+		'2K': 101_000,
+		'4K': 151_000
+	}),
+	'gemini-3.1-flash-lite-image': Object.freeze({
+		'1K': 33_600
+	}),
+	'gemini-2.5-flash-image': Object.freeze({
+		'1K': 39_000
+	})
+});
+
+/** Input descriptor for {@link estimateGeminiImageMicroUsd}. */
+export interface GeminiImageCostEstimateInput {
+	/** Operation kind being estimated. */
+	readonly operation: AiOperationKind;
+	/** Target output resolution tier (`512`, `1K`, `2K`, `4K`, `8K`). Default `'1K'`. */
+	readonly resolution?: GeminiImageResolution | undefined;
+	/** Thinking level (clamped or omitted per model spec; ignored for `upscale`). Default `'medium'`. */
+	readonly thinkingLevel?: Nb3ThinkingLevel | undefined;
+	/** Number of output images/layers billed. */
+	readonly imageCount?: number | undefined;
+	/** Number of input images sent (base image + references + mask). */
+	readonly inputImageCount?: number | undefined;
+	/** Source input dimensions for `upscale` when checking 2-hop `1K -> 2K -> 8K` eligibility. */
+	readonly inputDimensions?: Nb3Dimensions | undefined;
+	/** Force 2-hop `1K -> 2K -> 8K` accounting for `upscale`. */
+	readonly twoHop8K?: boolean | undefined;
+	/** Whether Batch API 50% discount applies. Default `false`. */
+	readonly batch?: boolean | undefined;
+}
+
+/**
+ * Look up approximate output pixel dimensions for any {@link GeminiImageResolution}
+ * (including `'512'`, computed as half of the `'1K'` dimensions).
+ */
+export function getGeminiImageDimensions(
+	aspectRatio: Nb3AspectRatio,
+	resolution: GeminiImageResolution
+): Nb3Dimensions {
+	if (resolution === '512') {
+		const base1k = NB3_ASPECT_DIMENSIONS[aspectRatio]['1K'];
+		return {
+			width: Math.round(base1k.width / 2),
+			height: Math.round(base1k.height / 2)
+		};
+	}
+	return NB3_ASPECT_DIMENSIONS[aspectRatio][resolution];
+}
+
+/**
+ * Estimate the cost of an operation on any supported {@link GeminiImageModelId} in
+ * integer micro-USD (`1_000_000` = `$1.00`). Automatically clamps unsupported resolutions
+ * and thinking levels to the target model's capabilities.
+ */
+export function estimateGeminiImageMicroUsd(
+	modelId: GeminiImageModelId,
+	input: GeminiImageCostEstimateInput
+): number {
+	const spec = getGeminiImageModelSpec(modelId);
+	const requestedResolution: GeminiImageResolution = input.resolution ?? '1K';
+	const { adapted } = adaptRequestForModel(modelId, {
+		resolution: requestedResolution,
+		thinkingLevel: input.thinkingLevel ?? 'medium'
+	});
+	const effectiveResolution: GeminiImageResolution = adapted.resolution ?? spec.resolutions[0] ?? '1K';
+
+	if (modelId === 'gemini-nano-banana-3' && effectiveResolution !== '512') {
+		return estimateNanoBanana3MicroUsd({
+			operation: input.operation,
+			resolution: effectiveResolution,
+			thinkingLevel: adapted.thinkingLevel ?? 'medium',
+			imageCount: input.imageCount,
+			inputImageCount: input.inputImageCount,
+			inputDimensions: input.inputDimensions,
+			twoHop8K: input.twoHop8K,
+			batch: input.batch
+		});
+	}
+
+	const modelPricing = GEMINI_IMAGE_MICRO_USD[modelId];
+	const unitImagePrice = modelPricing[effectiveResolution] ?? modelPricing['1K'] ?? 33_600;
+	const inputImages = Math.max(0, Math.floor(input.inputImageCount ?? 0));
+
+	let thinkingHeadroom = 0;
+	if (input.operation !== 'upscale') {
+		if (spec.thinkingLevels.length > 0) {
+			thinkingHeadroom = NB3_THINKING_HEADROOM_MICRO_USD[adapted.thinkingLevel ?? spec.thinkingLevels[0]!];
+		} else if (spec.thinkingSummaries) {
+			// Models with built-in non-configurable thinking (e.g. gemini-3-pro-image).
+			thinkingHeadroom = NB3_THINKING_HEADROOM_MICRO_USD.medium;
+		}
+	}
+
+	let total = 0;
+	if (input.operation === 'variants') {
+		const count = Math.max(1, Math.floor(input.imageCount ?? 4));
+		total = count * (inputImages * NB3_INPUT_IMAGE_MICRO_USD + unitImagePrice + thinkingHeadroom);
+	} else {
+		const count = Math.max(1, Math.floor(input.imageCount ?? 1));
+		total = inputImages * NB3_INPUT_IMAGE_MICRO_USD + count * unitImagePrice + thinkingHeadroom;
+	}
+
+	return input.batch ? Math.round(total * 0.5) : Math.round(total);
+}
+
+/**
+ * Estimate the combined micro-USD cost of comparing multiple {@link GeminiImageModelId}s
+ * on the same prompt/edit operation.
+ */
+export function estimateCompareMicroUsd(
+	models: readonly GeminiImageModelId[],
+	input: Omit<GeminiImageCostEstimateInput, 'operation'> & { readonly operation?: AiOperationKind | undefined } = {}
+): number {
+	const op: AiOperationKind = input.operation ?? 'generate';
+	let total = 0;
+	for (const modelId of models) {
+		total += estimateGeminiImageMicroUsd(modelId, { ...input, operation: op });
+	}
+	return total;
 }

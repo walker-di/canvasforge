@@ -154,6 +154,10 @@ import {
 	computeAutoSwayOffset,
 	PARALLAX_3_DEPTHS,
 	PARALLAX_3_LABELS,
+	type EditorAiCompareModelEntry,
+	type EditorAiCompareRequest,
+	type EditorAiCompareResult,
+	type EditorAiComparisonLayersOutcome,
 	type EditorAiController,
 	type EditorAiCutoutOptions,
 	type EditorAiDecomposeLayersOptions,
@@ -161,6 +165,7 @@ import {
 	type EditorAiEditOptions,
 	type EditorAiGenerateOptions,
 	type EditorAiInpaintMaskOptions,
+	type EditorAiInsertComparisonLayersOptions,
 	type EditorAiLayeredSvgOptions,
 	type EditorAiLayersOutcome,
 	type EditorAiNodeOutcome,
@@ -4341,6 +4346,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			const provider = await ensureAiProvider();
 			const result = await provider.generate({
 				prompt: opts.prompt,
+				...(opts.model !== undefined ? { model: opts.model } : {}),
 				...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
 				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
 				...(opts.background !== undefined ? { background: opts.background } : {}),
@@ -4406,6 +4412,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 					...(base.height !== undefined ? { height: base.height } : {})
 				},
 				prompt: opts.prompt,
+				...(opts.model !== undefined ? { model: opts.model } : {}),
 				...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
 				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
 				...(opts.background !== undefined ? { background: opts.background } : {}),
@@ -4477,6 +4484,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 						layerIndex,
 						layerName: layer.name,
 						prompt: opts.prompt,
+						...(opts.model !== undefined ? { model: opts.model } : {}),
 						...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
 						...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
 						...(opts.mimeType !== undefined ? { mimeType: opts.mimeType } : {}),
@@ -4489,6 +4497,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 						image: { bytes: layerBytes, mimeType: 'image/png', width: size.width, height: size.height, label: layer.name },
 						prompt: opts.prompt,
 						background: layerIndex === 0 ? 'opaque' : 'transparent',
+						...(opts.model !== undefined ? { model: opts.model } : {}),
 						...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
 						...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
 						...(opts.thinkingLevel !== undefined ? { thinkingLevel: opts.thinkingLevel } : {}),
@@ -4559,6 +4568,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			}
 			const result = await provider.decomposeLayers({
 				image: imageInput,
+				...(opts.model !== undefined ? { model: opts.model } : {}),
 				...(opts.preset !== undefined ? { preset: opts.preset } : {}),
 				...(opts.layerNames !== undefined ? { layerNames: opts.layerNames } : {}),
 				...(opts.prompt !== undefined ? { prompt: opts.prompt } : {}),
@@ -4638,6 +4648,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			}
 			const result = await provider.generateLayeredSvg({
 				prompt: opts.prompt,
+				...(opts.model !== undefined ? { model: opts.model } : {}),
 				...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
 				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
 				...(opts.thinkingLevel !== undefined ? { thinkingLevel: opts.thinkingLevel } : {}),
@@ -4667,6 +4678,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			const base = await readNodeOrSceneBytes(opts.nodeId, opts.sceneId);
 			const result = await provider.removeBackground({
 				image: { bytes: base.bytes, mimeType: base.mimeType, width: base.width, height: base.height },
+				...(opts.model !== undefined ? { model: opts.model } : {}),
 				...(opts.annotationOverlayPng !== undefined
 					? { annotatedImage: { bytes: opts.annotationOverlayPng, mimeType: 'image/png', width: base.width, height: base.height } }
 					: {}),
@@ -4723,6 +4735,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 				maskImage: { bytes: maskPng, mimeType: 'image/png', width: base.width, height: base.height },
 				mode: opts.maskStyle === 'soft' ? 'soft' : 'hard',
 				prompt: opts.prompt,
+				...(opts.model !== undefined ? { model: opts.model } : {}),
 				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
 				...(opts.mimeType !== undefined ? { mimeType: opts.mimeType } : {}),
 				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
@@ -4770,6 +4783,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			const base = await readNodeOrSceneBytes(opts.nodeId, opts.sceneId);
 			const result = await provider.upscale({
 				images: [{ bytes: base.bytes, mimeType: base.mimeType, width: base.width, height: base.height }],
+				...(opts.model !== undefined ? { model: opts.model } : {}),
 				targetResolution: opts.targetResolution,
 				...(opts.mimeType !== undefined ? { mimeType: opts.mimeType } : {}),
 				...(opts.autoTwoHopFor8K !== undefined ? { autoTwoHopFor8K: opts.autoTwoHopFor8K } : {}),
@@ -4809,6 +4823,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			const base = await readNodeOrSceneBytes(opts.nodeId, opts.sceneId);
 			const result = await provider.generatePerceptionMap({
 				image: { bytes: base.bytes, mimeType: base.mimeType, width: base.width, height: base.height },
+				...(opts.model !== undefined ? { model: opts.model } : {}),
 				kind: opts.kind,
 				...(opts.depthMode !== undefined ? { depthMode: opts.depthMode } : {}),
 				...(opts.prompt !== undefined ? { prompt: opts.prompt } : {}),
@@ -4878,6 +4893,7 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			}
 			const result = await provider.generateVariants({
 				prompt: opts.prompt,
+				...(opts.model !== undefined ? { model: opts.model } : {}),
 				count: opts.count,
 				...(opts.concurrency !== undefined ? { concurrency: opts.concurrency } : {}),
 				...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
@@ -4894,6 +4910,116 @@ export async function createEditor(options: EditorOptions): Promise<Editor> {
 			assertAlive();
 			recordAiTurn('generateVariants', opts.prompt, undefined);
 			return result;
+		},
+		async compare(opts: EditorAiCompareRequest): Promise<EditorAiCompareResult> {
+			const provider = await ensureAiProvider();
+			if (!provider.compare) {
+				throw Object.assign(new Error('editor.ai.compare: provider does not support compare'), { code: 'unsupported' });
+			}
+			const result = await provider.compare({
+				models: opts.models,
+				prompt: opts.prompt,
+				...(opts.image !== undefined ? { image: opts.image } : {}),
+				...(opts.aspectRatio !== undefined ? { aspectRatio: opts.aspectRatio } : {}),
+				...(opts.resolution !== undefined ? { resolution: opts.resolution } : {}),
+				...(opts.background !== undefined ? { background: opts.background } : {}),
+				...(opts.mimeType !== undefined ? { mimeType: opts.mimeType } : {}),
+				...(opts.thinkingLevel !== undefined ? { thinkingLevel: opts.thinkingLevel } : {}),
+				...(opts.references !== undefined ? { references: opts.references } : {}),
+				...(opts.palette !== undefined ? { palette: opts.palette } : {}),
+				...(opts.grounding !== undefined ? { grounding: opts.grounding } : {}),
+				...(opts.concurrency !== undefined ? { concurrency: opts.concurrency } : {}),
+				...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+				...(opts.onProgress !== undefined ? { onProgress: opts.onProgress } : {})
+			});
+			assertAlive();
+			recordAiTurn('compare', opts.prompt, undefined);
+			return result;
+		},
+		async insertComparisonLayers(
+			entries: readonly EditorAiCompareModelEntry[],
+			opts?: EditorAiInsertComparisonLayersOptions
+		): Promise<EditorAiComparisonLayersOutcome> {
+			assertAlive();
+			const successful = entries.filter(
+				(entry): entry is EditorAiCompareModelEntry & { readonly result: NonNullable<EditorAiCompareModelEntry['result']> } =>
+					entry.result !== undefined && entry.result.assets.length > 0
+			);
+			if (successful.length === 0) {
+				return { layerIds: [], nodeIds: [], assetIds: [], appliedModels: [] };
+			}
+			const sceneId = opts?.sceneId ?? activeSceneId;
+			const latest = store.get();
+			const scene = latest.scenes[requireSceneIndex(latest, sceneId)] as Scene;
+			const size = sceneSize(latest, scene);
+			const newAssets: AssetRef[] = [];
+			const newLayers: Layer[] = [];
+			const nodeIds: string[] = [];
+			const appliedModels: string[] = [];
+			for (let i = 0; i < successful.length; i++) {
+				const entry = successful[i]!;
+				const item = entry.result.assets[0]!;
+				const layerName = opts?.namePrefix ? `${opts.namePrefix} - ${entry.model}` : entry.model;
+				const provenance = item.provenance ?? { model: entry.model, operation: 'compare' };
+				const meta: Record<string, unknown> = {
+					ai: provenance,
+					aiCompare: {
+						model: entry.model,
+						latencyMs: entry.latencyMs,
+						adaptations: [...entry.adaptations]
+					}
+				};
+				const asset = await buildImageAssetRef(
+					item.bytes,
+					item.mimeType,
+					item.width ?? size.width,
+					item.height ?? size.height,
+					opts?.storage ?? 'external',
+					layerName,
+					meta
+				);
+				newAssets.push(asset);
+				const nodeId = createId('n');
+				nodeIds.push(nodeId);
+				appliedModels.push(entry.model);
+				const visible = opts?.soloTopLayer ? i === successful.length - 1 : true;
+				newLayers.push({
+					id: createId('l'),
+					name: layerName,
+					visible,
+					locked: false,
+					opacity: 1,
+					meta: { ...meta },
+					children: [
+						{
+							id: nodeId,
+							type: 'image',
+							name: layerName,
+							visible: true,
+							locked: false,
+							opacity: 1,
+							transform: { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, skewX: 0, skewY: 0, anchorX: 0, anchorY: 0 },
+							assetId: asset.id,
+							width: size.width,
+							height: size.height,
+							fit: opts?.fit ?? 'contain',
+							meta: { ...meta }
+						}
+					]
+				});
+			}
+			assertAlive();
+			const added = coreAddAssetsAndLayers(store, sceneId, {
+				assets: newAssets,
+				layers: newLayers,
+				label: 'ai-compare-layers'
+			});
+			return {
+				layerIds: added.layerIds,
+				nodeIds,
+				assetIds: added.assetIds,
+				appliedModels
+			};
 		},
 		getSession(): EditorAiSessionState {
 			return Object.freeze({

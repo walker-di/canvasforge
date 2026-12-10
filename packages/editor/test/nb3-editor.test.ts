@@ -1,4 +1,4 @@
-import { createNanoBanana3Provider, type ImageGenerationProvider } from '@canvasforge/ai';
+import { createGeminiImageProvider, createNanoBanana3Provider, type ImageGenerationProvider } from '@canvasforge/ai';
 import type { AssetRef, CFDocument } from '@canvasforge/core';
 import type { Renderer, RendererOptions } from '@canvasforge/renderer-pixi';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -282,5 +282,111 @@ describe('Phase 1C editor features (external assets, SVG decompose, AI, parallax
 		const upscaled = await editor.ai.upscale({ nodeId: generated.nodeId, targetResolution: '2K' });
 		expect(upscaled.nodeId).toBe(generated.nodeId);
 		expect(mockFetch).toHaveBeenCalledTimes(3);
+	});
+
+	it('accepts createGeminiImageProvider directly with model override, compare, and atomic insertComparisonLayers', async () => {
+		const fake = makeFakeRenderer();
+		const b64Png = Buffer.from(TINY_PNG_BYTES).toString('base64');
+		const requestedUrls: string[] = [];
+		const requestedBodies: Record<string, unknown>[] = [];
+		const mockFetch: typeof fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+			requestedUrls.push(url);
+			const parsed = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+			requestedBodies.push(parsed);
+			if (url.includes(':generateContent')) {
+				return new Response(
+					JSON.stringify({
+						candidates: [
+							{
+								content: {
+									parts: [{ inlineData: { mimeType: 'image/png', data: b64Png } }]
+								}
+							}
+						]
+					}),
+					{ status: 200, headers: { 'Content-Type': 'application/json' } }
+				);
+			}
+			return new Response(
+				JSON.stringify({
+					id: 'inter_gemini_direct',
+					outputs: [{ type: 'image', mime_type: 'image/png', data: b64Png }]
+				}),
+				{ status: 200, headers: { 'Content-Type': 'application/json' } }
+			);
+		}) as unknown as typeof fetch;
+
+		// Compile-time parity: createGeminiImageProvider() is directly assignable to EditorAiProvider with zero adapter.
+		const geminiProvider: ImageGenerationProvider = createGeminiImageProvider({
+			transport: 'direct',
+			apiKey: 'test-key',
+			fetch: mockFetch
+		});
+		const assignableCheck: EditorAiProvider = geminiProvider;
+
+		const editor = await createEditor({
+			document: makeDoc(),
+			assets: createMemoryAssetLoader({}),
+			renderer: fake.factory,
+			ai: assignableCheck,
+			audio: false,
+			media: false,
+			model3d: false
+		});
+		editors.push(editor);
+
+		// Per-request model override + '512' resolution
+		const flashGen = await editor.ai.generate({
+			prompt: 'minimalist origami crane',
+			model: 'gemini-3.1-flash-image',
+			resolution: '512',
+			aspectRatio: '1:1'
+		});
+		expect(flashGen.asset.mime).toBe('image/png');
+		expect(flashGen.asset.meta?.ai).toMatchObject({ model: 'gemini-3.1-flash-image', resolution: '512' });
+		expect(requestedBodies[0]?.['model']).toBe('gemini-3.1-flash-image');
+
+		// Side-by-side comparison across two models
+		const comparison = await editor.ai.compare({
+			models: ['gemini-nano-banana-3', 'gemini-3.1-flash-image'],
+			prompt: 'editorial poster of a neon ramen shop',
+			aspectRatio: '16:9',
+			resolution: '1K'
+		});
+		expect(comparison.prompt).toBe('editorial poster of a neon ramen shop');
+		expect(comparison.entries).toHaveLength(2);
+		expect(comparison.entries[0]?.model).toBe('gemini-nano-banana-3');
+		expect(comparison.entries[1]?.model).toBe('gemini-3.1-flash-image');
+		expect(comparison.entries[0]?.result?.assets.length).toBe(1);
+		expect(comparison.entries[1]?.result?.assets.length).toBe(1);
+		expect(comparison.totalEstimatedMicroUsd).toBeGreaterThan(0);
+
+		const layersBefore = editor.store.get().scenes[0]!.layers.length;
+		const inserted = await editor.ai.insertComparisonLayers(comparison.entries, {
+			namePrefix: 'Compare',
+			soloTopLayer: true
+		});
+		expect(inserted.layerIds).toHaveLength(2);
+		expect(inserted.nodeIds).toHaveLength(2);
+		expect(inserted.assetIds).toHaveLength(2);
+		expect(inserted.appliedModels).toEqual(['gemini-nano-banana-3', 'gemini-3.1-flash-image']);
+
+		const sceneLayers = editor.store.get().scenes[0]!.layers;
+		expect(sceneLayers).toHaveLength(layersBefore + 2);
+		const firstCompLayer = sceneLayers[layersBefore]!;
+		const secondCompLayer = sceneLayers[layersBefore + 1]!;
+		expect(firstCompLayer.name).toBe('Compare - gemini-nano-banana-3');
+		expect(firstCompLayer.visible).toBe(false);
+		expect(secondCompLayer.name).toBe('Compare - gemini-3.1-flash-image');
+		expect(secondCompLayer.visible).toBe(true);
+		expect(firstCompLayer.meta?.ai).toMatchObject({ model: 'gemini-nano-banana-3' });
+		expect(secondCompLayer.meta?.aiCompare).toMatchObject({ model: 'gemini-3.1-flash-image' });
+		expect(secondCompLayer.children[0]?.type).toBe('image');
+		expect(secondCompLayer.children[0]?.meta?.aiCompare).toMatchObject({ model: 'gemini-3.1-flash-image' });
+
+		// Atomic single-undo removes all inserted comparison layers
+		expect(editor.undo()).toBe(true);
+		expect(editor.store.get().scenes[0]!.layers).toHaveLength(layersBefore);
 	});
 });

@@ -137,7 +137,7 @@ export function buildLayerDecompositionPrompt(options?: {
 		`Decompose this image into ${finalNames.length} separate full-canvas PNG layers in exact bottom-to-top z-order:`,
 		numberedList,
 		presetGuidance,
-		'Keep every element at its exact original canvas coordinates, scale, and perspective — do not re-center, enlarge, or crop any layer.',
+		'Keep every element at its exact original canvas coordinates, scale, and perspective -- do not re-center, enlarge, or crop any layer.',
 		'Do not draw checkerboard patterns, solid white backgrounds, or solid black backgrounds behind transparent layers.'
 	];
 
@@ -165,7 +165,7 @@ export function buildCutoutPrompt(options?: {
 			`Image 1 is the clean original photograph/artwork. Image 2 is an annotated reference showing ${target} with coloured markup.`,
 			`Extract ${target} cleanly from Image 1 onto a pure transparent alpha background.`,
 			'Do not include any of the annotation lines, boxes, circles, or arrows from Image 2.',
-			'Preserve exact original scale and position — do not draw a checkerboard, white, or black background.'
+			'Preserve exact original scale and position -- do not draw a checkerboard, white, or black background.'
 		].join(' ');
 	}
 
