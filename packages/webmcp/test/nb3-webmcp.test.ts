@@ -116,15 +116,60 @@ describe('Phase 1C WebMCP tools (insert_image, parallax, decompose, conditional 
 		}
 	});
 
-	it('registers all 10 ai category tools when editor.ai is configured', async () => {
+	it('registers all 11 ai category tools when editor.ai is configured and supports model override + compare_models', async () => {
+		const seenGenerateModels: (string | undefined)[] = [];
+		const seenEditModels: (string | undefined)[] = [];
 		const mockAi: EditorAiProvider = {
-			generate: async () => ({
-				interactionId: 'int_ai_1',
-				assets: [{ bytes: TINY_PNG_BYTES, mimeType: 'image/png', width: 1024, height: 1024 }]
-			}),
-			edit: async () => ({
-				interactionId: 'int_ai_2',
-				assets: [{ bytes: TINY_PNG_BYTES, mimeType: 'image/png', width: 1024, height: 1024 }]
+			generate: async (req) => {
+				seenGenerateModels.push(req.model);
+				return {
+					interactionId: 'int_ai_1',
+					assets: [
+						{
+							bytes: TINY_PNG_BYTES,
+							mimeType: 'image/png',
+							width: 1024,
+							height: 1024,
+							provenance: { model: req.model ?? 'gemini-nano-banana-3', operation: 'generate' }
+						}
+					]
+				};
+			},
+			edit: async (req) => {
+				seenEditModels.push(req.model);
+				return {
+					interactionId: 'int_ai_2',
+					assets: [
+						{
+							bytes: TINY_PNG_BYTES,
+							mimeType: 'image/png',
+							width: 1024,
+							height: 1024,
+							provenance: { model: req.model ?? 'gemini-nano-banana-3', operation: 'edit' }
+						}
+					]
+				};
+			},
+			compare: async (req) => ({
+				prompt: req.prompt,
+				totalEstimatedMicroUsd: 130_000,
+				entries: req.models.map((model, idx) => ({
+					model,
+					latencyMs: 120 + idx * 30,
+					adaptations: idx === 1 ? ['resolution clamped'] : [],
+					result: {
+						estimatedMicroUsd: 65_000,
+						assets: [
+							{
+								bytes: TINY_PNG_BYTES,
+								mimeType: 'image/png',
+								width: 1024,
+								height: 1024,
+								provenance: { model, operation: 'compare', prompt: req.prompt }
+							}
+						]
+					}
+				}))
 			})
 		};
 		const editor = await createEditor({
@@ -150,14 +195,48 @@ describe('Phase 1C WebMCP tools (insert_image, parallax, decompose, conditional 
 			'inpaint_mask',
 			'upscale_image',
 			'generate_perception_map',
-			'export_layer_png'
+			'export_layer_png',
+			'compare_models'
 		]);
 
 		const genTool = aiTools.find((t) => t.name === 'generate_image')!;
-		const res = (await genTool.execute({ prompt: 'neon mountain' })) as WebMcpToolResult;
+		const res = (await genTool.execute({
+			prompt: 'neon mountain',
+			model: 'gemini-3.1-flash-image',
+			resolution: '512'
+		})) as WebMcpToolResult;
 		expect(res.ok).toBe(true);
+		expect(seenGenerateModels).toEqual(['gemini-3.1-flash-image']);
 		if (res.ok) {
 			expect(res['interactionId']).toBe('int_ai_1');
+			const editTool = aiTools.find((t) => t.name === 'edit_image')!;
+			const editRes = (await editTool.execute({
+				prompt: 'add fog',
+				nodeId: res['nodeId'],
+				model: 'gemini-3-pro-image'
+			})) as WebMcpToolResult;
+			expect(editRes.ok).toBe(true);
+			expect(seenEditModels).toEqual(['gemini-3-pro-image']);
 		}
+
+		const compareTool = aiTools.find((t) => t.name === 'compare_models')!;
+		const layersBefore = editor.store.get().scenes[0]!.layers.length;
+		const compareRes = (await compareTool.execute({
+			models: ['gemini-nano-banana-3', 'gemini-3.1-flash-image'],
+			prompt: 'minimalist coffee cup',
+			aspectRatio: '1:1',
+			resolution: '1K',
+			insertAsLayers: true
+		})) as WebMcpToolResult;
+		expect(compareRes.ok).toBe(true);
+		if (compareRes.ok) {
+			expect(compareRes['totalEstimatedMicroUsd']).toBe(130_000);
+			expect(compareRes['appliedModels']).toEqual(['gemini-nano-banana-3', 'gemini-3.1-flash-image']);
+			expect(Array.isArray(compareRes['layerIds'])).toBe(true);
+			expect((compareRes['layerIds'] as string[]).length).toBe(2);
+		}
+		expect(editor.store.get().scenes[0]!.layers).toHaveLength(layersBefore + 2);
+		expect(editor.undo()).toBe(true);
+		expect(editor.store.get().scenes[0]!.layers).toHaveLength(layersBefore);
 	});
 });

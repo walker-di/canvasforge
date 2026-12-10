@@ -21,11 +21,18 @@ import {
 	type Layer,
 	type NodeTransform
 } from '@canvasforge/core';
+import {
+	getGeminiImageModelSpec,
+	isGeminiImageModelId,
+	type GeminiImageModelId
+} from './models.js';
 import { encodeBase64Bytes } from './nano-banana-3.js';
 import { NB3_PARALLAX_3_DEPTHS } from './prompts.js';
 import {
 	AiError,
+	type AiCompareModelEntry,
 	type AiGeneratedAsset,
+	type AiGenerationProvenance,
 	type AiLayeredSvgResult,
 	type AiOperationResult,
 	type AiSessionState,
@@ -519,5 +526,112 @@ export function applyDensePerceptionMap(
 		assetId,
 		layerId: added.layerIds[0]!,
 		nodeId
+	};
+}
+
+/** Options for {@link applyComparisonLayers}. */
+export interface ApplyComparisonLayersOptions extends ApplyAiCommonOptions {
+	/** Image fit mode for each comparison layer node. Default `'contain'`. */
+	readonly fit?: 'fill' | 'contain' | 'cover' | undefined;
+	/** Layer insertion index (`0..scene.layers.length`). Default appends on top. */
+	readonly index?: number | undefined;
+	/** Optional prefix prepended to each model layer name (e.g. `'Compare'`). */
+	readonly namePrefix?: string | undefined;
+	/**
+	 * When `true`, only the topmost inserted comparison layer starts visible and earlier
+	 * layers start hidden so users can toggle between models cleanly. Default `false`.
+	 */
+	readonly soloTopLayer?: boolean | undefined;
+}
+
+/** Result of {@link applyComparisonLayers}. */
+export interface ApplyComparisonLayersResult {
+	readonly assetIds: readonly string[];
+	readonly layerIds: readonly string[];
+	readonly nodeIds: readonly string[];
+	readonly appliedModels: readonly GeminiImageModelId[];
+}
+
+/**
+ * Insert each successful model output from {@link AiCompareModelEntry} entries as a
+ * named CanvasForge `Layer` + `ImageNode` with provenance metadata in ONE atomic
+ * undoable command. Entries that failed or produced no assets are skipped.
+ */
+export function applyComparisonLayers(
+	store: DocumentStore,
+	sceneId: string,
+	entries: readonly AiCompareModelEntry[],
+	options?: ApplyComparisonLayersOptions
+): ApplyComparisonLayersResult {
+	const successful = entries.filter(
+		(entry): entry is AiCompareModelEntry & { readonly result: AiOperationResult } =>
+			entry.result !== undefined && entry.result.assets.length > 0
+	);
+	if (successful.length === 0) {
+		throw new AiError('INVALID_ARGUMENT', 'Comparison entries contain no successful image assets to apply.');
+	}
+
+	const { width, height } = getSceneSize(store, sceneId);
+	const genId = options?.createId ?? createId;
+	const assets: AssetRef[] = [];
+	const layers: Partial<Layer>[] = [];
+	const nodeIds: string[] = [];
+	const appliedModels: GeminiImageModelId[] = [];
+
+	for (let i = 0; i < successful.length; i++) {
+		const entry = successful[i]!;
+		const asset = entry.result.assets[0]!;
+		const assetId = genId('a');
+		const nodeId = genId('n');
+		const modelLabel = isGeminiImageModelId(entry.model)
+			? getGeminiImageModelSpec(entry.model).label
+			: entry.model;
+		const layerName = options?.namePrefix ? `${options.namePrefix} - ${modelLabel}` : modelLabel;
+		const provenance: AiGenerationProvenance = asset.provenance ?? {
+			provider: 'nano-banana-3',
+			model: entry.model,
+			operation: 'compare'
+		};
+		const meta: Record<string, unknown> = {
+			ai: provenance,
+			aiCompare: {
+				model: entry.model,
+				latencyMs: entry.latencyMs,
+				adaptations: [...entry.adaptations]
+			}
+		};
+
+		assets.push(buildImageAssetRef({ ...asset, provenance }, assetId, options?.resolveAssetSrc));
+		const node = buildFullCanvasImageNode(nodeId, assetId, width, height, {
+			name: layerName,
+			fit: options?.fit ?? 'contain',
+			meta
+		});
+		nodeIds.push(nodeId);
+		appliedModels.push(entry.model);
+
+		const visible = options?.soloTopLayer ? i === successful.length - 1 : true;
+		layers.push({
+			name: layerName,
+			visible,
+			children: [node],
+			meta
+		});
+	}
+
+	const added = addAssetsAndLayers(store, sceneId, {
+		assets,
+		layers,
+		index: options?.index,
+		label: options?.label ?? 'ai-compare-layers'
+	});
+
+	persistSessionIfPresent(store, options?.session);
+
+	return {
+		assetIds: added.assetIds,
+		layerIds: added.layerIds,
+		nodeIds,
+		appliedModels
 	};
 }

@@ -9,8 +9,17 @@
 
 import { validateBinaryMaskDimensions } from './alpha.js';
 import {
+	GEMINI_IMAGE_RESOLUTIONS,
+	adaptRequestForModel,
+	getGeminiImageModelSpec,
+	isGeminiImageModelId,
+	type GeminiImageModelId,
+	type GeminiImageResolution
+} from './models.js';
+import {
+	estimateGeminiImageMicroUsd,
 	estimateNanoBanana3MicroUsd,
-	getNanoBanana3Dimensions,
+	getGeminiImageDimensions,
 	isInputEligibleFor8KUpscale
 } from './pricing.js';
 import {
@@ -29,6 +38,9 @@ import {
 	type AiAssetRole,
 	type AiCapabilities,
 	type AiCommonRequestOptions,
+	type AiCompareModelEntry,
+	type AiCompareRequest,
+	type AiCompareResult,
 	type AiCutoutRequest,
 	type AiDecomposeLayersRequest,
 	type AiEditLayerRequest,
@@ -243,6 +255,35 @@ function assertValidResolution(resolution: string | undefined): asserts resoluti
 	}
 }
 
+function assertValidGeminiResolution(
+	resolution: string | undefined
+): asserts resolution is GeminiImageResolution | undefined {
+	if (resolution === undefined) return;
+	if (!(GEMINI_IMAGE_RESOLUTIONS as readonly string[]).includes(resolution)) {
+		throw new AiError(
+			'INVALID_ARGUMENT',
+			`Unsupported resolution "${resolution}". Supported resolutions: ${GEMINI_IMAGE_RESOLUTIONS.join(', ')}.`,
+			{ details: { resolution } }
+		);
+	}
+}
+
+function assertNb3FeatureSupported(
+	activeModel: string,
+	feature: 'transparency' | 'layerDecomposition' | 'layeredSvg' | 'hardMaskInpaint' | 'upscale' | 'densePerception',
+	operationName: string
+): void {
+	if (!isGeminiImageModelId(activeModel)) return;
+	const spec = getGeminiImageModelSpec(activeModel);
+	if (!spec[feature]) {
+		throw new AiError(
+			'UNSUPPORTED_OPERATION',
+			`Operation "${operationName}" is not supported on model "${activeModel}". Use "${NB3_MODEL_ID}" instead.`,
+			{ details: { model: activeModel, operation: operationName, feature } }
+		);
+	}
+}
+
 function assertValidThinkingLevel(level: string | undefined): asserts level is Nb3ThinkingLevel | undefined {
 	if (level === undefined) return;
 	if (!(NB3_THINKING_LEVELS as readonly string[]).includes(level)) {
@@ -303,11 +344,21 @@ function mergeReferences(
 	return [...presetRefs, ...requestRefs];
 }
 
-function resolveSessionChain(options: AiCommonRequestOptions): {
+function resolveSessionChain(
+	options: AiCommonRequestOptions,
+	activeModel: string
+): {
 	readonly previousInteractionId?: string | undefined;
 	readonly thoughtSignature?: string | undefined;
 	readonly turnIndex: number;
 } {
+	if (options.session && options.session.model !== activeModel) {
+		return {
+			previousInteractionId: undefined,
+			thoughtSignature: undefined,
+			turnIndex: 0
+		};
+	}
 	const activeTurn = getActiveAiSessionTurn(options.session);
 	return {
 		previousInteractionId: options.previousInteractionId ?? activeTurn?.interactionId,
@@ -342,6 +393,7 @@ interface PreparedImageBlock {
 }
 
 interface InternalCallSpec {
+	readonly model: string;
 	readonly operation: AiOperationKind;
 	readonly prompt?: string | undefined;
 	readonly images: readonly {
@@ -349,7 +401,8 @@ interface InternalCallSpec {
 		readonly referenceType?: 'base_image' | 'mask' | undefined;
 	}[];
 	readonly aspectRatio?: Nb3AspectRatio | undefined;
-	readonly resolution?: Nb3Resolution | undefined;
+	readonly resolution?: GeminiImageResolution | undefined;
+	readonly omitImageSize?: boolean | undefined;
 	readonly background?: Nb3Background | undefined;
 	readonly mimeType?: Nb3OutputMimeType | undefined;
 	readonly thinkingLevel?: Nb3ThinkingLevel | undefined;
@@ -579,7 +632,7 @@ function parseInteractionsResponse(
 	}
 
 	const expectedDims =
-		spec.aspectRatio && spec.resolution ? getNanoBanana3Dimensions(spec.aspectRatio, spec.resolution) : undefined;
+		spec.aspectRatio && spec.resolution ? getGeminiImageDimensions(spec.aspectRatio, spec.resolution) : undefined;
 
 	const textParts: string[] = [];
 	const thoughtSummaries: string[] = [];
@@ -649,13 +702,21 @@ function parseInteractionsResponse(
 		collectContent(raw.outputs);
 	}
 
-	const estimatedMicroUsd = estimateNanoBanana3MicroUsd({
-		operation: spec.operation,
-		resolution: spec.resolution ?? '1K',
-		thinkingLevel: spec.thinkingLevel ?? 'medium',
-		imageCount: spec.operation === 'svg_layering' ? undefined : Math.max(1, rawImages.length),
-		inputImageCount: spec.images.length
-	});
+	const estimatedMicroUsd = isGeminiImageModelId(model)
+		? estimateGeminiImageMicroUsd(model, {
+				operation: spec.operation,
+				resolution: spec.resolution ?? '1K',
+				thinkingLevel: spec.thinkingLevel ?? 'medium',
+				imageCount: spec.operation === 'svg_layering' ? undefined : Math.max(1, rawImages.length),
+				inputImageCount: spec.images.length
+			})
+		: estimateNanoBanana3MicroUsd({
+				operation: spec.operation,
+				resolution: (spec.resolution === '512' ? '1K' : spec.resolution) ?? '1K',
+				thinkingLevel: spec.thinkingLevel ?? 'medium',
+				imageCount: spec.operation === 'svg_layering' ? undefined : Math.max(1, rawImages.length),
+				inputImageCount: spec.images.length
+			});
 
 	const assets: AiGeneratedAsset[] = rawImages.map((img, idx) => {
 		const isSvg = img.mimeType === 'image/svg+xml';
@@ -759,7 +820,7 @@ function parseGenerateContentResponse(
 	const candidate = raw.candidates?.[0];
 	const parts = candidate?.content?.parts ?? [];
 	const expectedDims =
-		spec.aspectRatio && spec.resolution ? getNanoBanana3Dimensions(spec.aspectRatio, spec.resolution) : undefined;
+		spec.aspectRatio && spec.resolution ? getGeminiImageDimensions(spec.aspectRatio, spec.resolution) : undefined;
 
 	const textParts: string[] = [];
 	const thoughtSummaries: string[] = [];
@@ -795,13 +856,21 @@ function parseGenerateContentResponse(
 		}
 	}
 
-	const estimatedMicroUsd = estimateNanoBanana3MicroUsd({
-		operation: spec.operation,
-		resolution: spec.resolution ?? '1K',
-		thinkingLevel: spec.thinkingLevel ?? 'medium',
-		imageCount: spec.operation === 'svg_layering' ? undefined : Math.max(1, rawImages.length),
-		inputImageCount: spec.images.length
-	});
+	const estimatedMicroUsd = isGeminiImageModelId(model)
+		? estimateGeminiImageMicroUsd(model, {
+				operation: spec.operation,
+				resolution: spec.resolution ?? '1K',
+				thinkingLevel: spec.thinkingLevel ?? 'medium',
+				imageCount: spec.operation === 'svg_layering' ? undefined : Math.max(1, rawImages.length),
+				inputImageCount: spec.images.length
+			})
+		: estimateNanoBanana3MicroUsd({
+				operation: spec.operation,
+				resolution: (spec.resolution === '512' ? '1K' : spec.resolution) ?? '1K',
+				thinkingLevel: spec.thinkingLevel ?? 'medium',
+				imageCount: spec.operation === 'svg_layering' ? undefined : Math.max(1, rawImages.length),
+				inputImageCount: spec.images.length
+			});
 
 	const assets: AiGeneratedAsset[] = rawImages.map((img, idx) => {
 		const isSvg = img.mimeType === 'image/svg+xml';
@@ -1003,7 +1072,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 		if (spec.aspectRatio && spec.task !== 'upscale') {
 			responseFormat.aspect_ratio = spec.aspectRatio;
 		}
-		if (spec.resolution) {
+		if (spec.resolution && !spec.omitImageSize) {
 			responseFormat.image_size = spec.resolution;
 		}
 		if (spec.background && spec.task !== 'upscale' && spec.task !== 'svg_layering') {
@@ -1028,7 +1097,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 		}
 
 		const body: Record<string, unknown> = {
-			model,
+			model: spec.model,
 			input:
 				inputBlocks.length === 1 && inputBlocks[0]?.type === 'text'
 					? (inputBlocks[0].text as string)
@@ -1060,7 +1129,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 			body.stream = true;
 		}
 
-		spec.onProgress?.({ stage: 'generating', message: `Calling ${model} via Interactions API...` });
+		spec.onProgress?.({ stage: 'generating', message: `Calling ${spec.model} via Interactions API...` });
 
 		let response: Response;
 		try {
@@ -1134,13 +1203,13 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 
 			const interactionToParse: RawInteractionResponse =
 				finalInteraction ?? { id: streamedId, status: 'completed', steps: streamedSteps };
-			const result = parseInteractionsResponse(interactionToParse, model, spec, createdAt);
+			const result = parseInteractionsResponse(interactionToParse, spec.model, spec, createdAt);
 			spec.onProgress?.({ stage: 'completed', progress: 1 });
 			return result;
 		}
 
 		const json = (await response.json()) as RawInteractionResponse;
-		const result = parseInteractionsResponse(json, model, spec, createdAt);
+		const result = parseInteractionsResponse(json, spec.model, spec, createdAt);
 		spec.onProgress?.({ stage: 'completed', progress: 1 });
 		return result;
 	}
@@ -1178,7 +1247,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 
 		const imageConfig: Record<string, unknown> = {};
 		if (spec.aspectRatio && spec.task !== 'upscale') imageConfig.aspectRatio = spec.aspectRatio;
-		if (spec.resolution) imageConfig.imageSize = spec.resolution;
+		if (spec.resolution && !spec.omitImageSize) imageConfig.imageSize = spec.resolution;
 		if (spec.background && spec.task !== 'upscale' && spec.task !== 'svg_layering') {
 			imageConfig.background = spec.background.toUpperCase();
 		}
@@ -1215,11 +1284,11 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 			}
 		}
 
-		spec.onProgress?.({ stage: 'generating', message: `Calling ${model} via v1beta generateContent...` });
+		spec.onProgress?.({ stage: 'generating', message: `Calling ${spec.model} via v1beta generateContent...` });
 
 		let response: Response;
 		try {
-			response = await fetchImpl(`${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+			response = await fetchImpl(`${baseUrl}/v1beta/models/${encodeURIComponent(spec.model)}:generateContent`, {
 				method: 'POST',
 				headers: {
 					'x-goog-api-key': direct.apiKey,
@@ -1243,7 +1312,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 		}
 
 		const json = (await response.json()) as RawGenerateContentResponse;
-		const result = parseGenerateContentResponse(json, model, spec, options.now?.());
+		const result = parseGenerateContentResponse(json, spec.model, spec, options.now?.());
 		spec.onProgress?.({ stage: 'completed', progress: 1 });
 		return result;
 	}
@@ -1261,7 +1330,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 		}));
 
 		const payload: Record<string, unknown> = {
-			model,
+			model: spec.model,
 			operation: spec.operation,
 			...(spec.prompt !== undefined ? { prompt: spec.prompt } : {}),
 			images: serializedImages,
@@ -1385,7 +1454,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 				role,
 				...(layerIndex !== undefined ? { layerIndex } : {}),
 				...(desc.thoughtSignature !== undefined ? { thoughtSignature: desc.thoughtSignature } : {}),
-				provenance: buildProvenance(model, spec, {
+				provenance: buildProvenance(spec.model, spec, {
 					interactionId: meta.interactionId,
 					thoughtSignature: desc.thoughtSignature,
 					layerIndex,
@@ -1430,13 +1499,21 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 		const descriptors = finalPayload.assets?.length ? finalPayload.assets : streamedDescriptors;
 		const estimatedMicroUsd =
 			finalPayload.estimatedMicroUsd ??
-			estimateNanoBanana3MicroUsd({
-				operation: spec.operation,
-				resolution: spec.resolution ?? '1K',
-				thinkingLevel: spec.thinkingLevel ?? 'medium',
-				imageCount: spec.operation === 'svg_layering' ? undefined : Math.max(1, descriptors.length),
-				inputImageCount: spec.images.length
-			});
+			(isGeminiImageModelId(spec.model)
+				? estimateGeminiImageMicroUsd(spec.model, {
+						operation: spec.operation,
+						resolution: spec.resolution ?? '1K',
+						thinkingLevel: spec.thinkingLevel ?? 'medium',
+						imageCount: spec.operation === 'svg_layering' ? undefined : Math.max(1, descriptors.length),
+						inputImageCount: spec.images.length
+					})
+				: estimateNanoBanana3MicroUsd({
+						operation: spec.operation,
+						resolution: (spec.resolution === '512' ? '1K' : spec.resolution) ?? '1K',
+						thinkingLevel: spec.thinkingLevel ?? 'medium',
+						imageCount: spec.operation === 'svg_layering' ? undefined : Math.max(1, descriptors.length),
+						inputImageCount: spec.images.length
+					}));
 
 		spec.onProgress?.({ stage: 'decoding', message: `Loading ${descriptors.length} asset(s)...` });
 		const assets: AiGeneratedAsset[] = [];
@@ -1463,11 +1540,235 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 		};
 	}
 
+	async function executeProxyCompare(
+		proxy: NanoBanana3ProxyOptions,
+		request: AiCompareRequest
+	): Promise<AiCompareResult> {
+		const refs = mergeReferences(request.references, request.stylePreset?.referenceImages);
+		const prompt = composeStyledPrompt(request.prompt, {
+			stylePreset: request.stylePreset,
+			palette: request.palette
+		});
+		const serializedImage = request.image
+			? {
+					mimeType: request.image.mimeType,
+					...(request.image.uri ? { uri: request.image.uri } : { base64: getImageInputBase64(request.image) }),
+					...(request.image.width !== undefined ? { width: request.image.width } : {}),
+					...(request.image.height !== undefined ? { height: request.image.height } : {})
+				}
+			: undefined;
+		const serializedReferences = refs.map((ref) => ({
+			role: ref.role,
+			mimeType: ref.mimeType,
+			...(ref.uri ? { uri: ref.uri } : { base64: getImageInputBase64(ref) }),
+			...(ref.width !== undefined ? { width: ref.width } : {}),
+			...(ref.height !== undefined ? { height: ref.height } : {})
+		}));
+
+		const payload: Record<string, unknown> = {
+			operation: 'compare',
+			models: [...request.models],
+			prompt,
+			...(serializedImage !== undefined ? { image: serializedImage } : {}),
+			...(serializedReferences.length > 0 ? { references: serializedReferences } : {}),
+			...(request.aspectRatio !== undefined ? { aspectRatio: request.aspectRatio } : {}),
+			...(request.resolution !== undefined ? { resolution: request.resolution } : {}),
+			...(request.background !== undefined ? { background: request.background } : {}),
+			...(request.mimeType !== undefined ? { mimeType: request.mimeType } : {}),
+			...(request.thinkingLevel !== undefined ? { thinkingLevel: request.thinkingLevel } : {}),
+			...(request.thinkingSummaries !== undefined ? { thinkingSummaries: request.thinkingSummaries } : {}),
+			...(request.personGeneration !== undefined ? { personGeneration: request.personGeneration } : {}),
+			...(request.grounding !== undefined ? { grounding: request.grounding } : {}),
+			...(request.concurrency !== undefined ? { concurrency: request.concurrency } : {})
+		};
+
+		request.onProgress?.({ stage: 'queued', message: 'Sending compare request to AI proxy...' });
+
+		let response: Response;
+		try {
+			response = await fetchImpl(proxy.endpoint, {
+				method: 'POST',
+				headers: {
+					'Content-Type': 'application/json',
+					...(proxy.headers ?? {})
+				},
+				body: JSON.stringify(payload),
+				signal: request.signal
+			});
+		} catch (cause) {
+			if (request.signal?.aborted) {
+				throw new AiError('ABORTED', 'AI proxy compare request was aborted.', { cause });
+			}
+			throw new AiError('NETWORK_ERROR', cause instanceof Error ? cause.message : 'Proxy network error.', {
+				retryable: true,
+				cause
+			});
+		}
+
+		if (!response.ok) {
+			throw mapHttpError(response.status, await response.text());
+		}
+
+		interface ProxyCompareAssetDescriptor {
+			readonly mimeType: string;
+			readonly base64?: string | undefined;
+			readonly url?: string | undefined;
+			readonly width?: number | undefined;
+			readonly height?: number | undefined;
+			readonly label?: string | undefined;
+			readonly role?: AiAssetRole | undefined;
+			readonly thoughtSignature?: string | undefined;
+		}
+
+		interface ProxyCompareEntryPayload {
+			readonly model: GeminiImageModelId;
+			readonly result?: {
+				readonly assets?: readonly ProxyCompareAssetDescriptor[] | undefined;
+				readonly interactionId?: string | undefined;
+				readonly thoughtSignature?: string | undefined;
+				readonly text?: string | undefined;
+				readonly thoughtSummary?: string | undefined;
+				readonly grounding?: Nb3GroundingResult | undefined;
+				readonly usage?: AiTokenUsage | undefined;
+				readonly estimatedMicroUsd?: number | undefined;
+			} | undefined;
+			readonly error?: {
+				readonly code?: string | undefined;
+				readonly message?: string | undefined;
+			} | undefined;
+			readonly latencyMs?: number | undefined;
+			readonly adaptations?: readonly string[] | undefined;
+		}
+
+		interface ProxyComparePayload {
+			readonly prompt?: string | undefined;
+			readonly entries?: readonly ProxyCompareEntryPayload[] | undefined;
+			readonly totalEstimatedMicroUsd?: number | undefined;
+		}
+
+		const json = (await response.json()) as ProxyComparePayload;
+		const createdAt = options.now?.();
+		const entries: AiCompareModelEntry[] = [];
+		let totalEstimatedMicroUsd = 0;
+
+		for (const rawEntry of json.entries ?? []) {
+			if (rawEntry.error) {
+				entries.push({
+					model: rawEntry.model,
+					error: {
+						code: (rawEntry.error.code as AiError['code'] | undefined) ?? 'PROVIDER_ERROR',
+						message: rawEntry.error.message ?? 'Model comparison failed.'
+					},
+					latencyMs: rawEntry.latencyMs ?? 0,
+					adaptations: rawEntry.adaptations ?? []
+				});
+				continue;
+			}
+
+			if (!rawEntry.result) {
+				entries.push({
+					model: rawEntry.model,
+					error: { code: 'INVALID_RESPONSE', message: 'Proxy compare entry contained neither result nor error.' },
+					latencyMs: rawEntry.latencyMs ?? 0,
+					adaptations: rawEntry.adaptations ?? []
+				});
+				continue;
+			}
+
+			const descriptors = rawEntry.result.assets ?? [];
+			const estimatedMicroUsd =
+				rawEntry.result.estimatedMicroUsd ??
+				(isGeminiImageModelId(rawEntry.model)
+					? estimateGeminiImageMicroUsd(rawEntry.model, {
+							operation: request.image ? 'edit' : 'generate',
+							resolution: request.resolution ?? '1K',
+							thinkingLevel: request.thinkingLevel ?? 'medium',
+							imageCount: Math.max(1, descriptors.length),
+							inputImageCount: (request.image ? 1 : 0) + refs.length
+						})
+					: 33_600);
+
+			const entrySpec: InternalCallSpec = {
+				model: rawEntry.model,
+				operation: request.image ? 'edit' : 'generate',
+				prompt,
+				images: [],
+				aspectRatio: request.aspectRatio,
+				resolution: request.resolution
+			};
+
+			const assets: AiGeneratedAsset[] = [];
+			for (const desc of descriptors) {
+				let bytes: Uint8Array;
+				if (desc.base64) {
+					bytes = decodeBase64Bytes(desc.base64);
+				} else if (desc.url) {
+					const assetRes = await fetchImpl(desc.url, {
+						method: 'GET',
+						headers: proxy.headers ? { ...proxy.headers } : undefined,
+						signal: request.signal
+					});
+					if (!assetRes.ok) {
+						throw mapHttpError(assetRes.status, await assetRes.text());
+					}
+					bytes = new Uint8Array(await assetRes.arrayBuffer());
+				} else {
+					throw new AiError('INVALID_RESPONSE', 'Proxy compare asset descriptor must include base64 or url.');
+				}
+
+				const isSvg = desc.mimeType === 'image/svg+xml';
+				const svgText = isSvg ? textDecoder.decode(bytes) : undefined;
+				assets.push({
+					mimeType: desc.mimeType,
+					bytes,
+					...(desc.width !== undefined ? { width: desc.width } : {}),
+					...(desc.height !== undefined ? { height: desc.height } : {}),
+					...(svgText !== undefined ? { svgText } : {}),
+					...(desc.label !== undefined ? { label: desc.label } : {}),
+					role: desc.role ?? 'image',
+					...(desc.thoughtSignature !== undefined ? { thoughtSignature: desc.thoughtSignature } : {}),
+					provenance: buildProvenance(rawEntry.model, entrySpec, {
+						interactionId: rawEntry.result.interactionId,
+						thoughtSignature: desc.thoughtSignature ?? rawEntry.result.thoughtSignature,
+						estimatedMicroUsd,
+						createdAt
+					})
+				});
+			}
+
+			totalEstimatedMicroUsd += estimatedMicroUsd;
+			entries.push({
+				model: rawEntry.model,
+				result: {
+					assets,
+					...(rawEntry.result.interactionId !== undefined ? { interactionId: rawEntry.result.interactionId } : {}),
+					...(rawEntry.result.thoughtSignature !== undefined ? { thoughtSignature: rawEntry.result.thoughtSignature } : {}),
+					...(rawEntry.result.text !== undefined ? { text: rawEntry.result.text } : {}),
+					...(rawEntry.result.thoughtSummary !== undefined ? { thoughtSummary: rawEntry.result.thoughtSummary } : {}),
+					...(rawEntry.result.grounding !== undefined ? { grounding: rawEntry.result.grounding } : {}),
+					...(rawEntry.result.usage !== undefined ? { usage: rawEntry.result.usage } : {}),
+					estimatedMicroUsd
+				},
+				latencyMs: rawEntry.latencyMs ?? 0,
+				adaptations: rawEntry.adaptations ?? []
+			});
+		}
+
+		request.onProgress?.({ stage: 'completed', progress: 1 });
+		return {
+			prompt: json.prompt ?? request.prompt,
+			entries,
+			totalEstimatedMicroUsd: json.totalEstimatedMicroUsd ?? totalEstimatedMicroUsd
+		};
+	}
+
 	async function dispatch(spec: InternalCallSpec): Promise<AiOperationResult> {
 		if (options.transport === 'proxy') {
 			return executeProxy(options, spec);
 		}
-		if (options.apiMode === 'generateContent') {
+		const modelPrefersGenerateContent =
+			isGeminiImageModelId(spec.model) && getGeminiImageModelSpec(spec.model).preferredApiMode === 'generateContent';
+		if (options.apiMode === 'generateContent' || modelPrefersGenerateContent) {
 			return executeDirectGenerateContent(options, spec);
 		}
 		return executeDirectInteractions(options, spec);
@@ -1480,34 +1781,70 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 
 		async generate(request: AiGenerateRequest): Promise<AiOperationResult> {
 			assertNoForbiddenParams(request);
-			const resolution = request.resolution ?? request.stylePreset?.defaultResolution ?? '1K';
-			const aspectRatio = request.aspectRatio ?? request.stylePreset?.defaultAspectRatio;
-			const thinkingLevel = request.thinkingLevel ?? request.stylePreset?.defaultThinkingLevel ?? 'medium';
-			assertValidResolution(resolution);
-			assertValidThinkingLevel(thinkingLevel);
+			const activeModel = request.model ?? model;
+			const rawResolution = request.resolution ?? request.stylePreset?.defaultResolution ?? '1K';
+			const rawAspectRatio = request.aspectRatio ?? request.stylePreset?.defaultAspectRatio;
+			const rawThinkingLevel = request.thinkingLevel ?? request.stylePreset?.defaultThinkingLevel ?? 'medium';
+			assertValidThinkingLevel(rawThinkingLevel);
 			assertValidBackgroundMime(request.background, request.mimeType);
 
-			const refs = mergeReferences(request.references, request.stylePreset?.referenceImages);
-			assertValidReferences(refs);
+			const rawRefs = mergeReferences(request.references, request.stylePreset?.referenceImages);
+			let resolution: GeminiImageResolution = rawResolution;
+			let aspectRatio: Nb3AspectRatio | undefined = rawAspectRatio;
+			let thinkingLevel: Nb3ThinkingLevel | undefined = rawThinkingLevel;
+			let thinkingSummaries = request.thinkingSummaries;
+			let grounding = request.grounding;
+			let background = request.background;
+			let refs: readonly Nb3ReferenceImage[] = rawRefs;
+			let omitImageSize: boolean | undefined;
+
+			if (activeModel === NB3_MODEL_ID) {
+				assertValidResolution(rawResolution);
+				assertValidReferences(rawRefs);
+			} else {
+				assertValidGeminiResolution(rawResolution);
+				if (isGeminiImageModelId(activeModel)) {
+					const spec = getGeminiImageModelSpec(activeModel);
+					omitImageSize = spec.omitImageSize;
+					const { adapted } = adaptRequestForModel(activeModel, {
+						resolution: rawResolution,
+						aspectRatio: rawAspectRatio,
+						thinkingLevel: rawThinkingLevel,
+						thinkingSummaries: request.thinkingSummaries,
+						grounding: request.grounding,
+						background: request.background,
+						references: rawRefs
+					});
+					resolution = adapted.resolution ?? spec.resolutions[0] ?? '1K';
+					aspectRatio = adapted.aspectRatio;
+					thinkingLevel = adapted.thinkingLevel;
+					thinkingSummaries = adapted.thinkingSummaries;
+					grounding = adapted.grounding;
+					background = adapted.background;
+					refs = adapted.references ?? [];
+				}
+			}
 
 			const prompt = composeStyledPrompt(request.prompt, {
 				stylePreset: request.stylePreset,
 				palette: request.palette
 			});
-			const chain = resolveSessionChain(request);
+			const chain = resolveSessionChain(request, activeModel);
 
 			return dispatch({
+				model: activeModel,
 				operation: 'generate',
 				prompt,
 				images: refs.map((input) => ({ input })),
 				aspectRatio,
 				resolution,
-				background: request.background,
+				omitImageSize,
+				background,
 				mimeType: request.mimeType,
 				thinkingLevel,
-				thinkingSummaries: request.thinkingSummaries,
+				thinkingSummaries,
 				personGeneration: request.personGeneration,
-				grounding: request.grounding,
+				grounding,
 				previousInteractionId: chain.previousInteractionId,
 				thoughtSignature: chain.thoughtSignature,
 				turnIndex: chain.turnIndex,
@@ -1519,33 +1856,69 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 
 		async edit(request: AiEditRequest): Promise<AiOperationResult> {
 			assertNoForbiddenParams(request);
-			const resolution = request.resolution ?? request.stylePreset?.defaultResolution ?? '1K';
-			const thinkingLevel = request.thinkingLevel ?? request.stylePreset?.defaultThinkingLevel ?? 'medium';
-			assertValidResolution(resolution);
-			assertValidThinkingLevel(thinkingLevel);
+			const activeModel = request.model ?? model;
+			const rawResolution = request.resolution ?? request.stylePreset?.defaultResolution ?? '1K';
+			const rawThinkingLevel = request.thinkingLevel ?? request.stylePreset?.defaultThinkingLevel ?? 'medium';
+			assertValidThinkingLevel(rawThinkingLevel);
 			assertValidBackgroundMime(request.background, request.mimeType);
 
-			const refs = mergeReferences(request.references, request.stylePreset?.referenceImages);
-			assertValidReferences(refs);
+			const rawRefs = mergeReferences(request.references, request.stylePreset?.referenceImages);
+			let resolution: GeminiImageResolution = rawResolution;
+			let aspectRatio: Nb3AspectRatio | undefined = request.aspectRatio;
+			let thinkingLevel: Nb3ThinkingLevel | undefined = rawThinkingLevel;
+			let thinkingSummaries = request.thinkingSummaries;
+			let grounding = request.grounding;
+			let background = request.background;
+			let refs: readonly Nb3ReferenceImage[] = rawRefs;
+			let omitImageSize: boolean | undefined;
+
+			if (activeModel === NB3_MODEL_ID) {
+				assertValidResolution(rawResolution);
+				assertValidReferences(rawRefs);
+			} else {
+				assertValidGeminiResolution(rawResolution);
+				if (isGeminiImageModelId(activeModel)) {
+					const spec = getGeminiImageModelSpec(activeModel);
+					omitImageSize = spec.omitImageSize;
+					const { adapted } = adaptRequestForModel(activeModel, {
+						resolution: rawResolution,
+						aspectRatio: request.aspectRatio,
+						thinkingLevel: rawThinkingLevel,
+						thinkingSummaries: request.thinkingSummaries,
+						grounding: request.grounding,
+						background: request.background,
+						references: rawRefs
+					});
+					resolution = adapted.resolution ?? spec.resolutions[0] ?? '1K';
+					aspectRatio = adapted.aspectRatio;
+					thinkingLevel = adapted.thinkingLevel;
+					thinkingSummaries = adapted.thinkingSummaries;
+					grounding = adapted.grounding;
+					background = adapted.background;
+					refs = adapted.references ?? [];
+				}
+			}
 
 			const prompt = composeStyledPrompt(request.prompt, {
 				stylePreset: request.stylePreset,
 				palette: request.palette
 			});
-			const chain = resolveSessionChain(request);
+			const chain = resolveSessionChain(request, activeModel);
 
 			return dispatch({
+				model: activeModel,
 				operation: 'edit',
 				prompt,
 				images: [{ input: request.image }, ...refs.map((input) => ({ input }))],
-				aspectRatio: request.aspectRatio,
+				aspectRatio,
 				resolution,
-				background: request.background,
+				omitImageSize,
+				background,
 				mimeType: request.mimeType,
 				thinkingLevel,
-				thinkingSummaries: request.thinkingSummaries,
+				thinkingSummaries,
 				personGeneration: request.personGeneration,
-				grounding: request.grounding,
+				grounding,
 				previousInteractionId: chain.previousInteractionId,
 				thoughtSignature: chain.thoughtSignature,
 				turnIndex: chain.turnIndex,
@@ -1557,6 +1930,8 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 
 		async decomposeLayers(request: AiDecomposeLayersRequest): Promise<AiOperationResult> {
 			assertNoForbiddenParams(request);
+			const activeModel = request.model ?? model;
+			assertNb3FeatureSupported(activeModel, 'layerDecomposition', 'decomposeLayers');
 			const resolution = request.resolution ?? '2K';
 			const thinkingLevel = request.thinkingLevel ?? 'high';
 			assertValidResolution(resolution);
@@ -1574,10 +1949,11 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 				stylePreset: request.stylePreset,
 				palette: request.palette
 			});
-			const chain = resolveSessionChain(request);
+			const chain = resolveSessionChain(request, activeModel);
 
 			// Critical NB3 rule: omit `background` (or 'auto') so Layer 0 remains opaque while Layers 1..N are RGBA PNGs.
 			return dispatch({
+				model: activeModel,
 				operation: 'decompose_layers',
 				prompt,
 				images: [{ input: request.image }, ...refs.map((input) => ({ input }))],
@@ -1601,15 +1977,19 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 
 		async editLayer(request: AiEditLayerRequest): Promise<AiOperationResult> {
 			assertNoForbiddenParams(request);
+			const activeModel = request.model ?? model;
 			if (!Number.isInteger(request.layerIndex) || request.layerIndex < 0) {
 				throw new AiError('INVALID_ARGUMENT', `layerIndex must be a non-negative integer, got ${request.layerIndex}.`);
+			}
+			const isBackgroundPlate = request.layerIndex === 0;
+			if (!isBackgroundPlate) {
+				assertNb3FeatureSupported(activeModel, 'transparency', 'editLayer');
 			}
 			const resolution = request.resolution ?? '2K';
 			const thinkingLevel = request.thinkingLevel ?? 'medium';
 			assertValidResolution(resolution);
 			assertValidThinkingLevel(thinkingLevel);
 
-			const isBackgroundPlate = request.layerIndex === 0;
 			const background: Nb3Background = isBackgroundPlate ? 'opaque' : 'transparent';
 			const mimeType: Nb3OutputMimeType = isBackgroundPlate ? (request.mimeType ?? 'image/png') : 'image/png';
 			assertValidBackgroundMime(background, mimeType);
@@ -1621,9 +2001,10 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 				stylePreset: request.stylePreset,
 				palette: request.palette
 			});
-			const chain = resolveSessionChain(request);
+			const chain = resolveSessionChain(request, activeModel);
 
 			return dispatch({
+				model: activeModel,
 				operation: 'edit_layer',
 				prompt,
 				images: [{ input: request.layerImage }, ...refs.map((input) => ({ input }))],
@@ -1649,6 +2030,8 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 
 		async generateLayeredSvg(request: AiGenerateLayeredSvgRequest): Promise<AiLayeredSvgResult> {
 			assertNoForbiddenParams(request);
+			const activeModel = request.model ?? model;
+			assertNb3FeatureSupported(activeModel, 'layeredSvg', 'generateLayeredSvg');
 			const resolution = request.resolution ?? request.stylePreset?.defaultResolution ?? '2K';
 			const aspectRatio = request.aspectRatio ?? request.stylePreset?.defaultAspectRatio;
 			const thinkingLevel = request.thinkingLevel ?? request.stylePreset?.defaultThinkingLevel ?? 'medium';
@@ -1662,6 +2045,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 
 			// Hard NB3 rules: single-turn only (no previous_interaction_id), no tools, response_modalities: ['text', 'image'].
 			const result = await dispatch({
+				model: activeModel,
 				operation: 'svg_layering',
 				prompt,
 				images: (request.images ?? []).map((input) => ({ input })),
@@ -1694,6 +2078,8 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 
 		async removeBackground(request: AiCutoutRequest): Promise<AiOperationResult> {
 			assertNoForbiddenParams(request);
+			const activeModel = request.model ?? model;
+			assertNb3FeatureSupported(activeModel, 'transparency', 'cutout');
 			const resolution = request.resolution ?? '2K';
 			const thinkingLevel = request.thinkingLevel ?? 'medium';
 			assertValidResolution(resolution);
@@ -1710,7 +2096,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 				stylePreset: request.stylePreset,
 				palette: request.palette
 			});
-			const chain = resolveSessionChain(request);
+			const chain = resolveSessionChain(request, activeModel);
 
 			const images: { readonly input: Nb3ImageInput }[] = [{ input: request.image }];
 			if (request.annotatedImage) {
@@ -1721,6 +2107,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 			}
 
 			return dispatch({
+				model: activeModel,
 				operation: 'cutout',
 				prompt,
 				images,
@@ -1744,14 +2131,45 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 
 		async inpaintMask(request: AiInpaintMaskRequest): Promise<AiOperationResult> {
 			assertNoForbiddenParams(request);
+			const activeModel = request.model ?? model;
 			const mode = request.mode ?? 'hard';
-			const resolution = request.resolution ?? '2K';
-			const thinkingLevel = request.thinkingLevel ?? 'medium';
-			assertValidResolution(resolution);
-			assertValidThinkingLevel(thinkingLevel);
+			if (mode === 'hard') {
+				assertNb3FeatureSupported(activeModel, 'hardMaskInpaint', 'inpaintMask');
+			}
+			const rawResolution = request.resolution ?? '2K';
+			const rawThinkingLevel = request.thinkingLevel ?? 'medium';
+			assertValidThinkingLevel(rawThinkingLevel);
 
-			const refs = mergeReferences(request.references, request.stylePreset?.referenceImages);
-			assertValidReferences(refs);
+			const rawRefs = mergeReferences(request.references, request.stylePreset?.referenceImages);
+			let resolution: GeminiImageResolution = rawResolution;
+			let thinkingLevel: Nb3ThinkingLevel | undefined = rawThinkingLevel;
+			let thinkingSummaries = request.thinkingSummaries;
+			let grounding = request.grounding;
+			let refs: readonly Nb3ReferenceImage[] = rawRefs;
+			let omitImageSize: boolean | undefined;
+
+			if (activeModel === NB3_MODEL_ID) {
+				assertValidResolution(rawResolution);
+				assertValidReferences(rawRefs);
+			} else {
+				assertValidGeminiResolution(rawResolution);
+				if (isGeminiImageModelId(activeModel)) {
+					const spec = getGeminiImageModelSpec(activeModel);
+					omitImageSize = spec.omitImageSize;
+					const { adapted } = adaptRequestForModel(activeModel, {
+						resolution: rawResolution,
+						thinkingLevel: rawThinkingLevel,
+						thinkingSummaries: request.thinkingSummaries,
+						grounding: request.grounding,
+						references: rawRefs
+					});
+					resolution = adapted.resolution ?? spec.resolutions[0] ?? '1K';
+					thinkingLevel = adapted.thinkingLevel;
+					thinkingSummaries = adapted.thinkingSummaries;
+					grounding = adapted.grounding;
+					refs = adapted.references ?? [];
+				}
+			}
 
 			if (mode === 'hard') {
 				if (request.maskImage.mimeType !== 'image/png') {
@@ -1780,7 +2198,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 				stylePreset: request.stylePreset,
 				palette: request.palette
 			});
-			const chain = resolveSessionChain(request);
+			const chain = resolveSessionChain(request, activeModel);
 
 			const images: { readonly input: Nb3ImageInput; readonly referenceType?: 'base_image' | 'mask' | undefined }[] =
 				mode === 'hard'
@@ -1794,15 +2212,17 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 			}
 
 			return dispatch({
+				model: activeModel,
 				operation: 'inpaint_mask',
 				prompt,
 				images,
 				resolution,
+				omitImageSize,
 				mimeType: request.mimeType,
 				thinkingLevel,
-				thinkingSummaries: request.thinkingSummaries,
+				thinkingSummaries,
 				personGeneration: request.personGeneration,
-				grounding: request.grounding,
+				grounding,
 				previousInteractionId: chain.previousInteractionId,
 				thoughtSignature: chain.thoughtSignature,
 				turnIndex: chain.turnIndex,
@@ -1814,6 +2234,8 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 
 		async upscale(request: AiUpscaleRequest): Promise<AiUpscaleResult> {
 			assertNoForbiddenParams(request);
+			const activeModel = request.model ?? model;
+			assertNb3FeatureSupported(activeModel, 'upscale', 'upscale');
 			const targetResolution = request.targetResolution ?? '2K';
 			if (targetResolution !== '2K' && targetResolution !== '4K' && targetResolution !== '8K') {
 				throw new AiError(
@@ -1853,6 +2275,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 					message: 'Hop 1/2: Upscaling input to 2K...'
 				});
 				const hop1 = await dispatch({
+					model: activeModel,
 					operation: 'upscale',
 					images: request.images.map((input) => ({ input })),
 					resolution: '2K',
@@ -1875,6 +2298,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 					height: asset.height
 				}));
 				const hop2 = await dispatch({
+					model: activeModel,
 					operation: 'upscale',
 					images: intermediateImages.map((input) => ({ input })),
 					resolution: '8K',
@@ -1892,6 +2316,7 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 			}
 
 			const single = await dispatch({
+				model: activeModel,
 				operation: 'upscale',
 				images: request.images.map((input) => ({ input })),
 				resolution: targetResolution,
@@ -1909,6 +2334,8 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 
 		async generatePerceptionMap(request: AiPerceptionMapRequest): Promise<AiOperationResult> {
 			assertNoForbiddenParams(request);
+			const activeModel = request.model ?? model;
+			assertNb3FeatureSupported(activeModel, 'densePerception', 'generatePerceptionMap');
 			const resolution = request.resolution ?? '2K';
 			const thinkingLevel = request.thinkingLevel ?? 'high';
 			assertValidResolution(resolution);
@@ -1921,9 +2348,10 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 				depthMode: request.depthMode,
 				extraInstructions: request.prompt
 			});
-			const chain = resolveSessionChain(request);
+			const chain = resolveSessionChain(request, activeModel);
 
 			return dispatch({
+				model: activeModel,
 				operation: 'perception',
 				prompt,
 				images: [{ input: request.image }, ...refs.map((input) => ({ input }))],
@@ -1978,8 +2406,149 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 				variants: results,
 				totalEstimatedMicroUsd
 			};
+		},
+
+		async compare(request: AiCompareRequest): Promise<AiCompareResult> {
+			assertNoForbiddenParams(request);
+			if (!request.models || request.models.length === 0) {
+				throw new AiError('INVALID_ARGUMENT', 'compare requires at least 1 model in request.models.');
+			}
+			for (const modelId of request.models) {
+				if (!isGeminiImageModelId(modelId)) {
+					throw new AiError('INVALID_ARGUMENT', `Unknown Gemini image model "${String(modelId)}" in compare request.`, {
+						details: { model: modelId }
+					});
+				}
+			}
+
+			if (options.transport === 'proxy') {
+				return executeProxyCompare(options, request);
+			}
+
+			const count = request.models.length;
+			const concurrency = Math.min(count, Math.max(1, Math.floor(request.concurrency ?? 4)));
+			const entries: AiCompareModelEntry[] = new Array(count);
+			let nextIndex = 0;
+
+			const rawRefs = mergeReferences(request.references, request.stylePreset?.referenceImages);
+			const rawResolution = request.resolution ?? request.stylePreset?.defaultResolution ?? '1K';
+			const rawAspectRatio = request.aspectRatio ?? request.stylePreset?.defaultAspectRatio;
+			const rawThinkingLevel = request.thinkingLevel ?? request.stylePreset?.defaultThinkingLevel;
+
+			const worker = async (): Promise<void> => {
+				while (nextIndex < count) {
+					const idx = nextIndex++;
+					const modelId = request.models[idx]!;
+					const startMs = Date.now();
+					const { adapted, notes } = adaptRequestForModel(modelId, {
+						resolution: rawResolution,
+						aspectRatio: rawAspectRatio,
+						thinkingLevel: rawThinkingLevel,
+						thinkingSummaries: request.thinkingSummaries,
+						grounding: request.grounding,
+						background: request.background,
+						references: rawRefs.length > 0 ? rawRefs : undefined
+					});
+
+					const onModelProgress = request.onProgress
+						? (evt: AiProgressEvent) => request.onProgress?.({ ...evt, model: modelId })
+						: undefined;
+
+					try {
+						const result = request.image
+							? await provider.edit({
+									model: modelId,
+									image: request.image,
+									prompt: request.prompt,
+									aspectRatio: adapted.aspectRatio,
+									resolution: adapted.resolution,
+									background: adapted.background,
+									mimeType: request.mimeType,
+									thinkingLevel: adapted.thinkingLevel,
+									thinkingSummaries: adapted.thinkingSummaries,
+									personGeneration: request.personGeneration,
+									grounding: adapted.grounding,
+									palette: request.palette,
+									references: adapted.references,
+									stylePreset: request.stylePreset
+										? { ...request.stylePreset, referenceImages: undefined }
+										: undefined,
+									store: request.store,
+									signal: request.signal,
+									onProgress: onModelProgress
+								})
+							: await provider.generate({
+									model: modelId,
+									prompt: request.prompt,
+									aspectRatio: adapted.aspectRatio,
+									resolution: adapted.resolution,
+									background: adapted.background,
+									mimeType: request.mimeType,
+									thinkingLevel: adapted.thinkingLevel,
+									thinkingSummaries: adapted.thinkingSummaries,
+									personGeneration: request.personGeneration,
+									grounding: adapted.grounding,
+									palette: request.palette,
+									references: adapted.references,
+									stylePreset: request.stylePreset
+										? { ...request.stylePreset, referenceImages: undefined }
+										: undefined,
+									store: request.store,
+									signal: request.signal,
+									onProgress: onModelProgress
+								});
+
+						entries[idx] = {
+							model: modelId,
+							result,
+							latencyMs: Math.max(0, Date.now() - startMs),
+							adaptations: notes
+						};
+					} catch (err) {
+						const error =
+							err instanceof AiError
+								? { code: err.code, message: err.message }
+								: {
+										code: 'PROVIDER_ERROR' as const,
+										message: err instanceof Error ? err.message : String(err)
+									};
+						entries[idx] = {
+							model: modelId,
+							error,
+							latencyMs: Math.max(0, Date.now() - startMs),
+							adaptations: notes
+						};
+					}
+				}
+			};
+
+			const workers: Promise<void>[] = [];
+			for (let w = 0; w < concurrency; w++) {
+				workers.push(worker());
+			}
+			await Promise.all(workers);
+
+			let totalEstimatedMicroUsd = 0;
+			for (const entry of entries) {
+				if (entry.result) {
+					totalEstimatedMicroUsd += entry.result.estimatedMicroUsd;
+				}
+			}
+
+			return {
+				prompt: request.prompt,
+				entries,
+				totalEstimatedMicroUsd
+			};
 		}
 	};
 
 	return provider;
 }
+
+/**
+ * Multi-model alias for {@link createNanoBanana3Provider} supporting all 6 Gemini image models
+ * (`gemini-nano-banana-3`, `gemini-nano-banana-2.1`, `gemini-3-pro-image`, `gemini-3.1-flash-image`,
+ * `gemini-3.1-flash-lite-image`, and `gemini-2.5-flash-image`) plus side-by-side `compare()`.
+ */
+export const createGeminiImageProvider = createNanoBanana3Provider;
