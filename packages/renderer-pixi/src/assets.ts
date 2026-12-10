@@ -15,7 +15,7 @@ export const DEFAULT_PREVIEW_MAX_TEXTURE_SIDE = 4096;
 /** Default intra-scene decoded image texture VRAM budget, bytes (512 MiB). */
 export const DEFAULT_TEXTURE_BYTE_BUDGET = 512 * 1024 * 1024;
 
-/** Tuning options for {@link AssetCache}. */
+/** Tuning options for `AssetCache`. */
 export interface AssetCacheOptions {
 	/** Maximum decoded image texture side in px. Default {@link DEFAULT_PREVIEW_MAX_TEXTURE_SIDE}. */
 	maxTextureSide?: number;
