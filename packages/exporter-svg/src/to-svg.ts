@@ -10,7 +10,6 @@ import {
 	PathDataError,
 	applyTemplateVariables,
 	resolveTemplate,
-	cameraTransform,
 	clampCornerRadius,
 	colorAdjustmentMatrix,
 	decodeDataUrl,
@@ -18,6 +17,7 @@ import {
 	encodeBase64,
 	invertMatrix,
 	isNeutralFilter,
+	layerCameraTransform,
 	layoutText,
 	linearGradientLine,
 	localMatrix,
@@ -1410,20 +1410,37 @@ class Exporter {
 		const { width, height } = this.sceneSize();
 		const options = this.options;
 		this.outputScale = Math.sqrt(((options.width ?? width) / width) * ((options.height ?? height) / height));
+		const exportedLayers = this.exportedLayers();
+		const cameraRect = options.camera && this.scene.camera ? sampleNormRect(this.scene.camera.rect, this.localMs) : undefined;
+		const hasParallax = cameraRect !== undefined && exportedLayers.some((layer) => (layer.parallax ?? 1) !== 1);
 		let cameraAttribute: string | undefined;
-		if (options.camera && this.scene.camera) {
-			const camera = cameraTransform(sampleNormRect(this.scene.camera.rect, this.localMs), width, height, width, height);
+		if (cameraRect !== undefined && !hasParallax) {
+			const camera = layerCameraTransform(cameraRect, { width, height }, { width, height }, 1);
 			this.root = [camera.scaleX, 0, 0, camera.scaleY, camera.x, camera.y];
 			if (!isIdentityAttr(this.root)) cameraAttribute = matrixAttr(this.root);
 		}
 		const layers: string[] = [];
 		// Output depth (root <svg> = 1) of a top-level node's <g>: root > [camera <g>] > layer <g> > node.
 		const nodeDepth = cameraAttribute ? 4 : 3;
-		for (const layer of this.exportedLayers()) {
+		for (const layer of exportedLayers) {
+			let layerTransformAttr: string | undefined;
+			if (cameraRect !== undefined && hasParallax) {
+				const camera = layerCameraTransform(cameraRect, { width, height }, { width, height }, layer.parallax ?? 1);
+				this.root = [camera.scaleX, 0, 0, camera.scaleY, camera.x, camera.y];
+				if (!isIdentityAttr(this.root)) layerTransformAttr = matrixAttr(this.root);
+			}
 			const parts: string[] = [];
 			for (const node of layer.children) parts.push(await this.node(node, { world: this.root, alpha: layer.opacity, blend: 'normal', masks: [], depth: nodeDepth }));
 			const content = parts.join('');
-			if (content !== '') layers.push(element('g', [['data-cf-layer', layer.id]], content));
+			if (content !== '') {
+				layers.push(
+					element(
+						'g',
+						layerTransformAttr ? [['data-cf-layer', layer.id], ['transform', layerTransformAttr]] : [['data-cf-layer', layer.id]],
+						content
+					)
+				);
+			}
 		}
 		let background = '';
 		if (options.background !== false) {

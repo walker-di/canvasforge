@@ -9,7 +9,8 @@ export const WEBMCP_CATEGORIES = [
 	'timeline',
 	'templates',
 	'storyboard',
-	'export'
+	'export',
+	'ai'
 ] as const;
 
 /** A CanvasForge WebMCP tool category. */

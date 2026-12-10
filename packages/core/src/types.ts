@@ -72,6 +72,8 @@ export interface AssetRef {
 	height?: number | undefined;
 	durationMs?: Ms | undefined;
 	hasAudio?: boolean | undefined;
+	/** Host / provenance metadata. Never interpreted by the engine. */
+	meta?: Record<string, unknown> | undefined;
 }
 
 /** A font face the document's text uses, loaded from a `font` asset. Exports never fall back to system fonts. */
@@ -367,6 +369,8 @@ export interface NodeBase {
 	/** Visibility window inside the scene. */
 	clip?: { startMs: Ms; durationMs: Ms } | undefined;
 	effects?: EffectRef[] | undefined;
+	/** Host / provenance metadata. Never interpreted by the engine. */
+	meta?: Record<string, unknown> | undefined;
 }
 
 /** Character style of a text node (`TextNode.base`) and of its style runs. */
@@ -572,6 +576,14 @@ export interface Layer {
 	opacity: number;
 	/** `guide` layers are editor aids and are never exported. */
 	role?: 'content' | 'guide' | undefined;
+	/**
+	 * Parallax depth factor (`0..4`, default `1`). `0` pins the layer against
+	 * camera movement, `< 1` moves slower (background), `1` moves 1:1 with the
+	 * camera, and `> 1` moves faster (foreground).
+	 */
+	parallax?: number | undefined;
+	/** Host / provenance metadata. Never interpreted by the engine. */
+	meta?: Record<string, unknown> | undefined;
 	children: Node[];
 }
 

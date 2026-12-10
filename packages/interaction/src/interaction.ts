@@ -49,6 +49,18 @@ import { mapPoint, placeSceneById, unmapPoint, type PlacedNode, type Point } fro
 import { hitTest, marqueeHits, normalizeRect, selectableAtLevel, worldCorners } from './hit-test.js';
 import { resolveKeyCommand, type KeyCommand, type KeyLike } from './keyboard.js';
 import { formatInteractionMessage, resolveInteractionMessages, type InteractionMessageOverrides, type InteractionMessages } from './messages.js';
+import {
+	DEFAULT_MASK_BRUSH_RADIUS,
+	renderBinaryMaskPng,
+	renderSoftAnnotationOverlayPng,
+	strokeToSvgPath,
+	strokesHavePaint,
+	type MaskBrushMode,
+	type MaskBrushOptions,
+	type MaskBrushStyle,
+	type MaskStroke,
+	type RegionRect
+} from './mask-brush.js';
 import { RESIZE_HANDLES, boxOfBoxes, handleDirection, handlePoint, nodeBox, type OrientedBox, type ResizeHandle } from './selection-box.js';
 import { collectSnapTargets, createSnapHook, type SnapResult, type SnapTargets } from './smart-guides.js';
 import { commitTextEdit, editableTextNodes, styleTextNodes, textNodeOf, textNodesStyleState, toggleTextNodes } from './text-commands.js';
@@ -71,11 +83,23 @@ export interface InteractionView {
  * Pointer tool. `select`: pick, marquee and transform. `crop`: crop mode on
  * one image or video node (CF-203; see {@link Interaction.beginCrop}).
  * `pan`: dragging scrolls the nearest scrollable ancestor.
+ * `mask-brush`: freehand paint/erase mask in scene coordinates.
+ * `region`: rectangular region selection in scene coordinates.
  */
-export type InteractionTool = 'select' | 'crop' | 'pan';
+export type InteractionTool = 'select' | 'crop' | 'pan' | 'mask-brush' | 'region';
 
 /** The drag in progress, if any. `crop-pan` / `crop-scale`: moving or scaling the image inside its frame in crop mode. */
-export type InteractionGestureKind = 'move' | 'resize' | 'rotate' | 'skew' | 'marquee' | 'pan' | 'crop-pan' | 'crop-scale';
+export type InteractionGestureKind =
+	| 'move'
+	| 'resize'
+	| 'rotate'
+	| 'skew'
+	| 'marquee'
+	| 'pan'
+	| 'crop-pan'
+	| 'crop-scale'
+	| 'mask-paint'
+	| 'region-select';
 
 /** Published state of an {@link Interaction}. A new frozen object on every change. */
 export interface InteractionState {
@@ -104,6 +128,16 @@ export interface InteractionState {
 	 * controls. Properties that differ are `'mixed'`.
 	 */
 	readonly textStyle: TextStyleState | null;
+	/** Active mask brush radius in scene px. */
+	readonly maskBrushRadius: number;
+	/** Active mask brush mode (`'paint'` or `'erase'`). */
+	readonly maskBrushMode: MaskBrushMode;
+	/** Active mask style (`'binary'` or `'soft'`). */
+	readonly maskStyle: MaskBrushStyle;
+	/** Whether the mask overlay currently contains any painted strokes. */
+	readonly hasMask: boolean;
+	/** Active rectangular region selection in scene coordinates, or `null`. */
+	readonly region: RegionRect | null;
 }
 
 /** Tuning options of {@link createInteraction}. */
@@ -310,6 +344,22 @@ export interface Interaction {
 	setMessages(messages: InteractionMessageOverrides | undefined): void;
 	/** Remove listeners and DOM, cancel a drag, restore the viewport. Idempotent. */
 	destroy(): void;
+	/** Configure the `'mask-brush'` tool (`brushRadius`, `brushMode`, `maskStyle`). */
+	setMaskBrushOptions(opts: MaskBrushOptions): void;
+	/** Clear all painted mask strokes. */
+	clearMask(): void;
+	/** Whether any painted mask strokes are currently present. */
+	hasMask(): boolean;
+	/** Export the painted mask as a lossless binary PNG (white `255` = painted, black `0` = unpainted). */
+	exportBinaryMaskPng(width: number, height: number): Promise<Uint8Array>;
+	/** Export the painted mask (and optional region) as a semi-transparent red visual-markup overlay PNG. */
+	exportSoftAnnotationOverlay(width: number, height: number): Promise<Uint8Array>;
+	/** Current rectangular region selection in scene coordinates, or `null`. */
+	getRegion(): RegionRect | null;
+	/** Set or clear the rectangular region selection in scene coordinates. */
+	setRegion(rect: RegionRect | null): void;
+	/** Clear the rectangular region selection. */
+	clearRegion(): void;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -369,7 +419,7 @@ export function resizeCursor(angleDeg: number): (typeof RESIZE_CURSORS)[number] 
 interface Drag {
 	pointerId: number;
 	/** What the press grabbed. */
-	mode: 'transform' | 'marquee' | 'pan' | 'crop-pan' | 'crop-scale';
+	mode: 'transform' | 'marquee' | 'pan' | 'crop-pan' | 'crop-scale' | 'mask-paint' | 'region-select';
 	/**
 	 * Crop drags: the crop node's frame and world matrix at the start, the grabbed corner, and
 	 * where its handle was drawn (node-local; off the corner when the corner is out of view).
@@ -510,6 +560,12 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	let drag: Drag | null = null;
 	let destroyed = false;
 	let view = getView();
+	let maskBrushRadius = DEFAULT_MASK_BRUSH_RADIUS;
+	let maskBrushMode: MaskBrushMode = 'paint';
+	let maskStyle: MaskBrushStyle = 'binary';
+	let maskStrokes: MaskStroke[] = [];
+	let activeMaskPoints: Point[] | null = null;
+	let regionRect: RegionRect | null = null;
 	const listeners = new Set<{ fn: (state: InteractionState) => void }>();
 
 	// ------------------------------------------------------------------ DOM
@@ -568,7 +624,10 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 	const marqueeLayer = svg('g', { 'data-cf': 'marquee-layer' });
 	marqueeLayer.append(marqueeHalo, marqueeRect);
 	marqueeLayer.style.display = 'none';
-	overlay.append(defs, hoverLayer, outlineLayer, cropLayer, guideLayer, handleLayer, marqueeLayer);
+	const maskOverlayId = `cf-mask-overlay-${++overlayCount}`;
+	const maskLayer = svg('g', { 'data-cf': 'mask-layer' });
+	const regionLayer = svg('g', { 'data-cf': 'region-layer' });
+	overlay.append(defs, hoverLayer, outlineLayer, cropLayer, guideLayer, handleLayer, maskLayer, regionLayer, marqueeLayer);
 	const live = document.createElement('div');
 	live.setAttribute('role', 'status');
 	live.setAttribute('aria-live', 'polite');
@@ -588,10 +647,21 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			snapping,
 			cropTarget: cropId,
 			textEditing: textId,
-			textStyle: currentTextStyle()
+			textStyle: currentTextStyle(),
+			maskBrushRadius,
+			maskBrushMode,
+			maskStyle,
+			hasMask: strokesHavePaint(maskStrokes),
+			region: regionRect
 		});
 	}
 	let state = snapshot();
+
+	function sameRegion(a: RegionRect | null, b: RegionRect | null): boolean {
+		if (a === b) return true;
+		if (!a || !b) return false;
+		return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+	}
 
 	function publish(): void {
 		const next = snapshot();
@@ -604,7 +674,12 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			next.snapping === state.snapping &&
 			next.cropTarget === state.cropTarget &&
 			next.textEditing === state.textEditing &&
-			sameTextStyleState(next.textStyle, state.textStyle)
+			sameTextStyleState(next.textStyle, state.textStyle) &&
+			next.maskBrushRadius === state.maskBrushRadius &&
+			next.maskBrushMode === state.maskBrushMode &&
+			next.maskStyle === state.maskStyle &&
+			next.hasMask === state.hasMask &&
+			sameRegion(next.region, state.region)
 		) {
 			return;
 		}
@@ -906,6 +981,73 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 		} else {
 			marqueeLayer.style.display = 'none';
 		}
+
+		// Mask brush overlay (scene-space strokes rendered in screen px).
+		maskLayer.replaceChildren();
+		if (maskStrokes.length > 0) {
+			const scene = findScene(doc, view.sceneId)?.scene;
+			const sw = (scene?.width ?? doc.width) * scale;
+			const sh = (scene?.height ?? doc.height) * scale;
+			const maskEl = svg('mask', { id: maskOverlayId, maskUnits: 'userSpaceOnUse', x: 0, y: 0, width: sw, height: sh });
+			maskEl.append(svg('rect', { x: 0, y: 0, width: sw, height: sh, fill: '#000000' }));
+			for (const stroke of maskStrokes) {
+				const d = strokeToSvgPath(stroke, scale);
+				if (!d) continue;
+				maskEl.append(
+					svg('path', {
+						d,
+						fill: 'none',
+						stroke: stroke.mode === 'paint' ? '#ffffff' : '#000000',
+						'stroke-width': Math.max(1, stroke.radius * 2 * scale),
+						'stroke-linecap': 'round',
+						'stroke-linejoin': 'round'
+					})
+				);
+			}
+			maskLayer.append(
+				maskEl,
+				svg('rect', {
+					x: 0,
+					y: 0,
+					width: sw,
+					height: sh,
+					fill: maskStyle === 'binary' ? 'rgba(239, 68, 68, 0.5)' : 'rgba(239, 68, 68, 0.38)',
+					mask: `url(#${maskOverlayId})`,
+					'data-cf-mask-fill': ''
+				})
+			);
+		}
+
+		// Region selection overlay.
+		regionLayer.replaceChildren();
+		if (regionRect && (regionRect.width > 0 || regionRect.height > 0)) {
+			const rx = regionRect.x * scale;
+			const ry = regionRect.y * scale;
+			const rw = regionRect.width * scale;
+			const rh = regionRect.height * scale;
+			regionLayer.append(
+				svg('rect', {
+					x: rx,
+					y: ry,
+					width: rw,
+					height: rh,
+					fill: 'rgba(239, 68, 68, 0.16)',
+					stroke: '#ffffff',
+					'stroke-width': 3
+				}),
+				svg('rect', {
+					x: rx,
+					y: ry,
+					width: rw,
+					height: rh,
+					fill: 'none',
+					stroke: '#ef4444',
+					'stroke-width': 1.5,
+					'stroke-dasharray': '6 4',
+					'data-cf-region': ''
+				})
+			);
+		}
 	}
 
 	/**
@@ -1158,6 +1300,15 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			throw error;
 		} finally {
 			if (cancel && current.mode === 'marquee') select(current.base);
+			if (current.mode === 'mask-paint') {
+				if (cancel && activeMaskPoints) maskStrokes.pop();
+				activeMaskPoints = null;
+			}
+			if (current.mode === 'region-select') {
+				if (cancel || (regionRect && regionRect.width < 1 && regionRect.height < 1)) {
+					regionRect = null;
+				}
+			}
 			if (!cancel && !current.started && current.clickSelect !== null) select([current.clickSelect]);
 			if (current.mode === 'pan') viewport.style.cursor = tool === 'pan' ? 'grab' : '';
 			if (current.mode === 'crop-pan' || current.mode === 'crop-scale') viewport.style.cursor = '';
@@ -1261,6 +1412,21 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			}
 			return;
 		}
+		if (current.mode === 'mask-paint') {
+			if (activeMaskPoints) activeMaskPoints.push(point);
+			return;
+		}
+		if (current.mode === 'region-select') {
+			regionRect = Object.freeze(
+				normalizeRect({
+					x: current.startScene.x,
+					y: current.startScene.y,
+					width: point.x - current.startScene.x,
+					height: point.y - current.startScene.y
+				})
+			);
+			return;
+		}
 		if (current.mode === 'marquee') {
 			current.marquee = { x: current.startScene.x, y: current.startScene.y, width: point.x - current.startScene.x, height: point.y - current.startScene.y };
 			const hits = marqueeHits(store.get(), current.sceneId, current.localMs, normalizeRect(current.marquee), { measurer: config.measurer, enteredGroupId });
@@ -1346,6 +1512,23 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			const scroller = scrollableAncestor(viewport);
 			beginDrag(e, { mode: 'pan', handle: 'move', scroller, startScroll: { x: scroller?.scrollLeft ?? 0, y: scroller?.scrollTop ?? 0 } });
 			viewport.style.cursor = 'grabbing';
+			return;
+		}
+		if (tool === 'mask-brush') {
+			const point = scenePoint(e);
+			activeMaskPoints = [point];
+			maskStrokes.push({ mode: maskBrushMode, radius: maskBrushRadius, points: activeMaskPoints });
+			beginDrag(e, { mode: 'mask-paint', handle: 'move', started: true, kind: 'mask-paint' });
+			render();
+			publish();
+			return;
+		}
+		if (tool === 'region') {
+			const point = scenePoint(e);
+			regionRect = Object.freeze({ x: point.x, y: point.y, width: 0, height: 0 });
+			beginDrag(e, { mode: 'region-select', handle: 'move', started: true, kind: 'region-select' });
+			render();
+			publish();
 			return;
 		}
 		if (cropId !== null) {
@@ -1781,7 +1964,7 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			exitText(true);
 			tool = next;
 			hoverId = null;
-			viewport.style.cursor = next === 'pan' ? 'grab' : '';
+			viewport.style.cursor = next === 'pan' ? 'grab' : next === 'mask-brush' || next === 'region' ? 'crosshair' : '';
 			render();
 			publish();
 		},
@@ -1840,6 +2023,52 @@ export function createInteraction(config: CreateInteractionOptions): Interaction
 			viewport.style.cursor = '';
 			for (const undo of restore.reverse()) undo();
 			listeners.clear();
+		},
+		setMaskBrushOptions(opts) {
+			if (destroyed) return;
+			if (opts.brushRadius !== undefined && Number.isFinite(opts.brushRadius) && opts.brushRadius > 0) {
+				maskBrushRadius = opts.brushRadius;
+			}
+			if (opts.brushMode !== undefined) maskBrushMode = opts.brushMode;
+			if (opts.maskStyle !== undefined) maskStyle = opts.maskStyle;
+			render();
+			publish();
+		},
+		clearMask() {
+			if (destroyed) return;
+			if (maskStrokes.length === 0) return;
+			maskStrokes = [];
+			activeMaskPoints = null;
+			render();
+			publish();
+		},
+		hasMask() {
+			return strokesHavePaint(maskStrokes);
+		},
+		exportBinaryMaskPng(width, height) {
+			const doc = store.get();
+			const scene = findScene(doc, view.sceneId)?.scene;
+			return renderBinaryMaskPng(maskStrokes, scene?.width ?? doc.width, scene?.height ?? doc.height, width, height);
+		},
+		exportSoftAnnotationOverlay(width, height) {
+			const doc = store.get();
+			const scene = findScene(doc, view.sceneId)?.scene;
+			return renderSoftAnnotationOverlayPng(maskStrokes, regionRect, scene?.width ?? doc.width, scene?.height ?? doc.height, width, height);
+		},
+		getRegion() {
+			return regionRect;
+		},
+		setRegion(rect) {
+			if (destroyed) return;
+			regionRect = rect ? Object.freeze({ x: rect.x, y: rect.y, width: Math.max(0, rect.width), height: Math.max(0, rect.height) }) : null;
+			render();
+			publish();
+		},
+		clearRegion() {
+			if (destroyed || regionRect === null) return;
+			regionRect = null;
+			render();
+			publish();
 		}
 	};
 }

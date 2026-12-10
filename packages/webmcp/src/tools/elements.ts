@@ -2,7 +2,9 @@ import {
 	CommandError,
 	MODEL3D_PRIMITIVES,
 	PROCEDURAL_PRESETS,
+	decodeDataUrl,
 	findNode,
+	type AssetRef,
 	type EffectRef,
 	type Filter,
 	type NodePropsEdit
@@ -138,9 +140,97 @@ export function createElementTools(editor: Editor): BuiltTool[] {
 			}
 		}),
 		defineTool('elements', {
+			name: 'insert_image',
+			title: 'Insert Image',
+			description: 'Insert a raster image from a data: URL or an external AssetRef into a scene.',
+			inputSchema: {
+				type: 'object',
+				properties: {
+					dataUrl: { type: 'string', description: 'Image data: URL (PNG, JPEG, GIF, or WebP).' },
+					asset: {
+						type: 'object',
+						description: 'External AssetRef (when inserting a pre-stored asset without inline base64).',
+						properties: {
+							id: { type: 'string' },
+							src: { type: 'string' },
+							mime: { type: 'string' },
+							width: { type: 'number', exclusiveMinimum: 0 },
+							height: { type: 'number', exclusiveMinimum: 0 },
+							bytes: { type: 'number', minimum: 0 },
+							sha256: { type: 'string' }
+						},
+						required: ['id', 'src', 'mime'],
+						additionalProperties: false
+					},
+					sceneId: { type: 'string' },
+					layerId: { type: 'string' },
+					center: {
+						type: 'object',
+						properties: { x: { type: 'number' }, y: { type: 'number' } },
+						required: ['x', 'y'],
+						additionalProperties: false
+					},
+					name: { type: 'string', maxLength: 200 },
+					select: { type: 'boolean' },
+					storage: { type: 'string', enum: ['inline', 'external'] },
+					fit: { type: 'string', enum: ['contain', 'full-scene'] }
+				},
+				additionalProperties: false
+			},
+			async execute(input) {
+				const sceneId = optString(input, 'sceneId');
+				const layerId = optString(input, 'layerId');
+				const center = input['center'] !== undefined ? parsePoint(input['center']) : undefined;
+				const name = optString(input, 'name', { maxLength: 200 });
+				const select = optBoolean(input, 'select');
+				const storage = optEnum(input, 'storage', ['inline', 'external'] as const);
+				const fit = optEnum(input, 'fit', ['contain', 'full-scene'] as const);
+				const dataUrl = optString(input, 'dataUrl');
+				if (input['asset'] !== undefined) {
+					const rawAsset = asRecord(input['asset'], 'asset');
+					const assetRef: AssetRef = {
+						id: reqString(rawAsset, 'id'),
+						kind: 'image',
+						src: reqString(rawAsset, 'src'),
+						mime: reqString(rawAsset, 'mime'),
+						...(optNumber(rawAsset, 'width', { min: 1 }) !== undefined ? { width: optNumber(rawAsset, 'width', { min: 1 }) } : {}),
+						...(optNumber(rawAsset, 'height', { min: 1 }) !== undefined ? { height: optNumber(rawAsset, 'height', { min: 1 }) } : {}),
+						...(optNumber(rawAsset, 'bytes', { min: 0 }) !== undefined ? { bytes: optNumber(rawAsset, 'bytes', { min: 0 }) } : {}),
+						...(optString(rawAsset, 'sha256') !== undefined ? { sha256: optString(rawAsset, 'sha256') } : {})
+					};
+					const inserted = editor.insertAssetImage(assetRef, {
+						...(sceneId !== undefined ? { sceneId } : {}),
+						...(layerId !== undefined ? { layerId } : {}),
+						...(center !== undefined ? { center } : {}),
+						...(name !== undefined ? { name } : {}),
+						...(select !== undefined ? { select } : {}),
+						...(fit !== undefined ? { fit } : {})
+					});
+					return ok({ nodeId: inserted.nodeId, assetId: inserted.assetId });
+				}
+				if (dataUrl === undefined) {
+					throw new WebMcpInputError('insert_image requires either "dataUrl" or "asset"', { field: 'dataUrl' });
+				}
+				const decoded = decodeDataUrl(dataUrl);
+				if (!decoded) {
+					throw new WebMcpInputError('"dataUrl" is not a valid data: URL', { field: 'dataUrl' });
+				}
+				const blob = new Blob([new Uint8Array(decoded.bytes)], { type: decoded.mime || 'image/png' });
+				const inserted = await editor.insertImage(blob, {
+					...(sceneId !== undefined ? { sceneId } : {}),
+					...(layerId !== undefined ? { layerId } : {}),
+					...(center !== undefined ? { center } : {}),
+					...(name !== undefined ? { name } : {}),
+					...(select !== undefined ? { select } : {}),
+					...(storage !== undefined ? { storage } : {})
+				});
+				return ok({ nodeId: inserted.nodeId, assetId: inserted.assetId });
+			}
+		}),
+		defineTool('elements', {
 			name: 'import_svg',
 			title: 'Import SVG',
-			description: 'Sanitize SVG markup with the CanvasForge allow-list sanitizer and insert it as an SVG asset + node.',
+			description: 'Sanitize SVG markup with the CanvasForge allow-list sanitizer and insert it as an SVG asset + node (or decomposed editable layers).',
 			inputSchema: {
 				type: 'object',
 				properties: {
@@ -156,6 +246,7 @@ export function createElementTools(editor: Editor): BuiltTool[] {
 					maxWidth: { type: 'number', exclusiveMinimum: 0 },
 					maxHeight: { type: 'number', exclusiveMinimum: 0 },
 					mode: { type: 'string', enum: [...SVG_MODES] },
+					decompose: { type: 'boolean', description: 'When true, decompose SVG into native editable layers.' },
 					name: { type: 'string', maxLength: 200 },
 					select: { type: 'boolean' }
 				},
@@ -170,6 +261,7 @@ export function createElementTools(editor: Editor): BuiltTool[] {
 				const maxWidth = optNumber(input, 'maxWidth', { min: 1 });
 				const maxHeight = optNumber(input, 'maxHeight', { min: 1 });
 				const mode = optEnum(input, 'mode', SVG_MODES);
+				const decompose = optBoolean(input, 'decompose');
 				const name = optString(input, 'name', { maxLength: 200 });
 				const select = optBoolean(input, 'select');
 				const imported = await editor.importSvg(svg, {
@@ -179,6 +271,7 @@ export function createElementTools(editor: Editor): BuiltTool[] {
 					...(maxWidth !== undefined ? { maxWidth } : {}),
 					...(maxHeight !== undefined ? { maxHeight } : {}),
 					...(mode !== undefined ? { mode } : {}),
+					...(decompose !== undefined ? { decompose } : {}),
 					...(name !== undefined ? { name } : {}),
 					...(select !== undefined ? { select } : {})
 				});
@@ -186,7 +279,9 @@ export function createElementTools(editor: Editor): BuiltTool[] {
 					nodeId: imported.nodeId,
 					assetId: imported.assetId,
 					mode: imported.mode,
-					warnings: imported.warnings
+					warnings: imported.warnings,
+					...(imported.layerIds !== undefined ? { layerIds: imported.layerIds } : {}),
+					...(imported.nodeIds !== undefined ? { nodeIds: imported.nodeIds } : {})
 				});
 			}
 		}),

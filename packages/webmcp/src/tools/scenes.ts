@@ -252,6 +252,7 @@ export function createSceneTools(editor: Editor): BuiltTool[] {
 					visible: { type: 'boolean' },
 					locked: { type: 'boolean' },
 					opacity: { type: 'number', minimum: 0, maximum: 1 },
+					parallax: { type: 'number', minimum: 0, maximum: 4 },
 					role: { type: 'string', enum: [...LAYER_ROLES] }
 				},
 				additionalProperties: false
@@ -263,11 +264,13 @@ export function createSceneTools(editor: Editor): BuiltTool[] {
 				const visible = optBoolean(input, 'visible');
 				const locked = optBoolean(input, 'locked');
 				const opacity = optNumber(input, 'opacity', { min: 0, max: 1 });
+				const parallax = optNumber(input, 'parallax', { min: 0, max: 4 });
 				const role = optNullableEnum(input, 'role', LAYER_ROLES);
 				if (name !== undefined) layerPatch.name = name;
 				if (visible !== undefined) layerPatch.visible = visible;
 				if (locked !== undefined) layerPatch.locked = locked;
 				if (opacity !== undefined) layerPatch.opacity = opacity;
+				if (parallax !== undefined) layerPatch.parallax = parallax;
 				if (role !== undefined && role !== null) layerPatch.role = role;
 				if (role === null) throw new WebMcpInputError('"role" cannot be null when adding a layer', { field: 'role' });
 				const layerId = editor.commands.addLayer(sceneId, layerPatch);
@@ -279,7 +282,8 @@ export function createSceneTools(editor: Editor): BuiltTool[] {
 					name: found.layer.name,
 					visible: found.layer.visible,
 					locked: found.layer.locked,
-					opacity: found.layer.opacity
+					opacity: found.layer.opacity,
+					...(found.layer.parallax !== undefined ? { parallax: found.layer.parallax } : {})
 				});
 			}
 		}),
@@ -295,6 +299,7 @@ export function createSceneTools(editor: Editor): BuiltTool[] {
 					visible: { type: 'boolean' },
 					locked: { type: 'boolean' },
 					opacity: { type: 'number', minimum: 0, maximum: 1 },
+					parallax: { type: 'number', minimum: 0, maximum: 4 },
 					role: { type: ['string', 'null'], enum: [...LAYER_ROLES, null] }
 				},
 				required: ['layerId'],
@@ -307,11 +312,13 @@ export function createSceneTools(editor: Editor): BuiltTool[] {
 				const visible = optBoolean(input, 'visible');
 				const locked = optBoolean(input, 'locked');
 				const opacity = optNumber(input, 'opacity', { min: 0, max: 1 });
+				const parallax = optNumber(input, 'parallax', { min: 0, max: 4 });
 				const role = optNullableEnum(input, 'role', LAYER_ROLES);
 				if (name !== undefined) patch.name = name;
 				if (visible !== undefined) patch.visible = visible;
 				if (locked !== undefined) patch.locked = locked;
 				if (opacity !== undefined) patch.opacity = opacity;
+				if (parallax !== undefined) patch.parallax = parallax;
 				if (role !== undefined) patch.role = role === null ? undefined : role;
 				editor.commands.updateLayer(layerId, patch);
 				const found = findLayer(editor.store.get(), layerId)!;
@@ -321,6 +328,7 @@ export function createSceneTools(editor: Editor): BuiltTool[] {
 					visible: found.layer.visible,
 					locked: found.layer.locked,
 					opacity: found.layer.opacity,
+					...(found.layer.parallax !== undefined ? { parallax: found.layer.parallax } : {}),
 					...(found.layer.role !== undefined ? { role: found.layer.role } : {})
 				});
 			}

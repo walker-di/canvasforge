@@ -291,9 +291,10 @@ describe('DEPENDENCY_GRAPH', () => {
 		for (const rule of Object.values(DEPENDENCY_GRAPH)) for (const dep of rule.workspace) expect(DEPENDENCY_GRAPH[dep]).toBeDefined();
 	});
 
-	test('encodes every package from plan §2.1 and webmcp', () => {
+	test('encodes every package from plan §2.1, webmcp and ai', () => {
 		expect(Object.keys(DEPENDENCY_GRAPH).sort()).toEqual(
 			[
+				'ai',
 				'core',
 				'renderer-pixi',
 				'renderer-3d',
@@ -318,6 +319,8 @@ describe('DEPENDENCY_GRAPH', () => {
 		expect(DEPENDENCY_GRAPH.svelte?.externals).toEqual(['svelte']);
 		expect(DEPENDENCY_GRAPH.storyboard?.workspace).toEqual(['core']);
 		expect(DEPENDENCY_GRAPH.storyboard?.forbidden).toEqual(DEPENDENCY_GRAPH.core?.forbidden);
+		expect(DEPENDENCY_GRAPH.ai?.workspace).toEqual(['core']);
+		expect(DEPENDENCY_GRAPH.ai?.forbidden).toEqual(DEPENDENCY_GRAPH.core?.forbidden);
 		expect(DEPENDENCY_GRAPH.react?.externals).toEqual(['react', 'react-dom']);
 		expect(DEPENDENCY_GRAPH.react?.peers).toEqual(['react', 'react-dom']);
 		expect(DEPENDENCY_GRAPH.react?.workspace).toEqual(['editor', 'storyboard']);

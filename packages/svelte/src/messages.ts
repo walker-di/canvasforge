@@ -1271,6 +1271,25 @@ export interface Messages {
 	/** `aria-label` of the animatic's list of cuts, and a cut button in it. Placeholders: `{cut}`, `{duration}`. */
 	animaticCuts: string;
 	animaticGoToCut: string;
+	/** Per-layer parallax depth label in LayersPanel. */
+	layerParallax: string;
+	/** Short parallax preset badges (BG / MG / FG). */
+	parallaxBgPreset: string;
+	parallaxMgPreset: string;
+	parallaxFgPreset: string;
+	/** Optional per-layer action button labels. */
+	layerAiEdit: string;
+	layerDecompose: string;
+	layerExportPng: string;
+	/** Read-only AI provenance section in Inspector. */
+	aiProvenanceTitle: string;
+	aiProvenanceModel: string;
+	aiProvenancePrompt: string;
+	aiProvenanceResolution: string;
+	/** Button to decompose a selected SvgNode into native editable layers. */
+	convertSvgToLayers: string;
+	/** Status message after converting an SvgNode to editable layers. */
+	convertSvgSuccess: string;
 }
 
 /** Partial overrides accepted by every component; the records (`transitions`, `nodeTypes`, `elementKinds`, `blendModes`, `filterNames`, `variableTypes`, `keyframeProperties`, `proceduralPresets`, `proceduralParams`, `proceduralOptions`, `effectPhases`, `effectPresets`, `cameraPresets`, `shotSizes`, `cameraAngles`, `cameraMoves`) are merged key by key. */
@@ -1993,7 +2012,20 @@ export const en: Messages = Object.freeze({
 	animaticPosition: 'Cut {cut} ({position} of {total})',
 	animaticKeys: 'Space or K plays and pauses, Left and Right arrows go to the previous or next cut, comma and period step one frame, Home and End go to the start and the end.',
 	animaticCuts: 'Cuts',
-	animaticGoToCut: 'Go to cut {cut}, {duration}'
+	animaticGoToCut: 'Go to cut {cut}, {duration}',
+	layerParallax: 'Parallax',
+	parallaxBgPreset: 'BG',
+	parallaxMgPreset: 'MG',
+	parallaxFgPreset: 'FG',
+	layerAiEdit: 'Edit layer with AI',
+	layerDecompose: 'Decompose layer',
+	layerExportPng: 'Export layer PNG',
+	aiProvenanceTitle: 'AI Provenance',
+	aiProvenanceModel: 'Model',
+	aiProvenancePrompt: 'Prompt',
+	aiProvenanceResolution: 'Resolution',
+	convertSvgToLayers: 'Convert SVG to Editable Layers',
+	convertSvgSuccess: 'Converted SVG into editable layers.'
 });
 
 /** Japanese messages. */
@@ -2713,7 +2745,20 @@ export const ja: Messages = Object.freeze({
 	animaticPosition: 'カット {cut} ({total} 中 {position})',
 	animaticKeys: 'Space または K で再生と一時停止、左右の矢印キーで前後のカット、カンマとピリオドで 1 コマ送り、Home と End で先頭と末尾へ移動します。',
 	animaticCuts: 'カット一覧',
-	animaticGoToCut: 'カット {cut} へ移動、{duration}'
+	animaticGoToCut: 'カット {cut} へ移動、{duration}',
+	layerParallax: 'パララックス',
+	parallaxBgPreset: '背景',
+	parallaxMgPreset: '中景',
+	parallaxFgPreset: '前景',
+	layerAiEdit: 'AIでレイヤーを編集',
+	layerDecompose: 'レイヤーを分解',
+	layerExportPng: 'レイヤーをPNG出力',
+	aiProvenanceTitle: 'AI生成情報',
+	aiProvenanceModel: 'モデル',
+	aiProvenancePrompt: 'プロンプト',
+	aiProvenanceResolution: '解像度',
+	convertSvgToLayers: 'SVGを編集可能レイヤーに変換',
+	convertSvgSuccess: 'SVGを編集可能レイヤーに変換しました。'
 });
 
 /** Brazilian Portuguese messages. */
@@ -3433,7 +3478,20 @@ export const ptBR: Messages = Object.freeze({
 	animaticPosition: 'Corte {cut} ({position} de {total})',
 	animaticKeys: 'Espaço ou K reproduz e pausa, as setas para a esquerda e a direita vão ao corte anterior ou ao próximo, vírgula e ponto avançam um quadro, Home e End vão ao início e ao fim.',
 	animaticCuts: 'Cortes',
-	animaticGoToCut: 'Ir para o corte {cut}, {duration}'
+	animaticGoToCut: 'Ir para o corte {cut}, {duration}',
+	layerParallax: 'Paralaxe',
+	parallaxBgPreset: 'Fundo',
+	parallaxMgPreset: 'Meio',
+	parallaxFgPreset: 'Frente',
+	layerAiEdit: 'Editar camada com IA',
+	layerDecompose: 'Decompor camada',
+	layerExportPng: 'Exportar camada PNG',
+	aiProvenanceTitle: 'Origem IA',
+	aiProvenanceModel: 'Modelo',
+	aiProvenancePrompt: 'Prompt',
+	aiProvenanceResolution: 'Resolução',
+	convertSvgToLayers: 'Converter SVG em camadas editáveis',
+	convertSvgSuccess: 'SVG convertido em camadas editáveis.'
 });
 
 /** The shipped dictionaries by BCP 47 tag. */

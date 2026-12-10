@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { configDefaults, defineConfig } from 'vitest/config';
 
 const coreSource = fileURLToPath(new URL('./packages/core/src/index.ts', import.meta.url));
+const aiSource = fileURLToPath(new URL('./packages/ai/src/index.ts', import.meta.url));
 const rendererPixiSource = fileURLToPath(new URL('./packages/renderer-pixi/src/index.ts', import.meta.url));
 const editorSource = fileURLToPath(new URL('./packages/editor/src/index.ts', import.meta.url));
 const interactionSource = fileURLToPath(new URL('./packages/interaction/src/index.ts', import.meta.url));
@@ -18,6 +19,7 @@ const webmcpSource = fileURLToPath(new URL('./packages/webmcp/src/index.ts', imp
 // Tests run against package sources, not the (possibly stale) dist builds.
 const alias = {
 	'@canvasforge/core': coreSource,
+	'@canvasforge/ai': aiSource,
 	'@canvasforge/renderer-pixi': rendererPixiSource,
 	'@canvasforge/interaction': interactionSource,
 	'@canvasforge/editor': editorSource,
@@ -90,6 +92,16 @@ export default defineConfig({
 					// A test that cold-imports an exporter (dynamic import plus Vite transform) can pass 5 s on a loaded
 					// 4-CPU CI runner while every browser project runs alongside; locally the 5 s default still applies.
 					testTimeout: process.env.CI ? 20_000 : 5_000
+				}
+			},
+			{
+				resolve: { alias },
+				test: {
+					name: 'ai',
+					include: ['packages/ai/test/**/*.test.ts'],
+					exclude: [...configDefaults.exclude, '**/*.browser.test.ts'],
+					environment: 'node',
+					testTimeout: process.env.CI ? 20_000 : 10_000
 				}
 			},
 			{

@@ -76,6 +76,16 @@ export const SVG_LIMITS: Readonly<SvgLimits> = Object.freeze({
 	maxExpandedElements: 250_000
 });
 
+/**
+ * Raised {@link SvgLimits} for layered SVGs that embed high-resolution raster
+ * `<image>` data URIs (up to 32 MiB total, 16 MiB per attribute).
+ */
+export const SVG_LAYERED_LIMITS: Readonly<SvgLimits> = Object.freeze({
+	...SVG_LIMITS,
+	maxBytes: 32 * 1024 * 1024,
+	maxAttributeLength: 16 * 1024 * 1024
+});
+
 /** An attribute as written: `name` is the qualified name (`xlink:href`). */
 export interface XmlAttribute {
 	name: string;
@@ -155,9 +165,10 @@ function decodeEntities(raw: string, where: string): string {
  * Parse XML markup into its root element.
  * @throws SvgSanitizeError `empty`, `too_large`, `too_many_elements`, `too_deep`, `attribute_too_long` or `malformed`.
  */
-export function parseXml(input: string, limits: Readonly<SvgLimits> = SVG_LIMITS): XmlElement {
-	if (input.length > limits.maxBytes || utf8Length(input) > limits.maxBytes) {
-		throw new SvgSanitizeError('too_large', `SVG is larger than ${limits.maxBytes} bytes`);
+export function parseXml(input: string, limits?: Partial<SvgLimits>): XmlElement {
+	const resolved: SvgLimits = limits ? { ...SVG_LIMITS, ...limits } : SVG_LIMITS;
+	if (input.length > resolved.maxBytes || utf8Length(input) > resolved.maxBytes) {
+		throw new SvgSanitizeError('too_large', `SVG is larger than ${resolved.maxBytes} bytes`);
 	}
 	const text = input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
 	let pos = 0;
@@ -166,8 +177,8 @@ export function parseXml(input: string, limits: Readonly<SvgLimits> = SVG_LIMITS
 	const stack: XmlElement[] = [];
 
 	const checkLength = (value: string, what: string): void => {
-		if (value.length > limits.maxAttributeLength) {
-			throw new SvgSanitizeError('attribute_too_long', `${what} is longer than ${limits.maxAttributeLength} characters`);
+		if (value.length > resolved.maxAttributeLength) {
+			throw new SvgSanitizeError('attribute_too_long', `${what} is longer than ${resolved.maxAttributeLength} characters`);
 		}
 	};
 	const skipWhitespace = (): void => {
@@ -249,8 +260,8 @@ export function parseXml(input: string, limits: Readonly<SvgLimits> = SVG_LIMITS
 			const name = readName('element');
 			if (stack.length === 0 && root !== undefined) malformed('more than one root element');
 			elements++;
-			if (elements > limits.maxElements) throw new SvgSanitizeError('too_many_elements', `SVG has more than ${limits.maxElements} elements`);
-			if (stack.length + 1 > limits.maxDepth) throw new SvgSanitizeError('too_deep', `SVG elements nest deeper than ${limits.maxDepth} levels`);
+			if (elements > resolved.maxElements) throw new SvgSanitizeError('too_many_elements', `SVG has more than ${resolved.maxElements} elements`);
+			if (stack.length + 1 > resolved.maxDepth) throw new SvgSanitizeError('too_deep', `SVG elements nest deeper than ${resolved.maxDepth} levels`);
 			const element: XmlElement = { kind: 'element', name, attributes: [], children: [] };
 			const seen = new Set<string>();
 			for (;;) {
@@ -293,6 +304,16 @@ export function parseXml(input: string, limits: Readonly<SvgLimits> = SVG_LIMITS
 	if (stack.length > 0) malformed(`unclosed element "<${stack[stack.length - 1]!.name}>"`);
 	if (!root) throw new SvgSanitizeError('empty', 'the SVG is empty');
 	return root;
+}
+
+/**
+ * Parse SVG XML markup into its root {@link XmlElement} using optional {@link SvgLimits}
+ * (defaults to {@link SVG_LIMITS}; pass {@link SVG_LAYERED_LIMITS} for large embedded-image SVGs).
+ * Alias for {@link parseXml}.
+ * @throws SvgSanitizeError `empty`, `too_large`, `too_many_elements`, `too_deep`, `attribute_too_long` or `malformed`.
+ */
+export function parseSvgXml(input: string, limits?: Partial<SvgLimits>): XmlElement {
+	return parseXml(input, limits);
 }
 
 /** Escape text for an attribute value in double quotes. */

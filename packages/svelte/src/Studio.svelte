@@ -136,6 +136,20 @@ to undo/redo (always with `history: 'external'`).
 		editor?: Editor | undefined;
 		/** Extra content at the end of the header (links, buttons). */
 		actions?: Snippet;
+		/** Optional extension slot rendered inside the Studio header toolbar. */
+		toolbar?: Snippet;
+		/** Optional extension slot rendered inside the left sidebar panel. */
+		leftPanel?: Snippet;
+		/** Optional extension slot rendered inside the right sidebar panel. */
+		rightPanel?: Snippet;
+		/** Optional extension slot rendered at the bottom of the Inspector panel. */
+		inspectorExtra?: Snippet;
+		/** Optional callback forwarded to LayersPanel for AI layer editing. */
+		onAiEditLayer?: (layerId: string) => void;
+		/** Optional callback forwarded to LayersPanel for layer decomposition. */
+		onDecomposeLayer?: (layerId: string) => void;
+		/** Optional callback forwarded to LayersPanel for per-layer PNG export. */
+		onExportLayerPng?: (layerId: string) => void;
 		/** Heading level of the title (1-6). Default 2; use 1 when the Studio is the whole page. */
 		headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
 		/**
@@ -178,6 +192,13 @@ to undo/redo (always with `history: 'external'`).
 		options,
 		editor = $bindable(),
 		actions,
+		toolbar,
+		leftPanel,
+		rightPanel,
+		inspectorExtra,
+		onAiEditLayer,
+		onDecomposeLayer,
+		onExportLayerPng,
 		headingLevel = 2,
 		pageShortcuts = false,
 		panels = true,
@@ -1073,6 +1094,9 @@ to undo/redo (always with `history: 'external'`).
 				role="status"
 				data-cf-status="selection">{selectionStatus}</span
 			></div>
+		{#if toolbar}
+			<div class="cf-studio__toolbar-extra" data-cf-slot="toolbar">{@render toolbar()}</div>
+		{/if}
 		{#if actions}
 			<div class="cf-studio__actions">{@render actions()}</div>
 		{/if}
@@ -1087,21 +1111,38 @@ to undo/redo (always with `history: 'external'`).
 			{:else if view === 'animatic'}
 				<AnimaticPlayer {editor} {messages} headingLevel={sectionLevel} bind:timing />
 			{:else}
-			<div class="cf-studio__body" class:cf-studio__body--panels={panels}>
-				{#if panels}
+			<div class="cf-studio__body" class:cf-studio__body--panels={panels || Boolean(leftPanel) || Boolean(rightPanel)}>
+				{#if panels || leftPanel}
 					<div class="cf-studio__panel cf-studio__panel--left" data-cf-panel="left">
-						<ElementsPanel {editor} {messages} headingLevel={sectionLevel} />
-						<LayersPanel {editor} {messages} headingLevel={sectionLevel} />
-						<TemplatesPanel {editor} {messages} headingLevel={sectionLevel} />
+						{#if panels}
+							<ElementsPanel {editor} {messages} headingLevel={sectionLevel} />
+							<LayersPanel
+								{editor}
+								{messages}
+								headingLevel={sectionLevel}
+								{onAiEditLayer}
+								{onDecomposeLayer}
+								{onExportLayerPng}
+							/>
+							<TemplatesPanel {editor} {messages} headingLevel={sectionLevel} />
+						{/if}
+						{#if leftPanel}
+							<div class="cf-studio__slot" data-cf-slot="leftPanel">{@render leftPanel()}</div>
+						{/if}
 					</div>
 				{/if}
 				<!-- An SVG file (or SVG text) dropped on the stage imports it (CF-206). -->
 				<div class="cf-studio__main" role="presentation" ondragover={onStageDragOver} ondrop={onStageDrop}>
 					<Stage {editor} {messages} />
 				</div>
-				{#if panels}
+				{#if panels || rightPanel}
 					<div class="cf-studio__panel cf-studio__panel--right" data-cf-panel="right">
-						<Inspector {editor} {messages} headingLevel={sectionLevel} />
+						{#if panels}
+							<Inspector {editor} {messages} headingLevel={sectionLevel} extra={inspectorExtra} />
+						{/if}
+						{#if rightPanel}
+							<div class="cf-studio__slot" data-cf-slot="rightPanel">{@render rightPanel()}</div>
+						{/if}
 					</div>
 				{/if}
 			</div>

@@ -786,4 +786,29 @@ describe('regression fixes', () => {
 		expect(maskTag).toContain('width="320"');
 		expect(maskTag).toContain('height="240"');
 	});
+
+	it('applies per-layer layerCameraTransform when camera: true and layers have parallax', async () => {
+		const document = doc(
+			[
+				scene(
+					's1',
+					[
+						{ ...layer('bg', [shape('r-bg', 'rect', { width: 100, height: 100, fill: '#112233' })]), parallax: 0 },
+						{ ...layer('mid', [shape('r-mid', 'rect', { width: 100, height: 100, fill: '#445566' })]), parallax: 0.5 },
+						{ ...layer('fg', [shape('r-fg', 'rect', { width: 100, height: 100, fill: '#778899' })]), parallax: 1.5 }
+					],
+					{ camera: { rect: { x: 0.25, y: 0.25, w: 0.5, h: 0.5 } } as never }
+				)
+			],
+			{ width: 200, height: 100 }
+		);
+		const svg = await toSVG(document, 's1', { camera: true, background: false });
+		expectSafe(svg);
+		// bg has parallax 0 -> pinned to identity (no transform attribute on its <g>)
+		expect(svg).toContain('<g data-cf-layer="bg">');
+		// mid has parallax 0.5 -> effW = 0.75, scale = 1 / 0.75 = 1.333333...
+		expect(svg).toMatch(/<g data-cf-layer="mid" transform="matrix\(1\.333/);
+		// fg has parallax 1.5 -> effW = 0.25, scale = 1 / 0.25 = 4
+		expect(svg).toMatch(/<g data-cf-layer="fg" transform="matrix\(4 0 0 4 -300 -150\)"/);
+	});
 });

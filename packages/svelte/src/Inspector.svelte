@@ -147,7 +147,7 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		type CameraPreset,
 		type NormRect
 	} from '@canvasforge/editor';
-	import { tick, untrack } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import ColorField from './ColorField.svelte';
 	import NumberField from './NumberField.svelte';
 	import SvgColors from './SvgColors.svelte';
@@ -162,9 +162,11 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		messages?: MessageOverrides;
 		/** Heading level of the panel title (1-6); section titles are one level lower. Default 3. */
 		headingLevel?: 1 | 2 | 3 | 4 | 5 | 6;
+		/** Optional extra content rendered at the bottom of the inspector. */
+		extra?: Snippet;
 	}
 
-	const { editor: editorProp, messages, headingLevel = 3 }: Props = $props();
+	const { editor: editorProp, messages, headingLevel = 3, extra }: Props = $props();
 	const contextEditor = untrack(() => editorProp) === undefined ? useEditor() : undefined;
 	const editor = $derived(editorProp ?? contextEditor!);
 
@@ -183,6 +185,40 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 	const textStyle = $derived($editor.textStyle);
 	const textEditing = $derived($editor.textEditing);
 	const nodes = $derived(inspectedNodes(document, selection));
+
+	const aiProvenance = $derived.by(() => {
+		const node = nodes.length === 1 ? nodes[0] : undefined;
+		if (!node) return null;
+		const nodeAi = node.meta && typeof node.meta === 'object' ? (node.meta as Record<string, unknown>).ai : undefined;
+		let assetAi: unknown;
+		if ('assetId' in node && typeof node.assetId === 'string') {
+			const asset = document.assets[node.assetId];
+			if (asset?.meta && typeof asset.meta === 'object') {
+				assetAi = (asset.meta as Record<string, unknown>).ai;
+			}
+		}
+		const raw = (nodeAi && typeof nodeAi === 'object' ? nodeAi : assetAi && typeof assetAi === 'object' ? assetAi : null) as Record<string, unknown> | null;
+		if (!raw) return null;
+		return {
+			model: typeof raw.model === 'string' ? raw.model : undefined,
+			prompt: typeof raw.prompt === 'string' ? raw.prompt : undefined,
+			resolution: typeof raw.resolution === 'string' ? raw.resolution : undefined
+		};
+	});
+
+	let convertingSvg = $state(false);
+	async function convertSvgToEditableLayers(nodeId: string): Promise<void> {
+		if (convertingSvg || playing) return;
+		convertingSvg = true;
+		try {
+			await editor.decomposeSvgNode(nodeId);
+			status = m.convertSvgSuccess;
+		} catch (error) {
+			status = formatMessage(m.editFailed, { error: error instanceof Error ? error.message : String(error) });
+		} finally {
+			convertingSvg = false;
+		}
+	}
 	const selectionKey = $derived(selection.join(','));
 	let editorEpoch = $state(0);
 	/** Fields are mounted afresh for another editor, selection or scene, so a draft or an invalid entry never carries over. */
@@ -1632,6 +1668,15 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 						fieldClass="cf-inspector__swatch"
 						buttonClass="cf-inspector__button"
 					/>
+					<button
+						type="button"
+						class="cf-inspector__button"
+						disabled={playing || allLocked || convertingSvg}
+						data-cf-convert-svg-layers=""
+						onclick={() => void convertSvgToEditableLayers(single.id)}
+					>
+						{m.convertSvgToLayers}
+					</button>
 				{/if}
 			</section>
 		{/if}
@@ -1992,9 +2037,31 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 				</div>
 			</div>
 		</section>
+		{#if aiProvenance}
+			<section class="cf-inspector__section" aria-labelledby="{uid}-ai-provenance" data-cf-section="ai-provenance">
+				{@render section(m.aiProvenanceTitle, 'ai-provenance')}
+				<dl class="cf-inspector__provenance">
+					{#if aiProvenance.model}
+						<dt>{m.aiProvenanceModel}</dt>
+						<dd>{aiProvenance.model}</dd>
+					{/if}
+					{#if aiProvenance.resolution}
+						<dt>{m.aiProvenanceResolution}</dt>
+						<dd>{aiProvenance.resolution}</dd>
+					{/if}
+					{#if aiProvenance.prompt}
+						<dt>{m.aiProvenancePrompt}</dt>
+						<dd>{aiProvenance.prompt}</dd>
+					{/if}
+				</dl>
+			</section>
+		{/if}
 		{/if}
 	{/if}
 	{/key}
+	{#if extra}
+		{@render extra()}
+	{/if}
 	<p class="cf-inspector__status" role="status">{status}</p>
 </section>
 
@@ -2021,6 +2088,24 @@ Use it inside `<Studio>` or `<EditorProvider>` (or pass `editor`).
 		gap: 6px;
 		padding-top: 8px;
 		border-top: 1px solid var(--cf-border, #c9cdd6);
+	}
+
+	.cf-inspector__provenance {
+		margin: 0;
+		display: grid;
+		grid-template-columns: auto 1fr;
+		gap: 4px 8px;
+		font-size: 0.75rem;
+	}
+
+	.cf-inspector__provenance dt {
+		color: var(--cf-muted, #575d6b);
+		font-weight: 600;
+	}
+
+	.cf-inspector__provenance dd {
+		margin: 0;
+		word-break: break-word;
 	}
 
 	.cf-inspector__section-title {

@@ -289,6 +289,9 @@ describe('<Studio> stage editing (CF-201)', () => {
 		expect(host.querySelector('[data-cf-panel="left"]')!.contains(document.activeElement)).toBe(true);
 		host.querySelector<HTMLElement>('[data-cf-layers-tree] [tabindex="0"]')!.focus();
 		await userEvent.tab();
+		expect(host.querySelector('[data-cf-layer-controls]')!.contains(document.activeElement)).toBe(true);
+		host.querySelector<HTMLElement>('[data-cf-parallax-preset="fg"]')!.focus();
+		await userEvent.tab();
 		expect(host.querySelector('[data-cf-templates]')!.contains(document.activeElement)).toBe(true);
 		page.getByRole('button', { name: 'Add variable' }).element().focus();
 		await userEvent.tab();

@@ -465,7 +465,7 @@ describe('asset content (magic bytes, image headers, SVG, fonts, glTF)', () => {
 		expect(imageDimensions(vp8)).toEqual({ width: 320, height: 240 });
 		expect(imageDimensions(Uint8Array.of(0xff, 0xd8, 0xff, 0xd9))).toBeNull();
 
-		const wide = assetContentIssues(ref('image', 'image/png'), fakePng('', 20_000, 10), limits);
+		const wide = assetContentIssues(ref('image', 'image/png'), fakePng('', 25_000, 10), limits);
 		expect(wide.map((issue) => [issue.code, issue.limit])).toEqual([['too_large', 'maxAssetSide']]);
 		const many = assetContentIssues(ref('image', 'image/png'), fakePng('', 10_000, 10_000), limits);
 		expect(many.map((issue) => [issue.code, issue.limit])).toEqual([['too_large', 'maxAssetPixels']]);
@@ -518,9 +518,9 @@ describe('asset content (magic bytes, image headers, SVG, fonts, glTF)', () => {
 		const svg = (png: Uint8Array): Uint8Array =>
 			strToU8(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="8" height="8"><image xlink:href="data:image/png;base64,${base64(png)}" width="8" height="8"/></svg>`);
 		const svgIssues = assetContentIssues(ref('svg', 'image/svg+xml'), svg(bomb), limits);
-		expect(svgIssues.map((issue) => [issue.code, issue.limit, issue.message])).toEqual([['too_large', 'maxAssetSide', 'embedded image 0 of the SVG is 65535 x 65535 px (max side 16384)']]);
+		expect(svgIssues.map((issue) => [issue.code, issue.limit, issue.message])).toEqual([['too_large', 'maxAssetSide', 'embedded image 0 of the SVG is 65535 x 65535 px (max side 24576)']]);
 		expect(codes('svg', 'image/svg+xml', svg(small))).toEqual([]);
-		expect(codes('image', 'image/svg+xml', svg(fakePng('', 8000, 8000)))).toEqual(['too_large']);
+		expect(codes('image', 'image/svg+xml', svg(fakePng('', 9000, 9000)))).toEqual(['too_large']);
 		// An embedded "PNG" whose bytes are no image at all.
 		expect(codes('svg', 'image/svg+xml', svg(strToU8('<html></html>')))).toEqual(['invalid_asset']);
 		// Embedded raster with multiline base64 and explicit MIME (JPEG), plus <text> containing literal href="data:..." must not false-positive.
@@ -533,7 +533,7 @@ describe('asset content (magic bytes, image headers, SVG, fonts, glTF)', () => {
 		const gltfJson = (value: object): Uint8Array => strToU8(JSON.stringify({ asset: { version: '2.0' }, ...value }));
 		const dataTexture = (png: Uint8Array): Uint8Array => gltfJson({ images: [{ uri: `data:image/png;base64,${base64(png)}` }] });
 		const gltfIssue = assetContentIssues(ref('model3d', 'model/gltf+json'), dataTexture(bomb), limits);
-		expect(gltfIssue.map((issue) => [issue.code, issue.limit, issue.message])).toEqual([['too_large', 'maxAssetSide', 'the glTF texture images[0] is 65535 x 65535 px (max side 16384)']]);
+		expect(gltfIssue.map((issue) => [issue.code, issue.limit, issue.message])).toEqual([['too_large', 'maxAssetSide', 'the glTF texture images[0] is 65535 x 65535 px (max side 24576)']]);
 		expect(codes('model3d', 'model/gltf+json', dataTexture(small))).toEqual([]);
 		// A texture in a data: buffer, through a bufferView.
 		const viaBuffer = (png: Uint8Array): Uint8Array =>
@@ -560,7 +560,7 @@ describe('asset content (magic bytes, image headers, SVG, fonts, glTF)', () => {
 			return out;
 		};
 		expect(assetContentIssues(ref('model3d', 'model/gltf-binary'), glb(fakePng('', 30_000, 30_000)), limits).map((issue) => issue.message)).toEqual([
-			'the glTF texture images[0] is 30000 x 30000 px (max side 16384)'
+			'the glTF texture images[0] is 30000 x 30000 px (max side 24576)'
 		]);
 		expect(codes('model3d', 'model/gltf-binary', glb(small))).toEqual([]);
 		// KTX2 (KHR_texture_basisu) textures are measured from their header as well.

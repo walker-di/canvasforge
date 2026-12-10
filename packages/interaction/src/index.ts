@@ -186,6 +186,18 @@ export {
 	type InteractionMessages
 } from './messages.js';
 export {
+	DEFAULT_MASK_BRUSH_RADIUS,
+	renderBinaryMaskPng,
+	renderSoftAnnotationOverlayPng,
+	strokeToSvgPath,
+	strokesHavePaint,
+	type MaskBrushMode,
+	type MaskBrushOptions,
+	type MaskBrushStyle,
+	type MaskStroke,
+	type RegionRect
+} from './mask-brush.js';
+export {
 	CROP_SHADE_OPACITY,
 	GUIDE_STROKE,
 	OVERLAY_HALO,

@@ -28,8 +28,10 @@ function fakeRendererFactory(): (options: RendererOptions) => Promise<Renderer> 
 		let templateValues: Readonly<Record<string, string>> | null = null;
 		let model3d = options.model3d ?? null;
 		let videoProvider = null as ReturnType<Renderer['videoProvider']>;
+		let parallax = { x: 0, y: 0 };
 		return {
 			canvas: { style: {}, remove() {} } as unknown as HTMLCanvasElement,
+			maxTextureSize: 4096,
 			contextLost: false,
 			setDocument(_doc: CFDocument) {},
 			applyPatches(_doc: CFDocument, _patches: readonly CFPatch[]) {},
@@ -48,6 +50,10 @@ function fakeRendererFactory(): (options: RendererOptions) => Promise<Renderer> 
 			templateValues: () => templateValues,
 			whenReady: async () => {},
 			resize() {},
+			setParallaxOffset(dx: number, dy: number) {
+				parallax = { x: dx, y: dy };
+			},
+			parallaxOffset: () => parallax,
 			getErrors: () => [],
 			stats: () => ({
 				scenesRetained: 1,
@@ -104,11 +110,11 @@ afterEach(() => {
 });
 
 describe('webmcp guide samples', () => {
-	test('attachEditorWebMcp is safe when absent and registers/disposes all 52 tools via AbortSignal', async () => {
+	test('attachEditorWebMcp is safe when absent and registers/disposes all 53 tools via AbortSignal', async () => {
 		const editor = await makeEditor();
 		const absent = attachEditorWebMcp(editor);
 		expect(absent.supported).toBe(false);
-		expect(absent.toolNames).toHaveLength(52);
+		expect(absent.toolNames).toHaveLength(53);
 		absent.dispose();
 		expect(absent.disposed).toBe(true);
 
@@ -117,7 +123,7 @@ describe('webmcp guide samples', () => {
 		const controller = new AbortController();
 		const active = attachEditorWebMcp(editor, controller.signal);
 		expect(active.supported).toBe(true);
-		expect(registry.size).toBe(52);
+		expect(registry.size).toBe(53);
 
 		controller.abort();
 		expect(active.disposed).toBe(true);
@@ -184,7 +190,7 @@ describe('webmcp guide samples', () => {
 		expect(result).toMatchObject({ ok: true, id: 'proj_42' });
 	});
 
-	test('connectStudioWebMcp lazily registers 52 built-in tools plus Studio view switcher tools', async () => {
+	test('connectStudioWebMcp lazily registers 53 built-in tools plus Studio view switcher tools', async () => {
 		const editor = await makeEditor();
 		let currentView: StudioViewName = 'design';
 		const viewAccess = {
@@ -202,7 +208,7 @@ describe('webmcp guide samples', () => {
 		vi.stubGlobal('document', { modelContext: context });
 		const cleanup = connectStudioWebMcp(editor, viewAccess);
 
-		await vi.waitFor(() => expect(registry.size).toBe(54));
+		await vi.waitFor(() => expect(registry.size).toBe(55));
 		expect(await registry.get('canvasforge_get_studio_view')!.execute({})).toEqual({
 			ok: true,
 			view: 'design'

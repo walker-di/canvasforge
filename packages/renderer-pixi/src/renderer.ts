@@ -1,7 +1,7 @@
 import {
 	FULL_NORM_RECT,
-	cameraTransform,
 	isTransition3d,
+	layerCameraTransform,
 	transition3dGeometry,
 	transitionUniforms,
 	createTemplateResolver,
@@ -25,7 +25,7 @@ import {
 	videoMediaTime
 } from '@canvasforge/core';
 import { Application, Container, Graphics, RenderTexture, Sprite, Texture, updateRenderGroupTransforms, type Matrix } from 'pixi.js';
-import { AssetCache, type AssetError } from './assets.js';
+import { AssetCache, DEFAULT_PREVIEW_MAX_TEXTURE_SIDE, type AssetError } from './assets.js';
 import { createBrowserFontLoader, fontRequestKey, type AssetLoader, type FontLoader, type FontRequest } from './fonts.js';
 import { createCanvasMeasurer } from './measure.js';
 import {
@@ -76,6 +76,12 @@ export interface RendererOptions {
 	video?: VideoFrameProvider;
 	/** 3D frames (CF-308), e.g. `@canvasforge/renderer-3d` `createModel3dBridge`; see {@link Renderer.setModel3dBridge}. */
 	model3d?: Model3dBridge;
+	/** Maximum decoded image texture side for interactive preview, px. Clamped to GPU `MAX_TEXTURE_SIZE`. Default `4096`. */
+	previewMaxTextureSide?: number;
+	/** Intra-scene VRAM byte budget for decoded image textures. Default `512 MiB`. */
+	textureByteBudget?: number;
+	/** Override detected GPU `MAX_TEXTURE_SIZE` (useful for testing tiled export and texture clamping). */
+	maxTextureSize?: number;
 }
 
 /** Options of {@link Renderer.renderAt} and {@link Renderer.renderScene}. */
@@ -155,6 +161,8 @@ export interface RendererStats {
 export interface Renderer {
 	/** The canvas drawn into. */
 	readonly canvas: HTMLCanvasElement;
+	/** Detected (or overridden) GPU maximum texture dimension in px. */
+	readonly maxTextureSize: number;
 	/**
 	 * `true` from the moment the WebGL context is lost until the renderer has
 	 * handled `webglcontextrestored`, or (WebGPU) from the moment the device is
@@ -267,6 +275,14 @@ export interface Renderer {
 	model3dBridge(): Model3dBridge | null;
 	/** Resize the output (canvas and offscreen targets). The next render draws at the new size. */
 	resize(width: number, height: number): void;
+	/**
+	 * Set a non-mutating interactive parallax preview offset in normalised scene
+	 * units (e.g. from pointer hover or deterministic auto-sway). Takes effect
+	 * on the next render without modifying the document.
+	 */
+	setParallaxOffset(dx: number, dy: number): void;
+	/** Current non-mutating parallax preview offset. */
+	parallaxOffset(): { readonly x: number; readonly y: number };
 	/**
 	 * Asset loads that failed (those nodes draw as placeholders; cleared by
 	 * `setDocument`), then, under {@link GPU_DEVICE_ERROR_ID}, a lost WebGPU
@@ -442,6 +458,31 @@ const MIME: Readonly<Record<NonNullable<ExtractOptions['format']>, string>> = {
 	webp: 'image/webp'
 };
 
+/** Conservative fallback for GPU maximum texture dimension in px. */
+export const DEFAULT_MAX_TEXTURE_SIZE = 4096;
+
+/** Detect GPU `MAX_TEXTURE_SIZE` (WebGL) or `maxTextureDimension2D` (WebGPU), with conservative fallback. */
+function detectMaxTextureSize(app: Application, override?: number): number {
+	if (override !== undefined && Number.isFinite(override) && override >= 64) return Math.floor(override);
+	const gl = (app.renderer as { gl?: WebGLRenderingContext | WebGL2RenderingContext }).gl;
+	if (gl && typeof gl.getParameter === 'function') {
+		const max = gl.getParameter(gl.MAX_TEXTURE_SIZE) as unknown;
+		if (typeof max === 'number' && Number.isFinite(max) && max >= 256) return Math.floor(max);
+	}
+	const gpu = (app.renderer as { gpu?: { device?: { limits?: { maxTextureDimension2D?: number } } } }).gpu;
+	const webgpuMax = gpu?.device?.limits?.maxTextureDimension2D;
+	if (typeof webgpuMax === 'number' && Number.isFinite(webgpuMax) && webgpuMax >= 256) return Math.floor(webgpuMax);
+	return DEFAULT_MAX_TEXTURE_SIZE;
+}
+
+/** Clamp a render-target resolution so `width * res` and `height * res` stay within `maxTextureSize`. */
+function clampTargetResolution(width: number, height: number, resolution: number, maxTextureSize: number): number {
+	const safeW = Math.max(1, width);
+	const safeH = Math.max(1, height);
+	const clamped = Math.min(resolution, maxTextureSize / safeW, maxTextureSize / safeH);
+	return Math.max(1 / Math.max(safeW, safeH), clamped);
+}
+
 class PixiRenderer implements Renderer {
 	/** The document as drawn: `source` with template variables resolved (core `resolveTemplate`). */
 	private doc: CFDocument | undefined;
@@ -500,6 +541,9 @@ class PixiRenderer implements Renderer {
 	private width: number;
 	private height: number;
 	private readonly resolution: number;
+	readonly maxTextureSize: number;
+	private parallaxOffsetValue: { x: number; y: number } | undefined;
+	private lastBackground: string | undefined;
 	private lastRequest: Request | undefined;
 	private chain: Promise<unknown> = Promise.resolve();
 	private textResolution: number;
@@ -546,9 +590,15 @@ class PixiRenderer implements Renderer {
 		this.width = options.width;
 		this.height = options.height;
 		this.resolution = options.resolution ?? 1;
+		this.maxTextureSize = detectMaxTextureSize(app, options.maxTextureSize);
 		this.textResolution = this.resolution;
 		this.rasterResolution = this.resolution;
-		this.assets = new AssetCache(options.assets);
+		const previewMaxSide = Math.min(this.maxTextureSize, options.previewMaxTextureSide ?? DEFAULT_PREVIEW_MAX_TEXTURE_SIDE);
+		this.assets = new AssetCache(options.assets, {
+			maxTextureSide: previewMaxSide,
+			...(options.textureByteBudget !== undefined ? { textureByteBudget: options.textureByteBudget } : {}),
+			onEvictImage: (assetId) => this.markAssetNodesDirty(assetId)
+		});
 		this.measurer = options.measurer ?? createCanvasMeasurer();
 		this.fontLoader = options.fonts;
 		this.provider = options.video ?? null;
@@ -628,10 +678,26 @@ class PixiRenderer implements Renderer {
 		return this.doc;
 	}
 
+	private markAssetNodesDirty(assetId: string): void {
+		for (const scene of this.scenes.values()) {
+			for (const layer of scene.layers.values()) {
+				for (const [id, top] of layer.nodes) {
+					for (const item of walkEntries(top)) {
+						if (item.assetId === assetId) {
+							this.dirtyNodes.add(id);
+							break;
+						}
+					}
+				}
+			}
+		}
+	}
+
 	private createTargets(resolution: number): Targets {
+		const clamped = clampTargetResolution(this.width, this.height, resolution, this.maxTextureSize);
 		const make = (): RenderTexture =>
-			RenderTexture.create({ width: this.width, height: this.height, resolution, antialias: true });
-		return { frame: make(), a: make(), b: make(), resolution };
+			RenderTexture.create({ width: this.width, height: this.height, resolution: clamped, antialias: true });
+		return { frame: make(), a: make(), b: make(), resolution: clamped };
 	}
 
 	/** Destroy `targets`, first unbinding them from the transition quad and the fallback sprites. */
@@ -1035,20 +1101,21 @@ class PixiRenderer implements Renderer {
 		return { width: scene.width ?? doc.width, height: scene.height ?? doc.height };
 	}
 
-	/** Apply the state of `scene` at `localMs` and render it into `target`. Synchronous. */
-	private drawScene(
+	/** Reconcile `scene` and apply per-layer parallax camera transforms, node states, masks, video, and 3D frames. */
+	private prepareSceneForDraw(
 		doc: CFDocument,
 		scene: Scene,
 		localMs: number,
 		rect: NormRect,
 		hideGuides: boolean,
-		target: RenderTexture,
+		targetResolution: number,
 		videos: readonly VideoFrameRequest[] = [],
 		models: readonly Model3dRequest[] = []
-	): void {
+	): SceneEntry {
 		const entry = this.reconcileScene(doc, scene);
 		const size = this.sceneSize(doc, scene);
 		const background = scene.background ?? doc.background;
+		this.lastBackground = background;
 		const backgroundKey = this.options.transparent ? 'none' : `${background}|${this.width}x${this.height}`;
 		if (backgroundKey !== entry.backgroundKey) {
 			entry.background.clear();
@@ -1058,24 +1125,36 @@ class PixiRenderer implements Renderer {
 			}
 			entry.backgroundKey = backgroundKey;
 		}
-		const camera = cameraTransform(rect, size.width, size.height, this.width, this.height);
-		entry.camera.position.set(camera.x, camera.y);
-		entry.camera.scale.set(camera.scaleX, camera.scaleY);
+		// Per-layer parallax camera transforms live on each LayerEntry.container so layers can move at different depths.
+		entry.camera.position.set(0, 0);
+		entry.camera.scale.set(1, 1);
 		entry.camera.updateLocalTransform();
-		// Layers have no transform: their children's parent space is the camera's.
-		const root = entry.camera.localTransform;
+		const outSize = { width: this.width, height: this.height };
+		const targetLayerTransform = new Map<NodeEntry, Matrix>();
 		for (const layer of scene.layers) {
 			const layerEntry = entry.layers.get(layer.id) as LayerEntry;
+			const layerCam = layerCameraTransform(rect, size, outSize, layer.parallax ?? 1, this.parallaxOffsetValue);
+			layerEntry.container.position.set(layerCam.x, layerCam.y);
+			layerEntry.container.scale.set(layerCam.scaleX, layerCam.scaleY);
+			layerEntry.container.updateLocalTransform();
 			layerEntry.container.alpha = layer.opacity;
 			layerEntry.container.visible = layer.visible && !(hideGuides && layer.role === 'guide');
+			const layerRoot = layerEntry.container.localTransform;
+			if (entry.maskTargets.size > 0) {
+				for (const top of layerEntry.nodes.values()) {
+					for (const item of walkEntries(top)) {
+						if (entry.maskTargets.has(item)) targetLayerTransform.set(item, layerRoot);
+					}
+				}
+			}
 			// A hidden layer draws nothing, but mask targets in it still stencil other layers,
 			// so their state must follow this frame too.
 			if (!layerEntry.container.visible && !entry.crossMasks.targets.has(layerEntry)) continue;
-			for (const node of layer.children) applyNodeState(layerEntry.nodes.get(node.id) as NodeEntry, localMs, scene.durationMs, root);
+			for (const node of layer.children) applyNodeState(layerEntry.nodes.get(node.id) as NodeEntry, localMs, scene.durationMs, layerRoot);
 		}
-		for (const target of entry.maskTargets) {
+		for (const maskTarget of entry.maskTargets) {
 			// The mask is binary coverage: the target's (and its groups') opacity does not matter.
-			syncMaskTarget(target, localMs, scene.durationMs, root);
+			syncMaskTarget(maskTarget, localMs, scene.durationMs, targetLayerTransform.get(maskTarget) ?? entry.camera.localTransform);
 		}
 		// After the frame's own visibility: a node of another retained scene may be hidden too, which
 		// is harmless, since each draw sets every node's visibility again before this. Mask targets
@@ -1092,8 +1171,23 @@ class PixiRenderer implements Renderer {
 			}
 		}
 		const bridge = this.bridge;
-		if (bridge && models.length > 0) this.drawModels(bridge, models, target.source.resolution);
+		if (bridge && models.length > 0) this.drawModels(bridge, models, targetResolution);
 		this.syncCrossLayerMasks(entry);
+		return entry;
+	}
+
+	/** Apply the state of `scene` at `localMs` and render it into `target`. Synchronous. */
+	private drawScene(
+		doc: CFDocument,
+		scene: Scene,
+		localMs: number,
+		rect: NormRect,
+		hideGuides: boolean,
+		target: RenderTexture,
+		videos: readonly VideoFrameRequest[] = [],
+		models: readonly Model3dRequest[] = []
+	): void {
+		const entry = this.prepareSceneForDraw(doc, scene, localMs, rect, hideGuides, target.source.resolution, videos, models);
 		this.app.renderer.render({ container: entry.root, target, clear: true, clearColor: [0, 0, 0, 0] });
 	}
 
@@ -1407,10 +1501,15 @@ class PixiRenderer implements Renderer {
 
 	private present(): void {
 		this.presentSprite.texture = this.targets.frame;
-		if (!this.options.transparent && this.doc) {
-			const { rgb, alpha } = parseHexColor(this.doc.background);
+		if (this.options.transparent) {
+			this.app.renderer.render({ container: this.presentRoot, clear: true, clearColor: [0, 0, 0, 0] });
+			return;
+		}
+		const bg = this.lastBackground ?? this.doc?.background;
+		if (bg !== undefined) {
+			const { rgb, alpha } = parseHexColor(bg);
 			const clearColor: [number, number, number, number] =
-				alpha > 0 ? [((rgb >> 16) & 0xff) / 255, ((rgb >> 8) & 0xff) / 255, (rgb & 0xff) / 255, 1] : [0, 0, 0, 1];
+				alpha < 1 ? [0, 0, 0, 0] : [((rgb >> 16) & 0xff) / 255, ((rgb >> 8) & 0xff) / 255, (rgb & 0xff) / 255, 1];
 			this.app.renderer.render({ container: this.presentRoot, clear: true, clearColor });
 			return;
 		}
@@ -1503,6 +1602,121 @@ class PixiRenderer implements Renderer {
 		}
 	}
 
+	/**
+	 * Tiled `OffscreenCanvas` compositor for exports whose device dimensions
+	 * exceed {@link PixiRenderer.maxTextureSize} (e.g. 4K/8K PNG export on GPUs
+	 * with a 4096px texture limit). Each tile is rendered within `maxTextureSize`
+	 * and stitched into a single full-resolution output canvas.
+	 */
+	private async extractTiled(
+		scale: number,
+		outWidth: number,
+		outHeight: number,
+		format: NonNullable<ExtractOptions['format']>,
+		quality: number | undefined
+	): Promise<Blob> {
+		if (this.contextLost) throw new Error(CONTEXT_LOST_MESSAGE);
+		const request = this.lastRequest;
+		if (!request) throw new Error('nothing rendered yet: call renderAt() or renderScene() first');
+		const effRes = this.resolution * scale;
+		const doc = this.requireDoc();
+		const scenes = this.scenesFor(doc, request);
+		const frame = request.kind === 'at' ? resolveFrame(doc, request.ms) : undefined;
+		// Mid-transition frames composite two render targets with full-frame UVs; draw at clamped max target and scale onto the output canvas.
+		if (frame?.transition) {
+			const { width, height, pixels } = await this.framePixels(scale);
+			const srcCanvas = new OffscreenCanvas(width, height);
+			const outCanvas = new OffscreenCanvas(outWidth, outHeight);
+			try {
+				const srcCtx = srcCanvas.getContext('2d');
+				const outCtx = outCanvas.getContext('2d');
+				if (!srcCtx || !outCtx) throw new Error('extract: no 2D context available');
+				srcCtx.putImageData(new ImageData(pixels as Uint8ClampedArray<ArrayBuffer>, width, height), 0, 0);
+				outCtx.imageSmoothingEnabled = true;
+				outCtx.imageSmoothingQuality = 'high';
+				outCtx.drawImage(srcCanvas, 0, 0, outWidth, outHeight);
+				return await outCanvas.convertToBlob(quality === undefined || format === 'png' ? { type: MIME[format] } : { type: MIME[format], quality });
+			} finally {
+				srcCanvas.width = 0;
+				srcCanvas.height = 0;
+				outCanvas.width = 0;
+				outCanvas.height = 0;
+			}
+		}
+
+		this.setAllTextResolution(effRes);
+		this.setRasterResolution(effRes);
+		const canvas = new OffscreenCanvas(outWidth, outHeight);
+		let entry: SceneEntry | undefined;
+		try {
+			await this.prepare(doc, scenes);
+			this.assertAlive();
+			if (this.contextLost) throw new Error(CONTEXT_LOST_MESSAGE);
+			const outgoingMs = request.kind === 'scene' ? request.localMs : (frame as NonNullable<typeof frame>).localMs;
+			const scene = scenes[0] as Scene;
+			const videos: VideoFrameRequest[] = [];
+			const models: Model3dRequest[] = [];
+			const provider = this.provider;
+			if (provider) {
+				this.videoRequests(doc, scene, outgoingMs, request.hideGuides, videos);
+				const pending = provider.prepare(videos, doc);
+				if (provider.mode === 'exact') await pending;
+			}
+			const bridge = this.bridge;
+			if (bridge) {
+				this.modelRequests(doc, scene, outgoingMs, request.hideGuides, models);
+				if (models.length > 0) {
+					const context = { assets: this.options.assets };
+					await Promise.all(
+						models.map((model) => {
+							this.preparedModels.add(model.node.id);
+							return bridge.prepare(model.node, model.asset, context).catch(() => undefined);
+						})
+					);
+				}
+			}
+			const rect =
+				request.kind === 'scene'
+					? request.camera && scene.camera
+						? sampleNormRect(scene.camera.rect, outgoingMs)
+						: FULL_NORM_RECT
+					: (frame as NonNullable<typeof frame>).cameraRect;
+			entry = this.prepareSceneForDraw(doc, scene, outgoingMs, rect, request.hideGuides, effRes, videos, models);
+			const ctx = canvas.getContext('2d');
+			if (!ctx) throw new Error('extract: no 2D context available');
+			const tileMax = Math.max(64, Math.min(this.maxTextureSize, 4096));
+			const scaleX = outWidth / Math.max(1, this.width);
+			const scaleY = outHeight / Math.max(1, this.height);
+			for (let ty = 0; ty < outHeight; ty += tileMax) {
+				const th = Math.min(tileMax, outHeight - ty);
+				for (let tx = 0; tx < outWidth; tx += tileMax) {
+					const tw = Math.min(tileMax, outWidth - tx);
+					const tileTarget = RenderTexture.create({ width: tw, height: th, resolution: 1, antialias: true });
+					try {
+						entry.root.position.set(-tx, -ty);
+						entry.root.scale.set(scaleX, scaleY);
+						this.app.renderer.render({ container: entry.root, target: tileTarget, clear: true, clearColor: [0, 0, 0, 0] });
+						const extracted = this.app.renderer.extract.pixels(tileTarget);
+						const straight = unpremultiply(extracted.pixels);
+						ctx.putImageData(new ImageData(straight as Uint8ClampedArray<ArrayBuffer>, extracted.width, extracted.height), tx, ty);
+					} finally {
+						tileTarget.destroy(true);
+					}
+				}
+			}
+			return await canvas.convertToBlob(quality === undefined || format === 'png' ? { type: MIME[format] } : { type: MIME[format], quality });
+		} finally {
+			if (entry) {
+				entry.root.position.set(0, 0);
+				entry.root.scale.set(1, 1);
+			}
+			this.setAllTextResolution(this.resolution);
+			this.setRasterResolution(this.resolution);
+			canvas.width = 0;
+			canvas.height = 0;
+		}
+	}
+
 	extract(opts: ExtractOptions = {}): Promise<Blob> {
 		this.assertAlive();
 		const format = opts.format ?? 'png';
@@ -1510,6 +1724,14 @@ class PixiRenderer implements Renderer {
 		const scale = opts.scale ?? 1;
 		return this.enqueue(async () => {
 			this.assertAlive();
+			if (this.contextLost) throw new Error(CONTEXT_LOST_MESSAGE);
+			if (!this.lastRequest) throw new Error('nothing rendered yet: call renderAt() or renderScene() first');
+			if (!(scale > 0) || !Number.isFinite(scale)) throw new Error(`invalid extract scale ${scale}`);
+			const outWidth = Math.max(1, Math.round(this.width * this.resolution * scale));
+			const outHeight = Math.max(1, Math.round(this.height * this.resolution * scale));
+			if (outWidth > this.maxTextureSize || outHeight > this.maxTextureSize) {
+				return this.extractTiled(scale, outWidth, outHeight, format, opts.quality);
+			}
 			const { width, height, pixels } = await this.framePixels(scale);
 			const canvas = new OffscreenCanvas(width, height);
 			try {
@@ -1589,6 +1811,17 @@ class PixiRenderer implements Renderer {
 		this.lastRequest = undefined;
 	}
 
+	setParallaxOffset(dx: number, dy: number): void {
+		this.assertAlive();
+		const x = Number.isFinite(dx) ? dx : 0;
+		const y = Number.isFinite(dy) ? dy : 0;
+		this.parallaxOffsetValue = x === 0 && y === 0 ? undefined : { x, y };
+	}
+
+	parallaxOffset(): { readonly x: number; readonly y: number } {
+		return this.parallaxOffsetValue ? { x: this.parallaxOffsetValue.x, y: this.parallaxOffsetValue.y } : { x: 0, y: 0 };
+	}
+
 	getErrors(): ReadonlyArray<AssetError> {
 		const errors = this.assets.getErrors();
 		if (this.deviceError !== undefined) errors.push({ assetId: GPU_DEVICE_ERROR_ID, message: this.deviceError });
@@ -1658,7 +1891,7 @@ export async function createRenderer(options: RendererOptions): Promise<Renderer
 		width: options.width,
 		height: options.height,
 		resolution: options.resolution ?? 1,
-		backgroundAlpha: options.transparent ? 0 : 1,
+		backgroundAlpha: 0,
 		preserveDrawingBuffer: false,
 		// WebGL needs the back buffer for filter-based blend modes (`overlay`); WebGPU ignores it.
 		useBackBuffer: true
