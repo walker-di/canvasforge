@@ -1,5 +1,13 @@
 # @canvasforge/renderer-3d
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [5a499c6]
+  - @canvasforge/core@0.3.0
+  - @canvasforge/renderer-pixi@0.3.0
+
 ## 0.1.0
 
 ### Minor Changes

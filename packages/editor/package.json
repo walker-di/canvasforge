@@ -1,6 +1,6 @@
 {
   "name": "@canvasforge/editor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Framework-free editor controller for CanvasForge: store, clock, renderer, scene commands and export.",
   "keywords": [
     "canvasforge",

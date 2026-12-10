@@ -1,6 +1,6 @@
 {
   "name": "@canvasforge/storyboard",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "CanvasForge storyboard helpers: cuts, cut numbers, timing input, shot list Markdown, beat sheet, ekonte rows and animatic captions. No DOM, no renderer.",
   "keywords": [
     "canvasforge",

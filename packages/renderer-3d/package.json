@@ -1,6 +1,6 @@
 {
   "name": "@canvasforge/renderer-3d",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "CanvasForge 3D bridge: model3d nodes (primitives, glTF/GLB, OBJ) drawn by one shared Three.js renderer for renderer-pixi.",
   "keywords": [
     "canvasforge",
