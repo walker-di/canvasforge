@@ -155,7 +155,7 @@ describe('Studio WebMCP integration', () => {
 		cleanups.push(dispose);
 
 		await vi.waitFor(() => {
-			expect(registry.size).toBe(54);
+			expect(registry.size).toBe(55);
 		});
 
 		expect(registry.has('canvasforge_get_studio_view')).toBe(true);

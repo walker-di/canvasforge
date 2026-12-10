@@ -1724,6 +1724,8 @@ class PixiRenderer implements Renderer {
 		const scale = opts.scale ?? 1;
 		return this.enqueue(async () => {
 			this.assertAlive();
+			if (this.contextLost) throw new Error(CONTEXT_LOST_MESSAGE);
+			if (!this.lastRequest) throw new Error('nothing rendered yet: call renderAt() or renderScene() first');
 			if (!(scale > 0) || !Number.isFinite(scale)) throw new Error(`invalid extract scale ${scale}`);
 			const outWidth = Math.max(1, Math.round(this.width * this.resolution * scale));
 			const outHeight = Math.max(1, Math.round(this.height * this.resolution * scale));
