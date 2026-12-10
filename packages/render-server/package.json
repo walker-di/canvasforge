@@ -1,6 +1,6 @@
 {
   "name": "@canvasforge/render-server",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "CanvasForge server rendering for Node 22: renderBundle (MP4/WebM, PNG/JPEG, SVG, PDF from a self-contained .cfz bundle) and a small authenticated HTTP server, with a Dockerfile.",
   "keywords": [
     "canvasforge",

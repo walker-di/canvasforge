@@ -1,6 +1,6 @@
 {
   "name": "@canvasforge/exporter-pdf",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "CanvasForge PDF export: one vector page per scene through exporter-svg, svg2pdf.js and jsPDF.",
   "keywords": [
     "canvasforge",

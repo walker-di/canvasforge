@@ -1,5 +1,12 @@
 # @canvasforge/ai
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [5a499c6]
+  - @canvasforge/core@0.3.0
+
 ## 0.1.0
 
 ### Minor Changes

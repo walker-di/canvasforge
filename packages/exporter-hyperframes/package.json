@@ -1,6 +1,6 @@
 {
   "name": "@canvasforge/exporter-hyperframes",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "CanvasForge HyperFrames export: an exact project that renders a document through window.__hyperframes.registerFrameSource (mode 1), or an editable HTML composition animated by Web Animations (mode 2).",
   "keywords": [
     "canvasforge",

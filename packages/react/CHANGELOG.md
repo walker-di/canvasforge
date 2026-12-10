@@ -1,5 +1,13 @@
 # @canvasforge/react
 
+## 0.1.1
+
+### Patch Changes
+
+- Updated dependencies [5a499c6]
+  - @canvasforge/editor@0.2.0
+  - @canvasforge/storyboard@0.1.1
+
 ## 0.1.0
 
 ### Minor Changes

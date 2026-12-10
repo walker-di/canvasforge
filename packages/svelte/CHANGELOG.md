@@ -1,5 +1,25 @@
 # @canvasforge/svelte
 
+## 0.2.0
+
+### Minor Changes
+
+- 5a499c6: Add native Nano Banana 3 support across CanvasForge:
+  
+  - **`@canvasforge/ai` (`0.1.0`):** New headless generative image/SVG provider package with direct Gemini `v1beta/interactions` (plus `generateContent` fallback) and browser-safe proxy transports, pricing/ratio tables, alpha helpers, session/style presets, and atomic `@canvasforge/core` document applicators.
+  - **`@canvasforge/core`:** Add `Layer.parallax` (`0..4`), `Layer.meta`, `NodeBase.meta`, `AssetRef.meta`, `layerCameraTransform`, `SVG_LAYERED_LIMITS`, `parseSvgXml`, `decomposeSvg`, raised `BUNDLE_LIMITS` for 8K assets, and atomic undoable commands (`addAssetsAndLayers`, `replaceAsset`, `swapNodeAsset`, `updateLayerMeta`, `updateNodeMeta`, `updateDocumentMeta`).
+  - **`@canvasforge/renderer-pixi`:** Add GPU `MAX_TEXTURE_SIZE` detection, clamped preview textures with LRU VRAM budget, tiled `OffscreenCanvas` 4K/8K extraction, per-layer parallax + non-mutating preview offset, transparent canvas clear, and `rasterizeLayer`.
+  - **`@canvasforge/interaction`:** Add `'mask-brush'` (0/255 binary mask PNG & soft annotation overlay) and `'region'` selection tools.
+  - **`@canvasforge/editor`:** Add decoupled lazy `editor.ai` controller, `insertAssetImage` / external image storage, `decompose` SVG import / `decomposeSvgNode`, `editor.export.layerPng` / `nodePng`, and `editor.parallax`.
+  - **`@canvasforge/exporter-svg` & `@canvasforge/exporter-hyperframes`:** Add per-layer `layerCameraTransform` parallax support in SVG export and Mode 2 editable HyperFrames export, plus rebuilt runtime bundles.
+  - **`@canvasforge/svelte` & `@canvasforge/webmcp`:** Add Studio extension snippet slots, per-layer parallax controls & AI hooks, provenance inspector, transparency checkerboard, `insert_image` / `decompose` / `parallax` WebMCP parameters, and optional `'ai'` tool category.
+
+### Patch Changes
+
+- Updated dependencies [5a499c6]
+  - @canvasforge/editor@0.2.0
+  - @canvasforge/storyboard@0.1.1
+
 ## 0.1.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@canvasforge/ai",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Provider-agnostic AI image generation and native Google Nano Banana 3 (gemini-nano-banana-3) adapter for CanvasForge. Zero runtime dependencies; works in browsers, Node 22+, Bun and Cloudflare Workers.",
   "keywords": [
     "canvasforge",
