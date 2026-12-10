@@ -1646,7 +1646,31 @@ export function createNanoBanana3Provider(options: NanoBanana3ProviderOptions): 
 			readonly totalEstimatedMicroUsd?: number | undefined;
 		}
 
-		const json = (await response.json()) as ProxyComparePayload;
+		const contentType = response.headers.get('content-type') ?? '';
+		let json: ProxyComparePayload = {};
+		if (contentType.includes('text/event-stream') && response.body) {
+			await readSseStream(response.body, (evt) => {
+				if (evt.data === '[DONE]') return;
+				let parsed: Record<string, unknown>;
+				try {
+					parsed = JSON.parse(evt.data) as Record<string, unknown>;
+				} catch {
+					return;
+				}
+				const kind = evt.event ?? (typeof parsed.type === 'string' ? parsed.type : undefined);
+				if (kind === 'progress') {
+					request.onProgress?.(parsed as unknown as AiProgressEvent);
+				} else if (kind === 'error') {
+					const code = typeof parsed.code === 'string' ? parsed.code : 'PROVIDER_ERROR';
+					const message = typeof parsed.message === 'string' ? parsed.message : 'Proxy compare stream error.';
+					throw new AiError(code as AiError['code'], message);
+				} else if (kind === 'result' || kind === 'done' || Array.isArray(parsed.entries)) {
+					json = parsed as unknown as ProxyComparePayload;
+				}
+			});
+		} else {
+			json = (await response.json()) as ProxyComparePayload;
+		}
 		const createdAt = options.now?.();
 		const entries: AiCompareModelEntry[] = [];
 		let totalEstimatedMicroUsd = 0;

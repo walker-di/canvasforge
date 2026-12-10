@@ -390,4 +390,60 @@ describe('createNanoBanana3Provider (proxy transport)', () => {
 		expect(res.assets[0]?.bytes).toEqual(TINY_PNG);
 		expect(progress.some((p) => p.stage === 'thinking')).toBe(true);
 	});
+
+	it('streams SSE progress events and fetches compared model asset URLs in compare()', async () => {
+		const progress: AiProgressEvent[] = [];
+		const provider = createNanoBanana3Provider({
+			transport: 'proxy',
+			endpoint: 'https://app.example.com/api/imagelab/generate',
+			fetch: async (url) => {
+				const urlStr = String(url);
+				if (urlStr.endsWith('/api/imagelab/generate')) {
+					return sseResponse([
+						': keepalive\n\n',
+						'event: progress\ndata: {"stage":"generating","model":"gemini-nano-banana-3","message":"Generating"}\n\n',
+						'event: result\ndata: {"prompt":"Sunset","totalEstimatedMicroUsd":167600,"entries":[{"model":"gemini-nano-banana-3","latencyMs":1200,"adaptations":[],"result":{"estimatedMicroUsd":33600,"assets":[{"mimeType":"image/png","url":"https://app.example.com/api/assets/nb3.png","width":1024,"height":1024}]}},{"model":"gemini-3-pro-image","latencyMs":1800,"adaptations":["8K -> 4K"],"result":{"estimatedMicroUsd":134000,"assets":[{"mimeType":"image/png","url":"https://app.example.com/api/assets/pro.png","width":1024,"height":1024}]}}]}\n\n',
+						'data: [DONE]\n\n'
+					]);
+				}
+				return new Response(TINY_PNG, { status: 200, headers: { 'Content-Type': 'image/png' } });
+			}
+		});
+
+		const res = await provider.compare({
+			models: ['gemini-nano-banana-3', 'gemini-3-pro-image'],
+			prompt: 'Sunset',
+			onProgress: (e) => progress.push(e)
+		});
+
+		expect(res.entries).toHaveLength(2);
+		expect(res.entries[0]?.model).toBe('gemini-nano-banana-3');
+		expect(res.entries[0]?.result?.assets[0]?.bytes).toEqual(TINY_PNG);
+		expect(res.entries[1]?.model).toBe('gemini-3-pro-image');
+		expect(res.entries[1]?.adaptations).toEqual(['8K -> 4K']);
+		expect(res.totalEstimatedMicroUsd).toBe(167_600);
+		expect(progress.some((p) => p.stage === 'generating' && p.model === 'gemini-nano-banana-3')).toBe(true);
+	});
+
+	it('throws AiError when proxy compare SSE stream emits an error event', async () => {
+		const provider = createNanoBanana3Provider({
+			transport: 'proxy',
+			endpoint: 'https://app.example.com/api/imagelab/generate',
+			fetch: async () =>
+				sseResponse([
+					'event: error\ndata: {"code":"PROVIDER_ERROR","message":"All models failed."}\n\n',
+					'data: [DONE]\n\n'
+				])
+		});
+
+		await expect(
+			provider.compare({
+				models: ['gemini-nano-banana-3', 'gemini-3-pro-image'],
+				prompt: 'Sunset'
+			})
+		).rejects.toMatchObject({
+			code: 'PROVIDER_ERROR',
+			message: 'All models failed.'
+		});
+	});
 });
