@@ -1,5 +1,12 @@
 # @canvasforge/svelte
 
+## 0.2.1
+
+### Patch Changes
+
+- Updated dependencies [c86608d]
+  - @canvasforge/editor@0.3.0
+
 ## 0.2.0
 
 ### Minor Changes

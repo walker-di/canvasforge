@@ -1,5 +1,12 @@
 # @canvasforge/react
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [c86608d]
+  - @canvasforge/editor@0.3.0
+
 ## 0.1.1
 
 ### Patch Changes
