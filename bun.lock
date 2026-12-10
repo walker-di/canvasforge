@@ -112,7 +112,7 @@
     },
     "packages/ai": {
       "name": "@canvasforge/ai",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "dependencies": {
         "@canvasforge/core": "workspace:^",
       },
@@ -128,7 +128,7 @@
     },
     "packages/editor": {
       "name": "@canvasforge/editor",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
         "@canvasforge/core": "workspace:^",
         "@canvasforge/exporter-hyperframes": "workspace:^",
@@ -209,7 +209,7 @@
     },
     "packages/react": {
       "name": "@canvasforge/react",
-      "version": "0.1.1",
+      "version": "0.1.2",
       "dependencies": {
         "@canvasforge/editor": "workspace:^",
         "@canvasforge/storyboard": "workspace:^",
@@ -296,7 +296,7 @@
     },
     "packages/svelte": {
       "name": "@canvasforge/svelte",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@canvasforge/editor": "workspace:^",
         "@canvasforge/storyboard": "workspace:^",
@@ -329,7 +329,7 @@
     },
     "packages/webmcp": {
       "name": "@canvasforge/webmcp",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "dependencies": {
         "@canvasforge/core": "workspace:^",
         "@canvasforge/editor": "workspace:^",
