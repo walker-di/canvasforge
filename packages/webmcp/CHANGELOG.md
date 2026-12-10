@@ -1,5 +1,11 @@
 # @canvasforge/webmcp
 
+## 0.3.1
+
+### Patch Changes
+
+- 0939973: Support `text/event-stream` SSE proxy responses in `compare()` and republish `@canvasforge/webmcp` with a verified tarball.
+
 ## 0.3.0
 
 ### Minor Changes

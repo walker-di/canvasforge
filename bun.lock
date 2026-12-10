@@ -112,7 +112,7 @@
     },
     "packages/ai": {
       "name": "@canvasforge/ai",
-      "version": "0.2.0",
+      "version": "0.2.1",
       "dependencies": {
         "@canvasforge/core": "workspace:^",
       },
@@ -329,7 +329,7 @@
     },
     "packages/webmcp": {
       "name": "@canvasforge/webmcp",
-      "version": "0.3.0",
+      "version": "0.3.1",
       "dependencies": {
         "@canvasforge/core": "workspace:^",
         "@canvasforge/editor": "workspace:^",
